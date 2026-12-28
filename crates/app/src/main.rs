@@ -1,0 +1,30 @@
+#![windows_subsystem = "windows"]
+
+mod hub;
+mod text;
+
+use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui_winui::{SystemBackdrop, WinUiRoot};
+
+fn main() {
+    gpui_platform::application().run(|cx: &mut App| {
+        gpui_winui::init(cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx))),
+            window_min_size: Some(size(px(720.0), px(480.0))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Shellgate".into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        WinUiRoot::open_window(options, SystemBackdrop::Mica, cx, |_, cx| cx.new(hub::Hub::new)).detach();
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+    });
+}
