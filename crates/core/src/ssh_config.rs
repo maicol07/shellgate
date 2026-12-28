@@ -116,7 +116,7 @@ pub fn host_names(config: &str) -> Vec<String> {
         if words.next().is_some_and(|w| w.eq_ignore_ascii_case("host")) {
             for name in words.take_while(|w| !w.starts_with('#')) {
                 let name = name.trim_matches('"');
-                if is_safe(name) && !name.contains(['*', '?', '!']) && !names.iter().any(|n| n == name) {
+                if is_host(name) && !names.iter().any(|n| n == name) {
                     names.push(name.to_string());
                 }
             }

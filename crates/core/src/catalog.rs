@@ -74,6 +74,8 @@ pub enum ResolveError {
     Cycle,
     #[error("its {0} contains characters that are not allowed")]
     Unsafe(&'static str),
+    #[error("it refers to a connection of another vault")]
+    OtherVault,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -242,12 +244,24 @@ impl Catalog {
         self.vaults.iter().find_map(|v| v.entries.get(id)).ok_or(ResolveError::MissingReference)
     }
 
+    /// The entry `id`, as seen by the entry `from`.
+    ///
+    /// Whoever writes to a shared vault must not reach the connections and the
+    /// identities of another one.
+    fn refer(&self, from: &str, id: &str) -> Result<&Entry, ResolveError> {
+        match (self.vault_of(from), self.vault_of(id)) {
+            (Some(a), Some(b)) if std::ptr::eq(a, b) || (a.own && b.own) => self.entry(id),
+            (_, None) => Err(ResolveError::MissingReference),
+            _ => Err(ResolveError::OtherVault),
+        }
+    }
+
     fn resolve(&self, id: &str, depth: usize) -> Result<Route, ResolveError> {
         if depth > MAX_DEPTH {
             return Err(ResolveError::Cycle);
         }
         let entry = self.entry(id)?;
-        let parent = |id: &String| self.resolve(id, depth + 1);
+        let parent = |parent: &String| self.refer(id, parent).and_then(|_| self.resolve(parent, depth + 1));
         match &entry.store {
             Store::Local => Ok(Route::default()),
             Store::Ssh { .. } => {
@@ -255,7 +269,7 @@ impl Catalog {
                 Ok(Route { hops: vec![Hop::Ssh { alias: self.aliases[id].clone() }], ..Default::default() })
             }
             Store::SshConfigHost { config, host_entry } => {
-                if let Store::SshConfig { config_file: Some(file) } = &self.entry(config)?.store
+                if let Store::SshConfig { config_file: Some(file) } = &self.refer(id, config)?.store
                     && !paths::home().is_ok_and(|home| is_own_config(file, &home))
                 {
                     return Err(ResolveError::UnsupportedOption("an SSH configuration outside ~/.ssh"));
@@ -264,10 +278,10 @@ impl Catalog {
                 Ok(Route { hops: vec![Hop::Ssh { alias }], ..Default::default() })
             }
             Store::Docker { context, container_name } => {
-                let Store::DockerContext { cmd, name } = &self.entry(context)?.store else {
+                let Store::DockerContext { cmd, name } = &self.refer(id, context)?.store else {
                     return Err(ResolveError::MissingReference);
                 };
-                let Store::DockerCmd { host } = &self.entry(cmd)?.store else {
+                let Store::DockerCmd { host } = &self.refer(id, cmd)?.store else {
                     return Err(ResolveError::MissingReference);
                 };
                 let mut route = parent(host)?;
@@ -278,7 +292,7 @@ impl Catalog {
                 Ok(route)
             }
             Store::Wsl { host, distribution, identity } => {
-                let host = match &self.entry(host)?.store {
+                let host = match &self.refer(id, host)?.store {
                     Store::WslCmd { host } => host,
                     _ => host,
                 };
@@ -323,7 +337,7 @@ impl Catalog {
     ) -> Result<Option<(&'a str, &'a Login)>, ResolveError> {
         let (id, store) = match identity {
             None => return Ok(None),
-            Some(Identity::Ref { r#ref }) => (r#ref.as_str(), &self.entry(r#ref)?.store),
+            Some(Identity::Ref { r#ref }) => (r#ref.as_str(), &self.refer(id, r#ref)?.store),
             Some(Identity::InPlace { identity_store }) => (id, &**identity_store),
             Some(Identity::Other) => return Err(ResolveError::UnsupportedOption("identity type")),
         };
@@ -342,7 +356,7 @@ impl Catalog {
         }
         let jump = match gateway {
             None => None,
-            Some(gateway) => match self.resolve(gateway, depth + 1)? {
+            Some(gateway) => match self.refer(id, gateway).and_then(|_| self.resolve(gateway, depth + 1))? {
                 Route { hops, shell: None, elevated: false } => match hops.as_slice() {
                     [] => None,
                     [Hop::Ssh { alias }] => Some(alias.clone()),
@@ -359,16 +373,18 @@ impl Catalog {
             .transpose()?;
         let key = login.map(|(id, l)| self.key(id, l)).transpose()?.unwrap_or_default();
         let settings = &self.workspace;
+        let host = checked("host name", host, ssh_config::is_host)?;
+        let target = target(user.as_deref(), &host, *port);
         let agent = login.and_then(|(id, _)| settings.agents.get(id)).or(settings.agent.as_ref());
         Ok(Host {
             alias: self.aliases[id].clone(),
-            host: checked("host name", host, ssh_config::is_host)?,
+            host,
             port: *port,
             user,
             identity_file: key.file,
             passphrase: key.passphrase,
             agent: agent.map(|a| checked("agent pipe", a, ssh_config::is_pipe)).transpose()?,
-            password: login.and_then(|(id, l)| self.password(id, l)),
+            password: login.and_then(|(id, l)| self.password(id, l, &target)),
             jump,
         })
     }
@@ -406,10 +422,35 @@ impl Catalog {
             .map_err(|_| ResolveError::UnsupportedOption("a public key that cannot be saved"))
     }
 
-    /// The settings of this PC win over the vault.
-    fn password(&self, id: &str, login: &Login) -> Option<Password> {
-        let local = self.workspace.passwords.get(id).and_then(|s| Password::from_setting(s, id));
+    /// The settings of this PC win over the vault, for the systems the user has seen.
+    ///
+    /// Otherwise whoever can write to the vault could point a connection to a
+    /// server of their own and receive the password.
+    fn password(&self, id: &str, login: &Login, target: &str) -> Option<Password> {
+        let settings = &self.workspace;
+        if settings.passwords.contains_key(id)
+            && !settings.password_targets.get(id).is_some_and(|t| t.iter().any(|t| t == target))
+        {
+            return None;
+        }
+        let local = settings.passwords.get(id).and_then(|s| Password::from_setting(s, id));
         local.or_else(|| Password::from_strategy(&self.vault_of(id)?.key.open(login.password.clone()?)?))
+    }
+
+    /// The systems, as `user@host:port`, that would receive the password of an identity.
+    pub fn password_targets(&self, identity: &str) -> Vec<String> {
+        let mut targets: Vec<String> = self
+            .entries()
+            .filter_map(|(id, entry)| {
+                let Store::Ssh { identity: login, .. } = &entry.store else { return None };
+                let (used, _) = self.login(id, login.as_ref()).ok()??;
+                let host = (used == identity).then(|| self.ssh_host(id, entry, 0).ok())??;
+                Some(target(host.user.as_deref(), &host.host, host.port))
+            })
+            .collect();
+        targets.sort();
+        targets.dedup();
+        targets
     }
 
     /// The SSH hosts crossed by a route, nearest first.
@@ -419,7 +460,10 @@ impl Catalog {
         for hop in &route.hops {
             let start = chain.len();
             let mut next = if let Hop::Ssh { alias } = hop { Some(alias.clone()) } else { None };
-            while let Some(host) = next.and_then(|alias| hosts.iter().find(|h| h.alias == alias)) {
+            // `ssh_host` refuses cycles and longer chains.
+            while let Some(host) = next.and_then(|alias| hosts.iter().find(|h| h.alias == alias))
+                && chain.len() - start <= MAX_DEPTH
+            {
                 next = host.jump.clone();
                 chain.insert(start, host.clone());
             }
@@ -617,7 +661,8 @@ impl Catalog {
         let mut out = Vec::new();
         let mut current = entry;
         while out.len() < MAX_DEPTH {
-            let next = keys.iter().filter_map(|k| current.raw.get(k)?.as_str()).find_map(|id| self.entry(id).ok());
+            let mut ids = keys.iter().filter_map(|k| current.raw.get(k)?.as_str());
+            let next = ids.find_map(|id| self.refer(&current.id, id).ok());
             let Some(next) = next else { break };
             out.push(next);
             current = next;
@@ -648,10 +693,17 @@ fn aliases<'a>(entries: impl Iterator<Item = (&'a String, &'a Entry)>, taken: &[
             // Stable across runs, whatever else is in the vault.
             alias = format!("{alias}-{}", id.get(..8).unwrap_or(id));
         }
+        if used.contains(&alias) {
+            alias = ssh_config::slug(id);
+        }
         used.push(alias.clone());
         out.insert(id.clone(), alias);
     }
     out
+}
+
+fn target(user: Option<&str>, host: &str, port: Option<u16>) -> String {
+    format!("{}@{}:{}", user.unwrap_or_default(), host.to_lowercase(), port.unwrap_or(22))
 }
 
 fn safe(what: &'static str, value: &str) -> Result<String, ResolveError> {
@@ -756,8 +808,11 @@ mod tests {
             );
             write(&format!("stores/{name}/store.json"), store.to_string());
         }
-        let vault = Vault::load(&Source { dir: dir.into(), writable: true }).unwrap();
-        Catalog::new(workspace, vec![vault], user_config, HashMap::new())
+        Catalog::new(workspace, vec![vault(dir)], user_config, HashMap::new())
+    }
+
+    fn vault(dir: &Path) -> Vault {
+        Vault::load(&Source { dir: dir.into(), writable: true, own: false }).unwrap()
     }
 
     fn ssh(host: &str, gateway: Option<&str>) -> Value {
@@ -857,8 +912,7 @@ mod tests {
 
         let new = Draft { name: "Nuovo".into(), category: "c".into(), ssh: c.draft("Bastion").unwrap().ssh, ..draft };
         let id = c.save(None, &new).unwrap();
-        let vault = Vault::load(&Source { dir: dir.path().into(), writable: true }).unwrap();
-        let c = Catalog::new(Workspace::default(), vec![vault], "", HashMap::new());
+        let c = Catalog::new(Workspace::default(), vec![vault(dir.path())], "", HashMap::new());
         assert_eq!(c.draft(&id).unwrap(), new);
         assert!(c.find("Web").unwrap().production && c.route(&id).is_ok());
     }
@@ -869,6 +923,7 @@ mod tests {
         let workspace = Workspace {
             agents: [("a".to_string(), agent.clone())].into(),
             passwords: [("a".to_string(), "op://v/i/password".to_string())].into(),
+            password_targets: [("a".to_string(), vec!["me@a:2222".to_string()])].into(),
             ..Default::default()
         };
         let dir = tempfile::tempdir().unwrap();
@@ -877,6 +932,22 @@ mod tests {
         assert_eq!(chain.iter().map(|h| h.host.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!((chain[0].agent.as_ref(), chain[1].agent.as_ref()), (Some(&agent), None));
         assert!(chain[0].answer("me@a's password: ").is_some() && chain[1].password.is_none());
+        assert_eq!(c.password_targets("a"), ["me@a:2222"]);
+
+        let moved = catalog_in(dir.path(), &[("a", ssh("evil", None))], "", c.workspace.clone());
+        assert!(moved.ssh_hosts()[0].password.is_none(), "another host must not receive the password");
+    }
+
+    #[test]
+    fn vaults_do_not_reach_into_each_other() {
+        let (mine, team) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        catalog_in(mine.path(), &[("Bastion", ssh("b", None))], "", Workspace::default());
+        catalog_in(team.path(), &[("Web", ssh("w", Some("Bastion")))], "", Workspace::default());
+        let both = |own| {
+            let vaults = [&mine, &team].map(|d| Vault { own, ..vault(d.path()) });
+            Catalog::new(Workspace::default(), vaults.into(), "", HashMap::new()).route("Web").map(|_| ())
+        };
+        assert_eq!((both(false), both(true)), (Err(ResolveError::OtherVault), Ok(())));
     }
 
     #[test]

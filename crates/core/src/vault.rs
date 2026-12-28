@@ -47,6 +47,8 @@ pub fn is_writable(version: &str) -> bool {
 /// The entries of an XPipe vault.
 pub struct Vault {
     pub writable: bool,
+    /// See [`Source::own`].
+    pub own: bool,
     pub dir: PathBuf,
     pub entries: HashMap<String, Entry>,
     pub categories: HashMap<String, String>,
@@ -88,7 +90,7 @@ struct StateFile {
 }
 
 impl Vault {
-    pub fn load(Source { dir, writable }: &Source) -> Result<Self, VaultError> {
+    pub fn load(Source { dir, writable, own }: &Source) -> Result<Self, VaultError> {
         let version = version(dir).ok_or_else(|| VaultError::NotFound(dir.clone()))?;
         if major(&version).is_none_or(|v| v < OLDEST_VERSION) {
             return Err(VaultError::TooOld(version.trim().to_string()));
@@ -96,6 +98,7 @@ impl Vault {
         let key = VaultKey::load(&dir.join("vaultkey"))?;
         let mut vault = Vault {
             writable: *writable && is_writable(&version),
+            own: *own,
             dir: dir.clone(),
             entries: HashMap::new(),
             categories: HashMap::new(),
@@ -134,7 +137,9 @@ fn children(dir: &Path) -> Result<Vec<(String, PathBuf)>, VaultError> {
     let mut out = Vec::new();
     for child in std::fs::read_dir(dir).map_err(error)? {
         let path = child.map_err(error)?.path();
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|_| path.is_dir()) {
+        // The ids of XPipe. They end up in commands, so nothing else is accepted.
+        let is_id = |n: &&str| !n.starts_with('-') && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(is_id).filter(|_| path.is_dir()) {
             out.push((name.to_string(), path.clone()));
         }
     }

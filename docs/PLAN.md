@@ -180,7 +180,8 @@ Stato al 28/12/2026: scritta.
 - Mancano le prove con il repository, i server e 1Password reali.
 - `ssh` riceve le password tramite `SSH_ASKPASS`: `shellgate` risponde solo se la domanda nomina utente e host della connessione.
 - I riferimenti `op://` valgono solo se scelti su questo PC: quelli scritti nel vault si ignorano e `ssh` chiede la password.
-- Rischio aperto, da chiudere prima del vault del team: una password scelta su questo PC segue l'identità. Chi può scrivere nel vault può cambiare l'host di una connessione e riceverla quando la si apre. Serve un'approvazione locale per ogni coppia utente e host.
+- Una password scelta su questo PC va solo agli `utente@host:porta` mostrati quando la si sceglie. Per un host nuovo o cambiato si ripete `shellgate password`.
+- Una voce non può usare connessioni o identità di un altro vault. Fanno eccezione XPipe locale e il clone del suo stesso repository.
 - Rimandati: ponte dell'agente verso WSL (fase 5), modifica delle voci cifrate per intero, scelta della password dall'app (ora `shellgate password`). Il popup Acrylic non serve: la ricerca filtra già l'elenco.
 
 ### 3. AWS, Kubernetes, Compose e Swarm

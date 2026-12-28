@@ -20,6 +20,7 @@ pub fn blocked(error: &ResolveError) -> String {
         ResolveError::UnsupportedOption(option) => format!("Usa un'opzione non ancora supportata: {option}."),
         ResolveError::MissingReference => "Dipende da una connessione mancante o non leggibile.".into(),
         ResolveError::Cycle => "Le connessioni da cui dipende formano un ciclo.".into(),
+        ResolveError::OtherVault => "Dipende da una connessione di un altro vault.".into(),
         ResolveError::Unsafe(field) => format!("Contiene caratteri non ammessi: {field}."),
     }
 }

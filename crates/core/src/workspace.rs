@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     paths::{self, PathsError},
     ssh_config,
+    sync::remote_url,
 };
 
 /// Name of the workspace that exists without any configuration.
@@ -49,6 +50,8 @@ pub struct Workspace {
     pub agents: BTreeMap<String, String>,
     /// `op://` references or `keyring`, by identity id.
     pub passwords: BTreeMap<String, String>,
+    /// The systems, as `user@host:port`, that may receive each of those passwords.
+    pub password_targets: BTreeMap<String, Vec<String>>,
     /// A vault given on the command line, read-only.
     #[serde(skip)]
     pub only: Option<PathBuf>,
@@ -57,6 +60,9 @@ pub struct Workspace {
 pub struct Source {
     pub dir: PathBuf,
     pub writable: bool,
+    /// A vault of the user alone: the local XPipe and the clone of its repository.
+    /// The entries of one may refer to the entries of the other.
+    pub own: bool,
 }
 
 impl Default for Settings {
@@ -151,12 +157,14 @@ impl Workspace {
     /// Where to read from. The first source that has an entry wins.
     pub fn sources(&self) -> Result<Vec<Source>, PathsError> {
         if let Some(dir) = &self.only {
-            return Ok(vec![Source { dir: dir.clone(), writable: false }]);
+            return Ok(vec![Source { dir: dir.clone(), writable: false, own: true }]);
         }
+        let xpipe = if self.xpipe && !self.vaults.is_empty() { remote_url(&xpipe_dir()?) } else { None };
+        let own = |dir: &Path| xpipe.is_some() && remote_url(dir) == xpipe;
         let mut sources: Vec<Source> =
-            self.vaults.iter().map(|dir| Source { dir: dir.clone(), writable: true }).collect();
+            self.vaults.iter().map(|dir| Source { dir: dir.clone(), writable: true, own: own(dir) }).collect();
         if self.xpipe {
-            sources.push(Source { dir: xpipe_dir()?, writable: false });
+            sources.push(Source { dir: xpipe_dir()?, writable: false, own: true });
         }
         Ok(sources)
     }

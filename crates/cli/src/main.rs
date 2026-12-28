@@ -241,6 +241,7 @@ fn set_password(catalog: &Catalog, name: &str, op: Option<String>, clear: bool) 
     let workspace = workspace.ok_or("passwords need a workspace, not a vault given with --vault")?;
     if clear {
         workspace.passwords.remove(&identity.id);
+        workspace.password_targets.remove(&identity.id);
         forget_password(&identity.id)?;
     } else if let Some(reference) = op {
         if !reference.starts_with("op://") {
@@ -250,6 +251,12 @@ fn set_password(catalog: &Catalog, name: &str, op: Option<String>, clear: bool) 
     } else {
         store_password(&identity.id, &rpassword::prompt_password(format!("Password for {}: ", identity.name))?)?;
         workspace.passwords.insert(identity.id.clone(), KEYRING.into());
+    }
+    if !clear {
+        let targets = catalog.password_targets(&identity.id);
+        println!("Only these systems will receive it. For new ones, run this command again:");
+        targets.iter().for_each(|t| println!("  {t}"));
+        workspace.password_targets.insert(identity.id.clone(), targets);
     }
     Ok(settings.save()?)
 }
