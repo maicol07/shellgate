@@ -1,7 +1,8 @@
 //! The side pane: details of a connection and diagnosis of its path.
 
 use gpui::{
-    AnyElement, AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px,
+    AnyElement, AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div,
+    prelude::*, px,
 };
 use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity, ProgressRing,
@@ -51,8 +52,8 @@ impl Hub {
                 cx.notify();
             });
             header = header
-                .child(icon_button("edit", glyphs::EDIT, "Modifica").on_click(edit))
-                .child(icon_button("delete", glyphs::DELETE, "Elimina").on_click(delete));
+                .child(icon_button("edit", glyphs::EDIT, tr!("Edit")).on_click(edit))
+                .child(icon_button("delete", glyphs::DELETE, tr!("Delete")).on_click(delete));
         }
         let mut pane = div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(header);
         if item.production {
@@ -73,11 +74,11 @@ impl Hub {
             None => pane.child(gates(&item, colors)),
         };
         let command = format!("shellgate exec {}", item.id);
-        let notes = item.notes.as_ref().and_then(|n| field("Note", n, colors));
+        let notes = item.notes.as_ref().and_then(|n| field(tr!("Notes"), n, colors));
         pane = pane
             .children(field(text::detail(item.kind), &item.detail, colors))
-            .children(field("Tag", &item.tags.join(", "), colors))
-            .children(field("Ultimo uso", &used(&item), colors))
+            .children(field(tr!("Tags"), &item.tags.join(", "), colors))
+            .children(field(tr!("Last used"), &used(&item), colors))
             .children(notes);
         if !item.actions.is_empty() {
             pane = pane.child(self.action_buttons(&item, cx));
@@ -86,24 +87,24 @@ impl Hub {
         let log = item.logs.then(|| {
             let item = item.clone();
             let show = cx.listener(move |hub, _, _, cx| hub.show_log(&item, cx));
-            div().flex_none().child(Button::new("log").stretch(true).content("Log in diretta").on_click(show))
+            div().flex_none().child(Button::new("log").stretch(true).content(tr!("Live log")).on_click(show))
         });
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
         let open = Button::new("open")
             .accent()
             .stretch(true)
             .disabled(blocked)
-            .content("Apri terminale")
+            .content(tr!("Open terminal"))
             .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, cx)));
         let diagnose = Button::new("diagnose")
             .stretch(true)
             .disabled(blocked || running)
-            .content("Controlla il percorso")
+            .content(tr!("Check the path"))
             .on_click(cx.listener(|hub, _, _, cx| hub.diagnose(cx)));
         let copy = Button::new("copy")
             .stretch(true)
             .disabled(blocked)
-            .content("Copia comando")
+            .content(tr!("Copy command"))
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
         // A stretched button also fills its parent's height, so each one gets its own.
         pane.child(div().flex_none().child(open))
@@ -161,15 +162,19 @@ impl Hub {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
-            true => "È un sistema di produzione. La connessione sparisce da tutti i dispositivi che usano il vault.",
-            false => "La connessione sparisce da tutti i dispositivi che usano il vault. Il sistema remoto non cambia.",
+            true => {
+                tr!("This is a production system. The connection disappears from every device that uses the vault.")
+            }
+            false => tr!(
+                "The connection disappears from every device that uses the vault. The remote system does not change."
+            ),
         };
         let delete = ContentDialog::new("confirm-delete")
             .open(self.deleting.is_some())
-            .title(format!("Eliminare «{name}»?"))
+            .title(tr!("Delete “%{name}”?", name = name))
             .content(warning)
-            .primary_button_text("Elimina")
-            .close_button_text("Annulla")
+            .primary_button_text(tr!("Delete"))
+            .close_button_text(tr!("Cancel"))
             .default_button(ContentDialogButton::Close)
             .on_result(move |result, _, cx| {
                 hub.update(cx, |hub, cx| {
@@ -183,10 +188,10 @@ impl Hub {
         let hub = cx.entity();
         let conflicts = ContentDialog::new("conflicts")
             .open(!self.questions.is_empty() && !self.syncing)
-            .title("Modifiche diverse sulla stessa voce")
+            .title(tr!("Different changes to the same entry"))
             .content(self.conflicts(colors, cx))
-            .primary_button_text("Applica")
-            .close_button_text("Più tardi")
+            .primary_button_text(tr!("Apply"))
+            .close_button_text(tr!("Later"))
             .default_button(ContentDialogButton::Primary)
             .on_result(move |result, _, cx| {
                 hub.update(cx, |hub, cx| {
@@ -204,16 +209,16 @@ impl Hub {
         let list = self.questions.iter().enumerate().map(|(i, question)| {
             let hub = cx.entity();
             let shown = |value| match Conflict::shown(value) {
-                None => "(cifrato)".to_string(),
-                Some(text) if text.is_empty() => "(vuoto)".into(),
-                Some(text) => text,
+                None => tr!("(encrypted)"),
+                Some(text) if text.is_empty() => tr!("(empty)"),
+                Some(text) => text.into(),
             };
             let conflict = &question.conflict;
             div().flex().flex_col().child(format!("{}, {}", conflict.name, text::field_name(&conflict.field))).child(
                 RadioButtons::new(("conflict", i))
                     .items([
-                        format!("Questo PC: {}", shown(conflict.local.as_ref())),
-                        format!("Remoto: {}", shown(conflict.remote.as_ref())),
+                        tr!("This PC: %{value}", value = shown(conflict.local.as_ref())),
+                        tr!("Remote: %{value}", value = shown(conflict.remote.as_ref())),
                     ])
                     .selected_index(Some(usize::from(question.side == Side::Remote)))
                     .on_change(move |index, _, cx| {
@@ -259,10 +264,11 @@ impl Diagnosis {
             list = list.child(div().flex().items_center().gap(px(12.0)).child(mark).child(step.name.clone()));
         }
         let Some(failure) = &self.failure else { return list };
-        let retry =
-            Button::new("retry").content("Riprova da qui").on_click(cx.listener(|hub, _, _, cx| hub.check_current(cx)));
+        let retry = Button::new("retry")
+            .content(tr!("Try again from here"))
+            .on_click(cx.listener(|hub, _, _, cx| hub.check_current(cx)));
         list.child(text::failure(failure))
-            .children(field("Messaggio", &failure.detail, colors))
+            .children(field(tr!("Message"), &failure.detail, colors))
             .child(div().flex().child(retry))
     }
 }
@@ -271,20 +277,24 @@ impl Diagnosis {
 fn gates(item: &Item, colors: Colors) -> impl IntoElement + use<> {
     let last = item.path.len() - 1;
     div().flex().flex_col().children(
-        std::iter::once("Questo PC".to_string()).chain(item.path.iter().cloned()).enumerate().map(move |(i, name)| {
-            div()
-                .flex()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .w(px(12.0))
-                        .child(div().size(px(10.0)).mt(px(5.0)).rounded_full().border_2().border_color(colors.primary))
-                        .children((i <= last).then(|| div().w(px(1.0)).h(px(18.0)).bg(colors.secondary))),
-                )
-                .child(div().min_w(px(0.0)).truncate().child(name))
-        }),
+        std::iter::once(tr!("This PC")).chain(item.path.iter().map(SharedString::from)).enumerate().map(
+            move |(i, name)| {
+                div()
+                    .flex()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .w(px(12.0))
+                            .child(
+                                div().size(px(10.0)).mt(px(5.0)).rounded_full().border_2().border_color(colors.primary),
+                            )
+                            .children((i <= last).then(|| div().w(px(1.0)).h(px(18.0)).bg(colors.secondary))),
+                    )
+                    .child(div().min_w(px(0.0)).truncate().child(name))
+            },
+        ),
     )
 }

@@ -34,4 +34,4 @@ pub use paths::PathsError;
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, remote_url, sync};
 pub use terminal::{TerminalError, launch, open_in_terminal, run_here};
 pub use vault::{Vault, VaultError};
-pub use workspace::{Settings, Workspace, WorkspaceError, running_agents, xpipe_dir};
+pub use workspace::{Language, Settings, Workspace, WorkspaceError, running_agents, xpipe_dir};

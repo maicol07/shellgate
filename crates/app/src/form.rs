@@ -49,7 +49,7 @@ impl Form {
     }
 
     pub fn render(&self, error: Option<InfoBar>, cx: &mut Context<Hub>) -> AnyElement {
-        let title = if self.id.is_some() { "Modifica" } else { "Nuova connessione SSH" };
+        let title = if self.id.is_some() { tr!("Edit") } else { tr!("New SSH connection") };
         let mut form = div()
             .p(px(24.0))
             .flex()
@@ -57,33 +57,35 @@ impl Form {
             .gap(px(16.0))
             .child(div().text_size(px(20.0)).child(title))
             .children(error)
-            .child(self.text_box("Nome", &self.draft.name, cx, |form, text| form.draft.name = text));
+            .child(self.text_box(tr!("Name"), &self.draft.name, cx, |form, text| form.draft.name = text));
         if let Some(ssh) = &self.draft.ssh {
             let host = ssh.host.as_ref();
             form = form
-                .children(host.map(|h| self.text_box("Host", h, cx, |form, text| form.ssh(|s| s.host = Some(text)))))
+                .children(
+                    host.map(|h| self.text_box(tr!("Host"), h, cx, |form, text| form.ssh(|s| s.host = Some(text)))),
+                )
                 .child(self.port(ssh.port, cx))
                 .child(self.login(ssh, cx))
                 .children(matches!(ssh.login, LoginDraft::User(_)).then(|| {
-                    self.text_box("Utente", &self.user, cx, |form, text| {
+                    self.text_box(tr!("User"), &self.user, cx, |form, text| {
                         form.user = text.trim().into();
                         let login = LoginDraft::User(form.user.clone());
                         form.ssh(|s| s.login = login);
                     })
                     .description(if ssh.host.is_none() {
-                        "Se è vuoto, quello previsto dall'immagine."
+                        tr!("Leave empty for the default user of the image.")
                     } else {
-                        ""
+                        SharedString::default()
                     })
                 }))
                 .child(self.gateway(ssh, cx));
         }
         form.child(
-            self.text_box("Tag", &self.tags, cx, |form, text| form.tags = text)
-                .description("Separati da virgole. «prod» segna un sistema di produzione."),
+            self.text_box(tr!("Tags"), &self.tags, cx, |form, text| form.tags = text)
+                .description(tr!("Separated by commas. “prod” marks a production system.")),
         )
         .child(
-            self.text_box("Note", &self.draft.notes, cx, |form, text| form.draft.notes = text)
+            self.text_box(tr!("Notes"), &self.draft.notes, cx, |form, text| form.draft.notes = text)
                 .accepts_return(true)
                 .wrapping(TextWrapping::Wrap)
                 .min_height(96.0),
@@ -92,12 +94,12 @@ impl Form {
     }
 
     pub fn buttons(&self, cx: &mut Context<Hub>) -> gpui::Div {
-        let save = Button::new("save").accent().content("Salva").on_click(cx.listener(|hub, _, _, cx| {
+        let save = Button::new("save").accent().content(tr!("Save")).on_click(cx.listener(|hub, _, _, cx| {
             let Some(form) = &hub.form else { return };
             let (id, draft) = (form.id.clone(), form.finished());
             hub.change(move |c| c.save(id.as_deref(), &draft).map(Some), text::edit_error, cx);
         }));
-        let cancel = Button::new("cancel").content("Annulla").on_click(cx.listener(|hub, _, _, cx| {
+        let cancel = Button::new("cancel").content(tr!("Cancel")).on_click(cx.listener(|hub, _, _, cx| {
             (hub.form, hub.error) = (None, None);
             cx.notify();
         }));
@@ -115,9 +117,9 @@ impl Form {
         SharedString::from(format!("form/{}/{name}", self.id.as_deref().unwrap_or_default())).into()
     }
 
-    fn text_box(&self, label: &'static str, value: &str, cx: &mut Context<Hub>, set: fn(&mut Form, String)) -> TextBox {
+    fn text_box(&self, label: SharedString, value: &str, cx: &mut Context<Hub>, set: fn(&mut Form, String)) -> TextBox {
         let hub = cx.entity();
-        TextBox::new(self.control(label)).header(label).text(value.to_string()).on_text_changed(move |text, _, cx| {
+        TextBox::new(self.control(&label)).header(label).text(value.to_string()).on_text_changed(move |text, _, cx| {
             let text = text.to_string();
             hub.update(cx, |hub, cx| {
                 if let Some(form) = &mut hub.form {
@@ -131,7 +133,7 @@ impl Form {
     fn port(&self, port: u16, cx: &mut Context<Hub>) -> NumberBox {
         let hub = cx.entity();
         NumberBox::new(self.control("port"))
-            .header("Porta")
+            .header(tr!("Port"))
             .value(f64::from(port))
             .minimum(1.0)
             .maximum(f64::from(u16::MAX))
@@ -154,20 +156,27 @@ impl Form {
             LoginDraft::User(_) => Some(0),
             LoginDraft::Identity(id) => self.identities.iter().position(|i| &i.id == id).map(|i| i + 1),
         };
-        self.choice("Accesso", "Utente della connessione", &self.identities, selected, cx, |form, index| {
-            let login = match index.checked_sub(1).and_then(|i| form.identities.get(i)) {
-                Some(identity) => LoginDraft::Identity(identity.id.clone()),
-                None => LoginDraft::User(form.user.clone()),
-            };
-            form.ssh(|s| s.login = login);
-        })
+        self.choice(
+            tr!("Sign in with"),
+            tr!("User of the connection"),
+            &self.identities,
+            selected,
+            cx,
+            |form, index| {
+                let login = match index.checked_sub(1).and_then(|i| form.identities.get(i)) {
+                    Some(identity) => LoginDraft::Identity(identity.id.clone()),
+                    None => LoginDraft::User(form.user.clone()),
+                };
+                form.ssh(|s| s.login = login);
+            },
+        )
     }
 
     fn gateway(&self, ssh: &SshDraft, cx: &mut Context<Hub>) -> ComboBox {
         // XPipe also uses "this PC" as a gateway, which means none.
         let selected = ssh.gateway.as_ref().and_then(|id| self.gateways.iter().position(|g| &g.id == id));
         let selected = Some(selected.map_or(0, |i| i + 1));
-        self.choice("Passa da", "Nessuno: collegamento diretto", &self.gateways, selected, cx, |form, index| {
+        self.choice(tr!("Go through"), tr!("Nothing: connect directly"), &self.gateways, selected, cx, |form, index| {
             let gateway = index.checked_sub(1).and_then(|i| form.gateways.get(i)).map(|g| g.id.clone());
             form.ssh(|s| s.gateway = gateway);
         })
@@ -175,15 +184,15 @@ impl Form {
 
     fn choice(
         &self,
-        label: &'static str,
-        none: &'static str,
+        label: SharedString,
+        none: SharedString,
         options: &[Named],
         selected: Option<usize>,
         cx: &mut Context<Hub>,
         set: fn(&mut Form, usize),
     ) -> ComboBox {
         let hub = cx.entity();
-        ComboBox::new(self.control(label))
+        ComboBox::new(self.control(&label))
             .header(label)
             .stretch(true)
             .items(std::iter::once(none.to_string()).chain(options.iter().map(|o| o.name.clone())))

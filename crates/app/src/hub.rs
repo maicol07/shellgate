@@ -63,7 +63,7 @@ pub struct Hub {
     loading: bool,
     pub syncing: bool,
     pub questions: Vec<Question>,
-    pub error: Option<String>,
+    pub error: Option<SharedString>,
     section: Option<Kind>,
     page: Page,
     pub new_vault: NewVault,
@@ -96,7 +96,7 @@ impl Hub {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (settings, error) = match Settings::load() {
             Ok(settings) => (settings, None),
-            Err(error) => (Settings::default(), Some(error.to_string())),
+            Err(error) => (Settings::default(), Some(error.to_string().into())),
         };
         let mut hub = Self {
             settings,
@@ -154,7 +154,7 @@ impl Hub {
                     Err(error) => {
                         // Never show the connections of another workspace.
                         (hub.items, hub.catalog) = (Rc::default(), None);
-                        hub.error = Some(error);
+                        hub.error = Some(error.into());
                     }
                 }
                 cx.notify();
@@ -212,7 +212,7 @@ impl Hub {
     pub fn change<E: ToString + Send + 'static>(
         &mut self,
         work: impl FnOnce(&Catalog) -> Result<Option<String>, E> + Send + 'static,
-        explain: fn(&E) -> String,
+        explain: fn(&E) -> SharedString,
         cx: &mut Context<Self>,
     ) {
         let Some(catalog) = self.catalog.clone() else { return };
@@ -238,7 +238,9 @@ impl Hub {
         self.select(Some(item.id.clone()));
         self.error = match (&item.blocked, &self.catalog) {
             (Some(reason), _) => Some(text::blocked(reason)),
-            (None, Some(catalog)) => open_in_terminal(catalog.workspace(), item).map_err(|e| e.to_string()).err(),
+            (None, Some(catalog)) => {
+                open_in_terminal(catalog.workspace(), item).map_err(|e| e.to_string().into()).err()
+            }
             (None, None) => None,
         };
         cx.notify();
@@ -303,8 +305,8 @@ impl Hub {
                     AutoSuggestBox::new("search")
                         .text(self.query.clone())
                         .max_width(520.0)
-                        .placeholder("Cerca per nome, host, gruppo o tag")
-                        .accessibility_label("Cerca connessioni")
+                        .placeholder(tr!("Search by name, host, group or tag"))
+                        .accessibility_label(tr!("Search connections"))
                         .query_icon(glyphs::SEARCH)
                         .keyboard_accelerator(KeyboardAccelerator::control("K"))
                         .on_text_changed(move |text, _, _, cx| {
@@ -320,7 +322,7 @@ impl Hub {
     }
 
     fn navigation(&self, content: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut menu = vec![NavigationViewItem::new(ALL, "Tutte").icon(glyphs::HOME)];
+        let mut menu = vec![NavigationViewItem::new(ALL, tr!("All")).icon(glyphs::HOME)];
         menu.extend(
             KINDS
                 .into_iter()
@@ -340,11 +342,11 @@ impl Hub {
                 })
             })
             .menu_items(menu)
-            // The one of the library is always in English.
+            // The one of the library cannot be translated.
             .settings_visible(false)
             .footer_menu_items([
-                NavigationViewItem::new(CLEANUP, "Pulizia del vault").icon(glyphs::BROOM),
-                NavigationViewItem::new(SETTINGS, "Impostazioni").icon(glyphs::SETTINGS),
+                NavigationViewItem::new(CLEANUP, tr!("Clean up vault")).icon(glyphs::BROOM),
+                NavigationViewItem::new(SETTINGS, tr!("Settings")).icon(glyphs::SETTINGS),
             ])
             .selected(Some(match self.page {
                 Page::Settings => SETTINGS.to_string(),
@@ -376,13 +378,13 @@ impl Hub {
         let groups = self.groups();
         let count = groups.len();
         let recent = self.recent();
-        let title = self.section.map_or("Connessioni", text::kind);
+        let title = self.section.map_or(tr!("Connections"), text::kind);
         let has_vaults = !self.settings.active().vaults.is_empty();
         let mut actions = div().flex().items_center().gap(px(4.0));
         if self.syncing {
             actions = actions
                 .child(ProgressRing::new("syncing").size(px(16.0)))
-                .child(div().px(px(4.0)).text_color(colors.secondary).child("Sincronizzazione"));
+                .child(div().px(px(4.0)).text_color(colors.secondary).child(tr!("Syncing")));
         }
         // In the general list it would question every system at once.
         let sources = if self.section.is_some() { self.sources(self.section) } else { Vec::new() };
@@ -394,13 +396,13 @@ impl Hub {
                 .child(div().text_size(px(12.0)).text_color(colors.secondary).child(self.freshness(&sources)))
                 .child(
                     Button::new("refresh")
-                        .content("Aggiorna lo stato")
+                        .content(tr!("Refresh"))
                         .disabled(refreshing)
                         .on_click(cx.listener(move |hub, _, _, cx| hub.refresh(asked.clone(), cx))),
                 );
         }
         if has_vaults {
-            actions = actions.child(icon_button("new", glyphs::ADD, "Nuova connessione SSH").on_click(cx.listener(
+            actions = actions.child(icon_button("new", glyphs::ADD, tr!("New SSH connection")).on_click(cx.listener(
                 |hub, _, _, cx| {
                     hub.select(None);
                     hub.form = hub.catalog.as_ref().and_then(|c| Form::new(c));
@@ -409,7 +411,7 @@ impl Hub {
             )));
         }
         let (glyph, label) =
-            if has_vaults { (glyphs::SYNC, "Sincronizza") } else { (glyphs::REFRESH, "Ricarica il vault") };
+            if has_vaults { (glyphs::SYNC, tr!("Sync")) } else { (glyphs::REFRESH, tr!("Reload the vault")) };
         actions = actions.child(icon_button("reload", glyph, label).disabled(self.syncing).on_click(cx.listener(
             |hub, _, _, cx| {
                 hub.error = None;
@@ -428,8 +430,8 @@ impl Hub {
             page = page.child(
                 InfoBar::new("unreadable")
                     .severity(InfoBarSeverity::Warning)
-                    .title(format!("{unreadable} voci non leggibili"))
-                    .message("Appartengono a un altro utente o ruolo del vault, oppure sono danneggiate.")
+                    .title(tr!("Unreadable entries: %{count}", count = unreadable))
+                    .message(tr!("They belong to another user or role of the vault, or they are damaged."))
                     .closable(false)
                     .open(true),
             );
@@ -442,12 +444,11 @@ impl Hub {
         if !recent.is_empty() {
             let cards = recent.into_iter().enumerate().map(|(i, item)| self.recent_card(i, item, colors, cx));
             page = page
-                .child(div().text_color(colors.secondary).child("Recenti"))
+                .child(div().text_color(colors.secondary).child(tr!("Recent")))
                 .child(div().flex().gap(px(8.0)).pb(px(12.0)).children(cards));
         }
         if groups.is_empty() && self.error.is_none() {
-            page =
-                page.child(div().text_color(colors.secondary).child("Nessuna connessione corrisponde alla ricerca."));
+            page = page.child(div().text_color(colors.secondary).child(tr!("No connection matches the search.")));
         }
         page.children(groups.into_iter().map(|g| self.group(g, count, colors, cx))).into_any_element()
     }
@@ -457,7 +458,7 @@ impl Hub {
         self.error.as_ref().map(|error| {
             InfoBar::new("error")
                 .severity(InfoBarSeverity::Error)
-                .title("Operazione non riuscita")
+                .title(tr!("Something went wrong"))
                 .message(error.clone())
                 .open(true)
                 .on_close(move |_, cx| {
@@ -496,7 +497,7 @@ impl Hub {
         div().flex_1().min_w(px(0.0)).child(
             Button::new(("recent", index))
                 .stretch(true)
-                .accessibility_label(format!("Apri {}", item.name))
+                .accessibility_label(tr!("Open %{name}", name = item.name))
                 .content(content.into_any_element())
                 .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, cx))),
         )
@@ -510,7 +511,7 @@ impl Hub {
             .items_center()
             .gap(px(12.0))
             .child(FontIcon::new(glyph(group.kind)).font_size(16.0))
-            .child(if group.name.is_empty() { "Senza gruppo".to_string() } else { group.name.clone() })
+            .child(if group.name.is_empty() { tr!("No group") } else { group.name.clone().into() })
             .child(div().text_size(px(12.0)).text_color(colors.secondary).child(group.items.len().to_string()));
         let key = (group.kind, group.name.clone());
         let hub = cx.entity();
@@ -651,15 +652,15 @@ fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> Any
             Button::new(("terminal", index))
                 .subtle()
                 .tab_stop(false)
-                .accessibility_label(format!("Apri terminale su {}", item.name))
-                .content("Terminale")
+                .accessibility_label(tr!("Open a terminal on %{name}", name = item.name))
+                .content(tr!("Terminal"))
                 .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.open(&open, cx))),
         );
     }
     row.into_any_element()
 }
 
-pub fn page(title: &'static str, actions: Option<gpui::Div>) -> gpui::Div {
+pub fn page(title: SharedString, actions: Option<gpui::Div>) -> gpui::Div {
     div().w_full().flex().flex_col().gap(px(8.0)).p(px(24.0)).child(
         div()
             .flex()
@@ -671,7 +672,7 @@ pub fn page(title: &'static str, actions: Option<gpui::Div>) -> gpui::Div {
     )
 }
 
-pub fn icon_button(id: &'static str, glyph: Glyph, label: &'static str) -> Button {
+pub fn icon_button(id: &'static str, glyph: Glyph, label: SharedString) -> Button {
     Button::new(id).subtle().accessibility_label(label).content(FontIcon::new(glyph).font_size(16.0).into_any_element())
 }
 
@@ -684,20 +685,20 @@ pub fn production(colors: Colors) -> gpui::Div {
         .border_color(hsla(colors.critical))
         .text_color(hsla(colors.critical))
         .text_size(px(12.0))
-        .child("Produzione")
+        .child(tr!("Production"))
 }
 
-pub fn two_lines(first: String, second: String, colors: Colors) -> gpui::Div {
+pub fn two_lines(first: impl Into<SharedString>, second: impl Into<SharedString>, colors: Colors) -> gpui::Div {
     div()
         .flex()
         .flex_col()
         .min_w(px(0.0))
         .line_height(relative(1.4))
-        .child(div().truncate().child(first))
-        .child(div().truncate().text_size(px(12.0)).text_color(colors.secondary).child(second))
+        .child(div().truncate().child(first.into()))
+        .child(div().truncate().text_size(px(12.0)).text_color(colors.secondary).child(second.into()))
 }
 
-pub fn field(label: &'static str, value: &str, colors: Colors) -> Option<gpui::Div> {
+pub fn field(label: SharedString, value: &str, colors: Colors) -> Option<gpui::Div> {
     (!value.is_empty()).then(|| {
         div()
             .flex()
@@ -707,7 +708,7 @@ pub fn field(label: &'static str, value: &str, colors: Colors) -> Option<gpui::D
     })
 }
 
-pub fn used(item: &Item) -> String {
+pub fn used(item: &Item) -> SharedString {
     item.last_used.map(|t| text::ago(now().saturating_sub(t))).unwrap_or_default()
 }
 

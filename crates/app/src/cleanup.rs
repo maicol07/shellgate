@@ -27,7 +27,7 @@ impl Hub {
         let Some(catalog) = self.catalog.clone() else { return };
         self.cleanup.searching = true;
         let work = cx.background_spawn(async move {
-            let listened = catalog.listen().map_err(|e| e.to_string());
+            let listened = catalog.listen().map_err(|e| e.to_string().into());
             (catalog.stale(), listened.err())
         });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -55,35 +55,35 @@ impl Hub {
         actions = actions
             .child(
                 Button::new("refresh-all")
-                    .content("Aggiorna lo stato")
+                    .content(tr!("Refresh"))
                     .disabled(busy || sources.is_empty())
                     .on_click(cx.listener(move |hub, _, _, cx| hub.refresh(refreshed.clone(), cx))),
             )
             .child(
                 Button::new("delete-stale")
                     .accent()
-                    .content(format!("Elimina ({count})"))
+                    .content(tr!("Delete (%{count})", count = count))
                     .disabled(busy || count == 0)
                     .on_click(cx.listener(|hub, _, _, cx| {
                         hub.cleanup.confirming = true;
                         cx.notify();
                     })),
             );
-        let intro = "Voci che non portano più da nessuna parte, secondo l'ultimo aggiornamento dello stato. \
-            Si eliminano solo dal vault: i sistemi remoti non cambiano.";
-        let mut out = page("Pulizia del vault", Some(actions))
+        let intro = tr!("Entries that no longer lead anywhere, as of the last refresh. They are deleted only from \
+            the vault: the remote systems do not change.");
+        let mut out = page(tr!("Clean up vault"), Some(actions))
             .children(self.error_bar(cx))
             .children(self.refresh_errors(&sources))
             .child(div().text_color(colors.secondary).child(intro))
             .child(div().text_size(px(12.0)).text_color(colors.secondary).child(self.freshness(&sources)));
         let found = self.cleanup.found.as_deref().unwrap_or_default();
         if found.is_empty() && self.cleanup.found.is_some() {
-            out = out.child("Nessuna voce da eliminare.");
+            out = out.child(tr!("Nothing to delete."));
         }
         let readonly = found.iter().filter(|s| !s.item.editable).count();
         if readonly > 0 {
             let text =
-                format!("{readonly} voci sono in sola lettura: per eliminarle aggiungi il vault dalle impostazioni.");
+                tr!("Read-only entries: %{count}. Add the vault in the settings to delete them.", count = readonly);
             out = out.child(div().text_color(colors.secondary).child(text));
         }
         out.children(found.iter().map(|stale| self.stale_row(stale, colors, cx)))
@@ -92,13 +92,13 @@ impl Hub {
     fn stale_row(&self, stale: &Stale, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (item, hub, id) = (&stale.item, cx.entity(), stale.item.id.clone());
         let why = match &stale.why {
-            Why::Gone => "Non esiste più".into(),
-            Why::Duplicate(name) => format!("Uguale a «{name}»"),
+            Why::Gone => tr!("No longer exists"),
+            Why::Duplicate(name) => tr!("Same as “%{name}”", name = name),
             Why::Silent(since) => {
-                format!("Non risponde dal primo controllo, {}", text::ago(now().saturating_sub(*since)))
+                tr!("No answer since the first check, %{when}", when = text::ago(now().saturating_sub(*since)))
             }
         };
-        let place = if item.group.is_empty() { why } else { format!("{why} · {}", item.group) };
+        let place = if item.group.is_empty() { why } else { format!("{why} · {}", item.group).into() };
         let check = CheckBox::new(SharedString::from(format!("stale/{id}")))
             .checked(self.cleanup.chosen.contains(&id))
             .disabled(!item.editable)
@@ -141,18 +141,18 @@ impl Hub {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child("Spariscono da tutti i dispositivi che usano il vault.")
+            .child(tr!("They disappear from every device that uses the vault."))
             .child(div().h(px(height)).child(ScrollViewer::new("stale-names").size_full().child(list)));
         ContentDialog::new("confirm-cleanup")
             .open(self.cleanup.confirming)
             .title(if names.len() == 1 {
-                "Eliminare una voce?".into()
+                tr!("Delete one entry?")
             } else {
-                format!("Eliminare {} voci?", names.len())
+                tr!("Delete %{count} entries?", count = names.len())
             })
             .content(content.into_any_element())
-            .primary_button_text("Elimina")
-            .close_button_text("Annulla")
+            .primary_button_text(tr!("Delete"))
+            .close_button_text(tr!("Cancel"))
             .default_button(ContentDialogButton::Close)
             .on_result(move |result, _, cx| {
                 hub.update(cx, |hub, cx| {

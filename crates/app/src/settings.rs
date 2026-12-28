@@ -2,17 +2,19 @@
 
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, IntoElement, ParentElement, Styled, WeakEntity, Window, div, prelude::*, px};
+use gpui::{
+    App, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
+};
 use gpui_winui::{Button, ComboBox, SystemBackdrop, TextBox, ToggleSwitch, WinUiRoot};
-use shellgate_core::{Settings, Workspace, clone, remote_url, running_agents, xpipe_dir};
+use shellgate_core::{Language, Settings, Workspace, clone, remote_url, running_agents, xpipe_dir};
 
 use crate::{
     hub::{Colors, Hub, page, two_lines},
     text,
 };
 
-const OPENSSH: &str = "Predefinito di OpenSSH";
-const INHERITED: &str = "Quello del workspace";
+/// Each language in its own words, so that everyone finds theirs.
+const LANGUAGES: [(Language, &str); 2] = [(Language::English, "English"), (Language::Italian, "Italiano")];
 
 #[derive(Default)]
 pub struct NewVault {
@@ -28,7 +30,7 @@ impl Hub {
         change(&mut self.settings);
         match self.settings.save() {
             Ok(()) => self.reload(cx),
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => self.error = Some(error.to_string().into()),
         }
         cx.notify();
     }
@@ -39,7 +41,7 @@ impl Hub {
         let hub = cx.entity();
         let workspaces = ComboBox::new("workspace")
             .width(260.0)
-            .accessibility_label("Workspace attivo")
+            .accessibility_label(tr!("Active workspace"))
             .selected_index(names.iter().position(|n| *n == active.name))
             .items(names.clone())
             .on_selection_changed(move |index, _, cx| {
@@ -53,46 +55,64 @@ impl Hub {
                 })
             });
         let vaults = match active.vaults.is_empty() {
-            true => "Sola lettura, dal vault di XPipe su questo PC".to_string(),
-            false => self.remotes.iter().map(|r| without_login(r)).collect::<Vec<_>>().join(", "),
+            true => tr!("Read-only, from the XPipe vault on this PC"),
+            false => self.remotes.iter().map(|r| without_login(r)).collect::<Vec<_>>().join(", ").into(),
         };
         let agents = Rc::new(running_agents());
-        let agent = agent_box("agent", OPENSSH, &agents, active.agent.as_ref(), cx, |workspace, agent| {
-            workspace.agent = agent;
-        });
+        let agent =
+            agent_box("agent", tr!("OpenSSH default"), &agents, active.agent.as_ref(), cx, |workspace, agent| {
+                workspace.agent = agent;
+            });
         let identities = self.catalog.as_ref().map(|c| c.identities()).unwrap_or_default();
         let identities = identities.into_iter().map(|identity| {
             let chosen = active.agents.get(&identity.id);
             let id = format!("agent/{}", identity.id);
-            let choose = agent_box(id, INHERITED, &agents, chosen, cx, move |workspace, agent| {
+            let choose = agent_box(id, tr!("Same as the workspace"), &agents, chosen, cx, move |workspace, agent| {
                 match agent {
                     Some(agent) => workspace.agents.insert(identity.id.clone(), agent),
                     None => workspace.agents.remove(&identity.id),
                 };
             });
-            card(two_lines(identity.name, "Agente SSH dell'identità".into(), colors), choose, colors)
+            card(two_lines(identity.name, tr!("SSH agent of the identity"), colors), choose, colors)
         });
         let identities: Vec<gpui::Div> = identities.collect();
         let hub = cx.entity();
         let mica = ToggleSwitch::new("mica")
             .is_on(self.settings.mica_alt)
-            .on_content("Attivo")
-            .off_content("Non attivo")
+            .on_content(tr!("On"))
+            .off_content(tr!("Off"))
             .accessibility_label("Mica Alt")
             .on_change(move |on, window, cx| {
                 WinUiRoot::set_backdrop(backdrop(on), window, cx);
                 hub.update(cx, |hub, cx| hub.configure(|s| s.mica_alt = on, cx))
             });
-        page("Impostazioni", None)
+        let language = LANGUAGES.iter().position(|(l, _)| *l == self.settings.language);
+        let hub = cx.entity();
+        let languages = ComboBox::new("language")
+            .width(260.0)
+            .accessibility_label(tr!("Language"))
+            .selected_index(language)
+            .items(LANGUAGES.map(|(_, name)| name.to_string()))
+            .on_selection_changed(move |index, _, cx| {
+                let Some((language, _)) = index.and_then(|i| LANGUAGES.get(i)).copied() else { return };
+                rust_i18n::set_locale(locale(language));
+                hub.update(cx, |hub, cx| hub.configure(|s| s.language = language, cx))
+            });
+        page(tr!("Settings"), None)
             .children(self.error_bar(cx))
-            .child(section("Workspace"))
-            .child(card(two_lines("Workspace attivo".into(), vaults, colors), workspaces, colors))
+            .child(section(tr!("Workspace")))
+            .child(card(two_lines(tr!("Active workspace"), vaults, colors), workspaces, colors))
             .child(self.new_vault(colors, cx))
-            .child(section("Agente SSH"))
-            .child(card(two_lines("Agente del workspace".into(), agents_found(&agents), colors), agent, colors))
+            .child(section(tr!("SSH agent")))
+            .child(card(two_lines(tr!("Agent of the workspace"), agents_found(&agents), colors), agent, colors))
             .children(identities)
-            .child(section("Aspetto"))
-            .child(card(two_lines("Mica Alt".into(), "Tinta della finestra più marcata".into(), colors), mica, colors))
+            .child(section(tr!("Appearance")))
+            .child(card(
+                two_lines(tr!("Language"), tr!("Some messages of other programs stay in English"), colors),
+                languages,
+                colors,
+            ))
+            .child(card(two_lines("Mica Alt", tr!("Stronger window tint"), colors), mica, colors))
     }
 
     fn new_vault(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -112,10 +132,10 @@ impl Hub {
         let add = Button::new("add-vault")
             .accent()
             .disabled(!ready)
-            .content(if new.cloning { "Clonazione in corso" } else { "Aggiungi" })
+            .content(if new.cloning { tr!("Cloning") } else { tr!("Add") })
             .on_click(cx.listener(|hub, _, _, cx| hub.add_vault(cx)));
         let find = Button::new("find-remote")
-            .content("Usa quello di XPipe")
+            .content(tr!("Use XPipe's"))
             .disabled(new.cloning)
             .on_click(cx.listener(|hub, _, _, cx| hub.use_xpipe_remote(cx)));
         div()
@@ -128,18 +148,18 @@ impl Hub {
             .border_color(colors.stroke)
             .bg(colors.card)
             .child(two_lines(
-                "Aggiungi un vault".into(),
-                "Shellgate modifica un proprio clone del repository. XPipe riceve le modifiche tramite git.".into(),
+                tr!("Add a vault"),
+                tr!("Shellgate changes its own clone of the repository. XPipe receives the changes through git."),
                 colors,
             ))
-            .child(edit("vault-name", &new.name, cx, |v, text| v.name = text).header("Nome del workspace"))
-            .child(edit("vault-remote", &new.remote, cx, |v, text| v.remote = text).header("Repository git"))
+            .child(edit("vault-name", &new.name, cx, |v, text| v.name = text).header(tr!("Workspace name")))
+            .child(edit("vault-remote", &new.remote, cx, |v, text| v.remote = text).header(tr!("Git repository")))
             .child(
                 ToggleSwitch::new("vault-xpipe")
                     .is_on(new.xpipe)
-                    .header("Mostra anche le voci che XPipe non sincronizza")
-                    .on_content("Sì, in sola lettura")
-                    .off_content("No")
+                    .header(tr!("Also show the entries that XPipe does not sync"))
+                    .on_content(tr!("Yes, read-only"))
+                    .off_content(tr!("No"))
                     .on_change(move |on, _, cx| {
                         hub.update(cx, |hub, cx| {
                             hub.new_vault.xpipe = on;
@@ -160,10 +180,10 @@ impl Hub {
                         hub.new_vault.remote = remote;
                         hub.new_vault.xpipe = true;
                         if hub.new_vault.name.is_empty() {
-                            hub.new_vault.name = "Personale".into();
+                            hub.new_vault.name = tr!("Personal").into();
                         }
                     }
-                    None => hub.error = Some("XPipe non sincronizza il vault con un repository git.".into()),
+                    None => hub.error = Some(tr!("XPipe does not sync its vault with a git repository.")),
                 }
                 cx.notify();
             });
@@ -175,7 +195,7 @@ impl Hub {
         let (name, remote) = (self.new_vault.name.trim().to_string(), self.new_vault.remote.trim().to_string());
         let dir = match self.settings.clone_dir(&remote) {
             Ok(dir) => dir,
-            Err(error) => return self.error = Some(error.to_string()),
+            Err(error) => return self.error = Some(error.to_string().into()),
         };
         self.new_vault.cloning = true;
         self.error = None;
@@ -203,6 +223,13 @@ impl Hub {
     }
 }
 
+pub fn locale(language: Language) -> &'static str {
+    match language {
+        Language::English => "en",
+        Language::Italian => "it",
+    }
+}
+
 pub fn backdrop(mica_alt: bool) -> SystemBackdrop {
     if mica_alt { SystemBackdrop::MicaAlt } else { SystemBackdrop::Mica }
 }
@@ -215,17 +242,17 @@ fn without_login(remote: &str) -> String {
     }
 }
 
-fn agents_found(agents: &[String]) -> String {
+fn agents_found(agents: &[String]) -> SharedString {
     match agents.len() {
-        0 => "Nessun agente in ascolto".into(),
-        1 => "Un agente in ascolto".into(),
-        n => format!("{n} agenti in ascolto"),
+        0 => tr!("No agent is running"),
+        1 => tr!("One agent is running"),
+        n => tr!("%{count} agents are running", count = n),
     }
 }
 
 fn agent_box(
-    id: impl Into<gpui::SharedString>,
-    none: &'static str,
+    id: impl Into<SharedString>,
+    none: SharedString,
     agents: &[String],
     chosen: Option<&String>,
     cx: &mut Context<Hub>,
@@ -238,7 +265,7 @@ fn agent_box(
     let hub = cx.entity();
     ComboBox::new(id.into())
         .width(260.0)
-        .accessibility_label("Agente SSH")
+        .accessibility_label(tr!("SSH agent"))
         .items(std::iter::once(none.to_string()).chain(agents.clone()))
         .selected_index(Some(selected))
         .on_selection_changed(move |index: Option<usize>, _: &mut Window, cx: &mut App| {
@@ -248,7 +275,7 @@ fn agent_box(
         })
 }
 
-fn section(title: &'static str) -> impl IntoElement {
+fn section(title: SharedString) -> impl IntoElement {
     div().pt(px(16.0)).pb(px(4.0)).child(title)
 }
 

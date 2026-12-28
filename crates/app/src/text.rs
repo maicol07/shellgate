@@ -1,150 +1,154 @@
-//! Italian interface text for values that come from the core.
+//! Interface text for values that come from the core.
 
+use gpui::SharedString;
 use shellgate_core::{Action, EditError, Failure, Kind, LiveError, Reason, ResolveError, SyncError};
 
-pub fn kind(kind: Kind) -> &'static str {
+pub fn kind(kind: Kind) -> SharedString {
     match kind {
-        Kind::Server => "Server SSH",
-        Kind::Container => "Container",
-        Kind::Service => "Stack e servizi",
-        Kind::Kubernetes => "Kubernetes",
-        Kind::Aws => "AWS",
-        Kind::Local => "Questo PC",
-        Kind::Shell => "Ambienti shell",
-        Kind::Other => "Altro",
+        Kind::Server => tr!("SSH servers"),
+        Kind::Container => tr!("Containers"),
+        Kind::Service => tr!("Stacks and services"),
+        Kind::Kubernetes => tr!("Kubernetes"),
+        Kind::Aws => tr!("AWS"),
+        Kind::Local => tr!("This PC"),
+        Kind::Shell => tr!("Shell environments"),
+        Kind::Other => tr!("Other"),
     }
 }
 
 /// What the detail of an item of this kind is.
-pub fn detail(kind: Kind) -> &'static str {
+pub fn detail(kind: Kind) -> SharedString {
     match kind {
-        Kind::Container => "Immagine",
-        Kind::Kubernetes => "Namespace",
-        Kind::Service => "Immagine o nodo",
-        _ => "Indirizzo",
+        Kind::Container => tr!("Image"),
+        Kind::Kubernetes => tr!("Namespace"),
+        Kind::Service => tr!("Image or node"),
+        _ => tr!("Address"),
     }
 }
 
-pub fn blocked(error: &ResolveError) -> String {
+pub fn blocked(error: &ResolveError) -> SharedString {
     match error {
-        ResolveError::Unsupported(kind) => format!("Le connessioni di tipo {kind} non si possono ancora aprire."),
-        ResolveError::UnsupportedOption(option) => format!("Usa un'opzione non ancora supportata: {option}."),
-        ResolveError::MissingReference => "Dipende da una connessione mancante o non leggibile.".into(),
-        ResolveError::Cycle => "Le connessioni da cui dipende formano un ciclo.".into(),
-        ResolveError::NoAddress => "L'indirizzo non è ancora noto: aggiorna lo stato.".into(),
-        ResolveError::Stopped => "Non è in esecuzione.".into(),
-        ResolveError::NoNode(node) => format!("Gira sul nodo {node}, che nessuna connessione SSH raggiunge."),
-        ResolveError::NoShell => "È un insieme di container: apri uno di quelli.".into(),
-        ResolveError::OtherVault => "Dipende da una connessione di un altro vault.".into(),
-        ResolveError::Unsafe(field) => format!("Contiene caratteri non ammessi: {field}."),
+        ResolveError::Unsupported(kind) => tr!("Connections of type %{kind} cannot be opened yet.", kind = kind),
+        ResolveError::UnsupportedOption(option) => {
+            tr!("It uses a setting that is not supported yet: %{option}.", option = tr!(*option))
+        }
+        ResolveError::MissingReference => tr!("It depends on a connection that is missing or unreadable."),
+        ResolveError::Cycle => tr!("The connections it depends on form a loop."),
+        ResolveError::NoAddress => tr!("Its address is not known yet: refresh first."),
+        ResolveError::Stopped => tr!("It is not running."),
+        ResolveError::NoNode(node) => tr!("It runs on node %{node}, which no SSH connection reaches.", node = node),
+        ResolveError::NoShell => tr!("This is a set of containers: open one of them."),
+        ResolveError::OtherVault => tr!("It depends on a connection of another vault."),
+        ResolveError::Unsafe(field) => {
+            tr!("It contains characters that are not allowed: %{field}.", field = tr!(*field))
+        }
     }
 }
 
-pub fn live_error(error: &LiveError) -> String {
+pub fn live_error(error: &LiveError) -> SharedString {
     match error {
         LiveError::Resolve(error) => blocked(error),
-        LiveError::Timeout => "Nessuna risposta entro il tempo previsto.".into(),
-        LiveError::Start { program, .. } => format!("Non riesco ad avviare {program}: è installato?"),
-        _ => error.to_string(),
+        LiveError::Timeout => tr!("No answer in time."),
+        LiveError::Start { program, .. } => tr!("Cannot start %{program}: is it installed?", program = program),
+        _ => error.to_string().into(),
     }
 }
 
-pub fn action(action: Action) -> &'static str {
+pub fn action(action: Action) -> SharedString {
     match action {
-        Action::Start => "Avvia",
-        Action::Stop => "Arresta",
-        Action::Restart => "Riavvia",
-        Action::Update => "Aggiorna immagine",
-        Action::Scale(_) => "Scala",
+        Action::Start => tr!("Start"),
+        Action::Stop => tr!("Stop"),
+        Action::Restart => tr!("Restart"),
+        Action::Update => tr!("Update image"),
+        Action::Scale(_) => tr!("Scale"),
     }
 }
 
 /// Words of AWS, Kubernetes and Docker. The others are shown as they are.
-pub fn state(state: &str) -> String {
+pub fn state(state: &str) -> SharedString {
     match state.to_lowercase().as_str() {
-        "running" => "In esecuzione",
-        "stopped" | "exited" => "Arrestato",
-        "stopping" | "shutting-down" => "In arresto",
-        "pending" | "starting" | "preparing" | "restarting" => "In avvio",
-        "paused" => "In pausa",
-        "succeeded" => "Completato",
-        "failed" => "Non riuscito",
-        "missing" | "terminated" => "Non esiste più",
-        _ => return state.into(),
+        "running" => tr!("Running"),
+        "stopped" | "exited" => tr!("Stopped"),
+        "stopping" | "shutting-down" => tr!("Stopping"),
+        "pending" | "starting" | "preparing" | "restarting" => tr!("Starting"),
+        "paused" => tr!("Paused"),
+        "succeeded" => tr!("Completed"),
+        "failed" => tr!("Failed"),
+        "missing" | "terminated" => tr!("No longer exists"),
+        _ => state.to_string().into(),
     }
-    .into()
 }
 
-pub fn sync_error(error: &SyncError) -> String {
+pub fn sync_error(error: &SyncError) -> SharedString {
     match error {
-        SyncError::Timeout { .. } => "Il repository non risponde: l'agente SSH potrebbe essere bloccato.".into(),
-        SyncError::NotAVault => "Il repository non contiene un vault di XPipe.".into(),
+        SyncError::Timeout { .. } => tr!("The repository does not answer: the SSH agent may be locked."),
+        SyncError::NotAVault => tr!("The repository does not contain an XPipe vault."),
         SyncError::UnsupportedVersion(version) => {
-            format!("Il vault ha il formato {version}, che questa versione non sa scrivere.")
+            tr!("The vault has format %{version}, which this version cannot write.", version = version)
         }
-        SyncError::Unmergeable(file) => format!("Cambiato da entrambe le parti e non unibile: {file}."),
-        SyncError::Git { step, message } => format!("git {step}: {message}"),
-        SyncError::Start(_) | SyncError::Lock(_) | SyncError::Paths(_) => error.to_string(),
+        SyncError::Unmergeable(file) => tr!("Changed on both sides and impossible to merge: %{file}.", file = file),
+        SyncError::Git { step, message } => format!("git {step}: {message}").into(),
+        SyncError::Start(_) | SyncError::Lock(_) | SyncError::Paths(_) => error.to_string().into(),
     }
 }
 
-pub fn edit_error(error: &EditError) -> String {
+pub fn edit_error(error: &EditError) -> SharedString {
     match error {
-        EditError::ReadOnly => "Questa voce è in sola lettura.".into(),
-        EditError::Encrypted => "La voce è cifrata e non si può ancora modificare.".into(),
+        EditError::ReadOnly => tr!("This entry is read-only."),
+        EditError::Encrypted => tr!("This entry is encrypted and cannot be edited yet."),
         EditError::Invalid(field) => {
             let field = match *field {
-                "name" => "Nome",
-                "tag" => "Tag",
-                "host name" => "Host",
-                "port" => "Porta",
-                _ => "Utente",
+                "name" => tr!("Name"),
+                "tag" => tr!("Tags"),
+                "host name" => tr!("Host"),
+                "port" => tr!("Port"),
+                _ => tr!("User"),
             };
-            format!("{field}: campo vuoto o con caratteri non ammessi.")
+            tr!("%{field}: empty, or with characters that are not allowed.", field = field)
         }
-        EditError::Loop => "Il passaggio scelto riporterebbe a questa connessione.".into(),
-        EditError::InUse(names) => format!("È usata da altre voci: {}.", names.join(", ")),
-        EditError::File { .. } | EditError::Malformed(_) | EditError::Paths(_) => error.to_string(),
+        EditError::Loop => tr!("The chosen gateway would lead back to this connection."),
+        EditError::InUse(names) => tr!("Other entries use it: %{names}.", names = names.join(", ")),
+        EditError::File { .. } | EditError::Malformed(_) | EditError::Paths(_) => error.to_string().into(),
     }
 }
 
-pub fn failure(failure: &Failure) -> &'static str {
+pub fn failure(failure: &Failure) -> SharedString {
     match failure.reason {
-        Reason::UnknownName => "Il nome dell'host non esiste.",
-        Reason::Unreachable => "Il sistema non risponde.",
-        Reason::NoHandshake => "Accetta connessioni ma non risponde come server SSH.",
-        Reason::HostKey => "La chiave del server è nuova o è cambiata: apri un terminale per verificarla.",
-        Reason::AgentSilent => "L'agente SSH non risponde: forse è bloccato o attende un'approvazione.",
-        Reason::AgentMissing => "L'agente SSH non è in esecuzione.",
-        Reason::AgentRefused => "L'agente SSH ha rifiutato di usare la chiave.",
-        Reason::Denied => "Il server ha rifiutato l'accesso.",
-        Reason::Stopped => "Non è in esecuzione.",
-        Reason::Timeout => "Nessuna risposta entro il tempo previsto.",
-        Reason::Other => "Il passaggio non è riuscito.",
+        Reason::UnknownName => tr!("The host name does not exist."),
+        Reason::Unreachable => tr!("The system does not answer."),
+        Reason::NoHandshake => tr!("It accepts connections but does not answer as an SSH server."),
+        Reason::HostKey => tr!("The key of the server is new or has changed: open a terminal to verify it."),
+        Reason::AgentSilent => tr!("The SSH agent does not answer: it may be locked or waiting for an approval."),
+        Reason::AgentMissing => tr!("The SSH agent is not running."),
+        Reason::AgentRefused => tr!("The SSH agent refused to use the key."),
+        Reason::Denied => tr!("The server denied access."),
+        Reason::Stopped => tr!("It is not running."),
+        Reason::Timeout => tr!("No answer in time."),
+        Reason::Other => tr!("This step failed."),
     }
 }
 
 /// A field of the vault files.
-pub fn field_name(field: &str) -> &str {
+pub fn field_name(field: &str) -> SharedString {
     match field {
-        "name" => "nome",
-        "tags" => "tag",
-        "notes" => "note",
-        "host" => "host",
-        "port" => "porta",
-        "gateway" => "passaggio",
-        "categoryUuid" => "categoria",
-        _ if field.starts_with("identity") => "accesso",
-        _ => field,
+        "name" => tr!("name"),
+        "tags" => tr!("tags"),
+        "notes" => tr!("notes"),
+        "host" => tr!("host"),
+        "port" => tr!("port"),
+        "gateway" => tr!("gateway"),
+        "categoryUuid" => tr!("category"),
+        _ if field.starts_with("identity") => tr!("sign-in"),
+        _ => field.to_string().into(),
     }
 }
 
-pub fn ago(seconds: u64) -> String {
+pub fn ago(seconds: u64) -> SharedString {
     match seconds {
-        0..60 => "adesso".into(),
-        60..3600 => format!("{} min fa", seconds / 60),
-        3600..86_400 => format!("{} h fa", seconds / 3600),
-        86_400..172_800 => "ieri".into(),
-        _ => format!("{} giorni fa", seconds / 86_400),
+        0..60 => tr!("just now"),
+        60..3600 => tr!("%{count} min ago", count = seconds / 60),
+        3600..86_400 => tr!("%{count} h ago", count = seconds / 3600),
+        86_400..172_800 => tr!("yesterday"),
+        _ => tr!("%{count} days ago", count = seconds / 86_400),
     }
 }

@@ -93,18 +93,19 @@ impl LogView {
 
     pub fn render(&self, colors: Colors, cx: &mut Context<Hub>) -> AnyElement {
         let hub = cx.entity();
-        let back = icon_button("close-log", glyphs::BACK, "Torna all'elenco").on_click(cx.listener(|hub, _, _, cx| {
-            hub.log = None;
-            cx.notify();
-        }));
+        let back =
+            icon_button("close-log", glyphs::BACK, tr!("Back to the list")).on_click(cx.listener(|hub, _, _, cx| {
+                hub.log = None;
+                cx.notify();
+            }));
         let status = match (self.open, self.lines.is_empty()) {
             (true, true) => div().child(ProgressRing::new("reading-log").size(px(16.0))),
-            (true, false) => div().child(format!("{} righe, in diretta", self.shown.len())),
-            (false, _) => div().child(format!("{} righe, terminato", self.shown.len())),
+            (true, false) => div().child(tr!("Lines: %{count}, live", count = self.shown.len())),
+            (false, _) => div().child(tr!("Lines: %{count}, ended", count = self.shown.len())),
         };
         let filter = TextBox::new("log-filter")
-            .placeholder("Mostra solo le righe che contengono")
-            .accessibility_label("Filtro")
+            .placeholder(tr!("Show only lines that contain"))
+            .accessibility_label(tr!("Filter"))
             .text(self.filter.clone())
             .on_text_changed(move |text, _, cx| {
                 let text = text.to_string();
@@ -118,7 +119,7 @@ impl LogView {
                 })
             });
         let copied = self.shown.clone();
-        let copy = Button::new("copy-log").content("Copia").on_click(move |_, _, cx| {
+        let copy = Button::new("copy-log").content(tr!("Copy")).on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copied.join("\n")));
         });
         let shown = self.shown.clone();
@@ -140,7 +141,7 @@ impl LogView {
                     .truncate()
                     .line_height(relative(1.4))
                     .text_size(px(20.0))
-                    .child(format!("Log di {}", self.name)),
+                    .child(tr!("Log of %{name}", name = self.name)),
             )
             .child(status.text_color(colors.secondary))
             .child(copy);

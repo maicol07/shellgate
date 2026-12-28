@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use gpui::{AsyncApp, Context, IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px};
+use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px};
 use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, InfoBarSeverity, NumberBox,
 };
@@ -23,7 +23,7 @@ const AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_secs(5), Duration::
 #[derive(Default)]
 pub struct Source {
     pub running: bool,
-    pub error: Option<String>,
+    pub error: Option<SharedString>,
 }
 
 /// An action to confirm, or its result.
@@ -95,11 +95,11 @@ impl Hub {
     }
 
     /// How old the oldest answer is, or that some never came.
-    pub fn freshness(&self, sources: &[String]) -> String {
-        let Some(catalog) = &self.catalog else { return String::new() };
+    pub fn freshness(&self, sources: &[String]) -> SharedString {
+        let Some(catalog) = &self.catalog else { return SharedString::default() };
         match sources.iter().map(|s| catalog.refreshed(s)).min().flatten() {
-            Some(time) => format!("Stato di: {}", text::ago(now().saturating_sub(time))),
-            None => "Stato mai aggiornato, o solo in parte".into(),
+            Some(time) => tr!("Refreshed: %{when}", when = text::ago(now().saturating_sub(time))),
+            None => tr!("Never refreshed, or only in part"),
         }
     }
 
@@ -112,7 +112,7 @@ impl Hub {
         (!errors.is_empty()).then(|| {
             InfoBar::new("refresh-errors")
                 .severity(InfoBarSeverity::Warning)
-                .title("Stato non aggiornato")
+                .title(tr!("Could not refresh"))
                 .message(errors.join("\n"))
                 .closable(false)
                 .open(true)
@@ -139,8 +139,8 @@ impl Hub {
         {
             let wanted = self.scale.unwrap_or(present);
             let (hub, item) = (cx.entity(), item.clone());
-            let number = NumberBox::new(gpui::SharedString::from(format!("scale/{}", item.id)))
-                .header("Repliche")
+            let number = NumberBox::new(SharedString::from(format!("scale/{}", item.id)))
+                .header(tr!("Replicas"))
                 .value(f64::from(wanted))
                 .minimum(0.0)
                 .maximum(1000.0)
@@ -153,7 +153,7 @@ impl Hub {
                     }
                 });
             let scale = Button::new("scale")
-                .content("Scala")
+                .content(tr!("Scale"))
                 .disabled(busy || wanted == present)
                 .on_click(cx.listener(move |hub, _, _, cx| hub.request(item.clone(), Action::Scale(wanted), cx)));
             row = row.child(div().flex().items_end().gap(px(8.0)).child(number).child(scale));
@@ -200,21 +200,23 @@ impl Hub {
     pub fn confirm_action(&self, cx: &mut Context<Self>) -> ContentDialog {
         let hub = cx.entity();
         let (title, label, production) = match &self.confirming {
-            Some(Request { item, action }) => {
-                (format!("{} «{}»", text::action(*action), item.name), text::action(*action), item.production)
-            }
+            Some(Request { item, action }) => (
+                tr!("%{action} “%{name}”", action = text::action(*action), name = item.name),
+                text::action(*action),
+                item.production,
+            ),
             None => Default::default(),
         };
         let warning = match production {
-            true => "È un sistema di produzione. Chi lo sta usando perderà il collegamento.",
-            false => "Chi lo sta usando perderà il collegamento.",
+            true => tr!("This is a production system. Whoever is using it will be disconnected."),
+            false => tr!("Whoever is using it will be disconnected."),
         };
         ContentDialog::new("confirm-action")
             .open(self.confirming.is_some())
             .title(title)
             .content(warning)
             .primary_button_text(label)
-            .close_button_text("Annulla")
+            .close_button_text(tr!("Cancel"))
             .default_button(ContentDialogButton::Close)
             .on_result(move |result, _, cx| {
                 hub.update(cx, |hub, cx| {

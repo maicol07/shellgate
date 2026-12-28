@@ -10,3 +10,4 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit"] }
 gpui-winui = "=0.1.0"
 shellgate-core = { path = "../core" }
+rust-i18n = "4"
