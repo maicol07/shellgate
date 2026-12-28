@@ -227,7 +227,9 @@ impl Catalog {
         };
         let known: HashSet<Place> = catalog.entries().filter_map(|(id, _)| catalog.place(id)).collect();
         let found = catalog.live.iter().flat_map(|(source, snapshot)| places(source, snapshot));
-        catalog.discovered = found.filter(|p| !known.contains(p)).map(|p| (p.id(), p)).collect();
+        let new = found.filter(|p| !known.contains(p)).map(|p| (p.id(), p));
+        // Ids end up in command lines, and the names come from other systems.
+        catalog.discovered = new.filter(|(id, _)| is_plain_id(id)).collect();
         let mut servers: Vec<(&str, &str)> = catalog
             .entries()
             .filter(|(_, e)| matches!(e.store, Store::Ssh { .. } | Store::AwsEc2Instance { .. }))
@@ -438,7 +440,10 @@ impl Catalog {
                         let error = ResolveError::UnsupportedOption("a Kubernetes configuration outside ~/.kube");
                         Some(own.then(|| file.to_string()).ok_or(error)?)
                     }
-                    Some(file) => Some(safe("configuration path", file)?),
+                    Some(file) if is_remote_kube_config(file) => Some(safe("configuration path", file)?),
+                    Some(_) => {
+                        return Err(ResolveError::UnsupportedOption("a Kubernetes configuration outside ~/.kube"));
+                    }
                     None => None,
                 };
                 let namespace = namespace_name.as_deref().map(|n| safe("namespace", n)).transpose()?;
@@ -1284,6 +1289,25 @@ fn is_inside(file: &str, dir: &Path) -> bool {
         && own.is_ok_and(|own| Path::new(file).canonicalize().is_ok_and(|f| f.starts_with(own)))
 }
 
+/// On another system, only where its administrator or a user keeps such files:
+/// anyone may write to the likes of `/tmp`.
+fn is_remote_kube_config(file: &str) -> bool {
+    let mut parts = file.split('/');
+    let in_home = |mut rest: std::str::Split<'_, char>| rest.next() == Some(".kube");
+    !parts.clone().any(|p| p == "..")
+        && parts.next() == Some("")
+        && match parts.next() {
+            Some("etc") => true,
+            Some("root") => in_home(parts),
+            Some("home") => parts.next().is_some() && in_home(parts),
+            _ => false,
+        }
+}
+
+fn is_plain_id(id: &str) -> bool {
+    id.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
+}
+
 fn refers_to(value: &Value, id: &str) -> bool {
     match value {
         Value::String(s) => s == id,
@@ -1382,6 +1406,18 @@ mod tests {
     fn ssh(host: &str, gateway: Option<&str>) -> Value {
         json!({"type": "ssh", "host": host, "port": 2222, "gateway": gateway, "identity": {"type": "inPlace", "identityStore":
             {"type": "localIdentity", "username": "me", "sshIdentity": {"type": "file", "file": "C:/k/id"}}}})
+    }
+
+    #[test]
+    fn distrusts_names_and_paths_of_other_systems() {
+        for good in ["/etc/rancher/k3s/k3s.yaml", "/home/u/.kube/config", "/root/.kube/config"] {
+            assert!(is_remote_kube_config(good), "{good}");
+        }
+        for bad in ["/tmp/.kube/config", "/home/u/.kube/../x", "/home/u/x", ".kube/config", "/home/.kube/config"] {
+            assert!(!is_remote_kube_config(bad), "{bad}");
+        }
+        assert!(is_plain_id("4f-a/pod/shop/web-0.x"));
+        assert!(!is_plain_id("4f-a/container/x;calc") && !is_plain_id("4f-a/container/x\ny"));
     }
 
     #[test]
