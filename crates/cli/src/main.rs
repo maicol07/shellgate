@@ -7,8 +7,9 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use shellgate_core::{
-    ASKPASS_VARIABLE, Answer, Catalog, Conflict, Item, KEYRING, Named, Outcome, Settings, Side, Workspace, askpass,
-    check, clone, forget_password, launch, open_in_terminal, steps, store_password, sync,
+    ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Item, KEYRING, Log, Named, Outcome, Settings,
+    Side, Stale, Why, Workspace, askpass, check, clone, forget_password, launch, open_in_terminal, refresh, steps,
+    store_password, sync,
 };
 
 /// Opens shells on remote and nested systems.
@@ -47,6 +48,38 @@ enum Action {
         #[arg(last = true)]
         command: Vec<String>,
     },
+    /// Ask AWS, Kubernetes and Docker what they contain now
+    Refresh {
+        /// Only the sources whose name contains this text
+        source: Option<String>,
+    },
+    /// Follow the log of a connection: containers, pods, services, or journald on a system
+    Logs {
+        /// Name, part of the name, or id
+        connection: String,
+        /// Show only the lines that contain this text
+        #[arg(long, short)]
+        filter: Option<String>,
+        /// Only this systemd unit
+        #[arg(long, short)]
+        unit: Option<String>,
+    },
+    /// Start an instance, a container or a Compose project
+    Start(Target),
+    /// Stop an instance, a container or a Compose project
+    Stop(Target),
+    /// Restart an instance, a container, a Compose project or a Swarm service
+    Restart(Target),
+    /// Download the image of a Swarm service again and replace its tasks
+    Update(Target),
+    /// Change the number of tasks of a Swarm service
+    Scale {
+        count: u32,
+        #[command(flatten)]
+        target: Target,
+    },
+    /// List the entries of the vault that probably lead nowhere, without deleting them
+    Cleanup,
     /// Test each step to a connection and tell which one fails
     Check {
         /// Name, part of the name, or id
@@ -76,6 +109,15 @@ enum Action {
     },
     /// Write the vault's SSH hosts to a file that ~/.ssh/config can include
     SshConfig,
+}
+
+#[derive(clap::Args)]
+struct Target {
+    /// Name, part of the name, or id
+    connection: String,
+    /// Confirm on a production system
+    #[arg(long)]
+    yes: bool,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -148,6 +190,26 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::from(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1)));
         }
         Action::Check { connection } => return check_steps(&catalog, &catalog.find(&connection)?),
+        Action::Refresh { source } => return refresh_all(&catalog, &source.unwrap_or_default().to_lowercase()),
+        Action::Logs { connection, filter, unit } => {
+            follow(&catalog, &catalog.find(&connection)?, &filter.unwrap_or_default(), unit.as_deref())?;
+        }
+        Action::Start(target) => act(&catalog, &target, Operation::Start)?,
+        Action::Stop(target) => act(&catalog, &target, Operation::Stop)?,
+        Action::Restart(target) => act(&catalog, &target, Operation::Restart)?,
+        Action::Update(target) => act(&catalog, &target, Operation::Update)?,
+        Action::Scale { count, target } => act(&catalog, &target, Operation::Scale(count))?,
+        Action::Cleanup => {
+            catalog.listen()?;
+            for Stale { item, why } in catalog.stale() {
+                let why = match why {
+                    Why::Gone => "no longer exists".into(),
+                    Why::Duplicate(name) => format!("same as {name}"),
+                    Why::Silent(_) => "silent for a long time".into(),
+                };
+                println!("{}  {} ({}): {why}", item.id, item.name, item.group);
+            }
+        }
         Action::Password { identity, op, clear } => set_password(&catalog, &identity, op, clear)?,
         Action::Workspace { .. } | Action::Sync { .. } => unreachable!("handled before the vault is read"),
         Action::SshConfig => {
@@ -159,6 +221,53 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn refresh_all(catalog: &Catalog, filter: &str) -> Result<ExitCode, Box<dyn Error>> {
+    let mut sources = catalog.sources();
+    sources.retain(|(id, _)| catalog.name(id).to_lowercase().contains(filter));
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let work: Vec<_> = sources.iter().map(|(id, _)| (id, scope.spawn(|| refresh(catalog, id)))).collect();
+        work.into_iter().map(|(id, work)| (id, work.join().expect("a refresh does not panic"))).collect()
+    });
+    let mut code = ExitCode::SUCCESS;
+    for (id, result) in results {
+        match result {
+            Ok(()) => println!("{}: ok", catalog.name(id)),
+            Err(error) => {
+                code = ExitCode::FAILURE;
+                println!("{}: {error}", catalog.name(id));
+            }
+        }
+    }
+    Ok(code)
+}
+
+fn act(catalog: &Catalog, target: &Target, operation: Operation) -> Result<(), Box<dyn Error>> {
+    let item = catalog.find(&target.connection)?;
+    if item.production && operation.interrupts() && !target.yes {
+        return Err(format!("{} is a production system: add --yes to confirm", item.name).into());
+    }
+    catalog.act(&item.id, operation)?;
+    Ok(item.source.map_or(Ok(()), |source| refresh(catalog, &source))?)
+}
+
+fn follow(catalog: &Catalog, item: &Item, filter: &str, unit: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let log = Log::follow(catalog, &item.id, unit)?;
+    let (filter, mut seen) = (filter.to_lowercase(), 0);
+    loop {
+        // Read before the lines, or the last ones could be lost.
+        let open = log.is_open();
+        let (lines, count) = log.after(seen);
+        seen = count;
+        for line in lines.iter().filter(|l| l.to_lowercase().contains(&filter)) {
+            println!("{line}");
+        }
+        if !open {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn check_steps(catalog: &Catalog, item: &Item) -> Result<ExitCode, Box<dyn Error>> {
@@ -295,6 +404,7 @@ fn print_table(items: &[Item]) {
     let (name, group) = (width(|i| &i.name), width(|i| &i.group));
     for i in items {
         let mark = if i.blocked.is_some() { "-" } else { " " };
-        println!("{mark} {:name$}  {:group$}  {}", i.name, i.group, i.detail);
+        let state = i.state.as_ref().map(|s| format!("  [{}]", s.text)).unwrap_or_default();
+        println!("{mark} {:name$}  {:group$}  {}{state}", i.name, i.group, i.detail);
     }
 }
