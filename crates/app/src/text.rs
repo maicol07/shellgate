@@ -1,7 +1,9 @@
 //! Interface text for values that come from the core.
 
 use gpui::SharedString;
-use shellgate_core::{Action, EditError, Failure, FilesError, Kind, LiveError, Reason, ResolveError, SyncError};
+use shellgate_core::{
+    Action, Difference, EditError, Failure, FilesError, Kind, LiveError, Reason, RepoError, ResolveError, SyncError,
+};
 
 pub fn kind(kind: Kind) -> SharedString {
     match kind {
@@ -127,6 +129,34 @@ pub fn edit_error(error: &EditError) -> SharedString {
         EditError::Loop => tr!("The chosen gateway would lead back to this connection."),
         EditError::InUse(names) => tr!("Other entries use it: %{names}.", names = names.join(", ")),
         EditError::File { .. } | EditError::Malformed(_) | EditError::Paths(_) => error.to_string().into(),
+    }
+}
+
+pub fn repo_error(error: &RepoError) -> SharedString {
+    match error {
+        RepoError::Address => {
+            tr!("This is not the address of a repository on a server, such as https://github.com/owner/name.")
+        }
+        RepoError::NotARepository(folder) => tr!("%{folder} is not inside a git repository.", folder = folder),
+        RepoError::NoRemote(folder) => tr!("The repository in %{folder} has no remote on a server.", folder = folder),
+        RepoError::Different { linked, found } => {
+            tr!("The folder contains %{found}, but the link is to %{linked}.", found = found, linked = linked)
+        }
+        RepoError::Timeout => tr!("No answer in time."),
+        RepoError::Edit(error) => edit_error(error),
+        _ => error.to_string().into(),
+    }
+}
+
+pub fn difference(difference: Difference) -> SharedString {
+    match difference {
+        Difference::Unknown => tr!("It runs a commit that the clone does not have: fetch first."),
+        Difference::Commits { only_running: 0, only_local: 0 } => tr!("It runs the same commit as the clone."),
+        Difference::Commits { only_running, only_local } => tr!(
+            "Commits only in what is running: %{running}. Only in the clone: %{local}.",
+            running = only_running,
+            local = only_local
+        ),
     }
 }
 

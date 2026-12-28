@@ -19,7 +19,8 @@ use gpui_winui::{
     theme::{Color, keys},
 };
 use shellgate_core::{
-    Catalog, Conflict, Item, Kind, Outcome, Settings, Side, Workspace, open_in_terminal, remote_url, sync,
+    Catalog, Conflict, Ide, Item, Kind, Outcome, Settings, Side, Workspace, distributions, ides, open_in_terminal,
+    remote_url, sync,
 };
 
 use crate::{
@@ -29,6 +30,7 @@ use crate::{
     form::Form,
     live::{self, Request, Source},
     log::LogView,
+    project::ProjectView,
     settings::NewVault,
     text,
 };
@@ -62,7 +64,7 @@ pub struct Hub {
     pub catalog: Option<Arc<Catalog>>,
     /// Addresses of the repositories of the active workspace.
     pub remotes: Vec<String>,
-    items: Rc<Vec<Item>>,
+    pub items: Rc<Vec<Item>>,
     loading: bool,
     pub syncing: bool,
     pub questions: Vec<Question>,
@@ -73,6 +75,11 @@ pub struct Hub {
     pub form: Option<Form>,
     pub diagnosis: Option<Diagnosis>,
     pub deleting: Option<Item>,
+    /// The repository of the selected connection.
+    pub project: Option<ProjectView>,
+    pub ides: Vec<Ide>,
+    /// The WSL distributions of this PC.
+    pub distributions: Vec<String>,
     /// The sources asked since the program started, by id.
     pub live: HashMap<String, Source>,
     pub confirming: Option<Request>,
@@ -117,6 +124,9 @@ impl Hub {
             form: None,
             diagnosis: None,
             deleting: None,
+            project: None,
+            ides: ides(),
+            distributions: Vec::new(),
             live: HashMap::new(),
             confirming: None,
             acting: None,
@@ -134,6 +144,12 @@ impl Hub {
             hub.sync(cx);
         }
         Self::refresh_forever(cx);
+        let work = cx.background_spawn(async { distributions() });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let found = work.await;
+            let _ = hub.update(cx, |hub, _| hub.distributions = found);
+        })
+        .detach();
         hub
     }
 
@@ -152,6 +168,7 @@ impl Hub {
                 match loaded {
                     Ok((items, catalog, remotes)) => {
                         (hub.items, hub.catalog, hub.remotes) = (Rc::new(items), Some(catalog), remotes);
+                        hub.load_project(cx);
                         if hub.page == Page::Cleanup {
                             hub.search_stale(cx);
                         }
@@ -240,7 +257,7 @@ impl Hub {
     }
 
     pub fn open(&mut self, item: &Item, cx: &mut Context<Self>) {
-        self.select(Some(item.id.clone()));
+        self.select(Some(item.id.clone()), cx);
         self.error = match (&item.blocked, &self.catalog) {
             (Some(reason), _) => Some(text::blocked(reason)),
             (None, Some(catalog)) => {
@@ -253,7 +270,7 @@ impl Hub {
 
     /// Shows the files of a connection.
     pub fn show_files_of(&mut self, item: &Item, cx: &mut Context<Self>) {
-        self.select(None);
+        self.select(None, cx);
         self.page = Page::Files;
         self.browse(item, cx);
     }
@@ -262,9 +279,10 @@ impl Hub {
         &self.items
     }
 
-    fn select(&mut self, id: Option<String>) {
+    fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.selected != id {
             (self.selected, self.form, self.diagnosis, self.scale) = (id, None, None, None);
+            self.load_project(cx);
         }
     }
 
@@ -386,7 +404,7 @@ impl Hub {
                     if hub.page == Page::Files {
                         hub.show_files(cx);
                     }
-                    hub.select(None);
+                    hub.select(None, cx);
                     hub.toggled.clear();
                     cx.notify();
                 })
@@ -424,7 +442,7 @@ impl Hub {
         if has_vaults {
             actions = actions.child(icon_button("new", glyphs::ADD, tr!("New SSH connection")).on_click(cx.listener(
                 |hub, _, _, cx| {
-                    hub.select(None);
+                    hub.select(None, cx);
                     hub.form = hub.catalog.as_ref().and_then(|c| Form::new(c));
                     cx.notify();
                 },
@@ -575,7 +593,7 @@ impl Hub {
         .on_selection_changed(move |event, _, cx| {
             let id = event.selected.first().map(|i| chosen[*i].id.clone());
             hub.update(cx, |hub, cx| {
-                hub.select(id);
+                hub.select(id, cx);
                 cx.notify();
             })
         })

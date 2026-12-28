@@ -80,6 +80,7 @@ impl Hub {
             .children(field(tr!("Tags"), &item.tags.join(", "), colors))
             .children(field(tr!("Last used"), &used(&item), colors))
             .children(notes);
+        pane = pane.children(self.project_section(&item, colors, cx));
         if !item.actions.is_empty() {
             pane = pane.child(self.action_buttons(&item, cx));
         }

@@ -110,6 +110,18 @@ impl Hub {
                 let Some(name) = index.and_then(|i| known.get(i)).copied() else { return };
                 hub.update(cx, |hub, cx| hub.configure(|s| s.editor = Some(name.into()), cx))
             });
+        let systems: Vec<Option<String>> =
+            std::iter::once(None).chain(self.distributions.iter().cloned().map(Some)).collect();
+        let hub = cx.entity();
+        let projects = ComboBox::new("projects")
+            .width(260.0)
+            .accessibility_label(tr!("New clones"))
+            .selected_index(systems.iter().position(|s| *s == self.settings.distribution))
+            .items(systems.iter().map(|s| s.as_ref().map_or("Windows".into(), |s| format!("WSL: {s}"))))
+            .on_selection_changed(move |index, _, cx| {
+                let Some(system) = index.and_then(|i| systems.get(i)).cloned() else { return };
+                hub.update(cx, |hub, cx| hub.configure(|s| s.distribution = system, cx))
+            });
         page(tr!("Settings"), None)
             .children(self.error_bar(cx))
             .child(section(tr!("Workspace")))
@@ -120,6 +132,12 @@ impl Hub {
             .children(identities)
             .child(section(tr!("Files")))
             .child(card(two_lines(tr!("Editor"), tr!("For the files of other systems"), colors), editor, colors))
+            .child(section(tr!("Projects")))
+            .child(card(
+                two_lines(tr!("New clones"), tr!("For the projects without a choice of their own"), colors),
+                projects,
+                colors,
+            ))
             .child(section(tr!("Appearance")))
             .child(card(
                 two_lines(tr!("Language"), tr!("Some messages of other programs stay in English"), colors),
