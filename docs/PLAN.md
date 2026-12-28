@@ -218,6 +218,14 @@ Collegamento a GitHub e GitLab, clone e apertura negli IDE su Windows e WSL, tun
 
 Verifica: lo stesso servizio si clona e si apre da JetBrains, VS Code e OpenIDEA, su Windows e su NixOS. Poi una settimana di lavoro senza aprire XPipe.
 
+Stato al 29/12/2026: scritta la prima parte (repository, cloni, IDE). Mancano tunnel, ambienti shell e script, comando su più host, "Apri ambiente", icone, installer, ponte dell'agente verso WSL.
+- Il collegamento sta nel vault, in `shellgate/repositories.json` (id della connessione, indirizzo), e si sincronizza. Un container eredita quello del suo progetto Compose, un task quello del suo servizio.
+- Dove sono i cloni, il sistema scelto per ogni connessione e l'ultimo IDE stanno in `%APPDATA%\shellgate\clones.json`, solo su questo PC. Il sistema predefinito (Windows o una distribuzione WSL) è nelle impostazioni.
+- Un clone esistente si collega scegliendo la cartella, anche `\\wsl.localhost\…`; altrimenti viene cercato nelle cartelle dei progetti della home, confrontando i remote. Si clona solo se non c'è.
+- Il repository di un container si propone dalla cartella di Compose, dalle etichette OCI o dal nome dell'immagine (ghcr.io, registry.gitlab.com). Il commit in esecuzione si confronta con il clone.
+- Provato: collegamento, ricerca e clone su Windows e NixOS da app e CLI; confronto con un progetto Compose vero; apertura di una cartella WSL in VS Code e OpenIDEA. Android Studio riceve la cartella giusta, ma nel profilo di prova non è arrivato ad aprirla.
+- Non provati: container su host remoti, servizi Swarm, gli altri IDE JetBrains.
+
 ### 6. TUI e MCP
 Verifica: un agente legge i log di una connessione abilitata, non vede le altre e non scrive senza conferma.
 
