@@ -1,15 +1,16 @@
 use std::{
     error::Error,
     io::{BufRead, BufReader, IsTerminal, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
 };
 
 use clap::{Parser, Subcommand};
 use shellgate_core::{
-    ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Item, KEYRING, Log, Named, Outcome, Settings,
-    Side, Stale, Why, Workspace, askpass, check, clone, forget_password, launch, open_in_terminal, refresh, steps,
-    store_password, sync,
+    ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Expected, FileKind, Files, Item, KEYRING, Log,
+    Named, Outcome, Progress, Settings, Side, Stale, Why, Workspace, askpass, check, clone, copy_dir, copy_file,
+    forget_password, launch, open_in_terminal, refresh, steps, store_password, sync,
 };
 
 /// Opens shells on remote and nested systems.
@@ -77,6 +78,33 @@ enum Action {
         count: u32,
         #[command(flatten)]
         target: Target,
+    },
+    /// List the files of a directory
+    Dir {
+        /// `connection:/path`, or a path of this PC
+        path: String,
+        /// Use sudo, which must not need a password
+        #[arg(long)]
+        sudo: bool,
+    },
+    /// Copy a file or a directory between any two systems
+    Cp {
+        /// `connection:/path`, or a path of this PC
+        from: String,
+        /// The same. With a slash at the end, the directory to copy into
+        to: String,
+        /// Copy a directory, which must not exist there yet
+        #[arg(long, short)]
+        recursive: bool,
+        /// Replace a file that already exists
+        #[arg(long)]
+        force: bool,
+        /// Use sudo on the remote systems, which must not need a password
+        #[arg(long)]
+        sudo: bool,
+        /// Confirm writing to a production system
+        #[arg(long)]
+        yes: bool,
     },
     /// List the entries of the vault that probably lead nowhere, without deleting them
     Cleanup,
@@ -149,10 +177,15 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("shellgate: {error}");
+            eprintln!("shellgate: {}", visible(&error.to_string()));
             ExitCode::FAILURE
         }
     }
+}
+
+/// Other systems must not control the terminal with what they answer.
+fn visible(text: &str) -> String {
+    text.replace(|c: char| c.is_control() && c != '\n' && c != '\t', "\u{FFFD}")
 }
 
 fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
@@ -199,6 +232,40 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         Action::Restart(target) => act(&catalog, &target, Operation::Restart)?,
         Action::Update(target) => act(&catalog, &target, Operation::Update)?,
         Action::Scale { count, target } => act(&catalog, &target, Operation::Scale(count))?,
+        Action::Dir { path, sudo } => {
+            let (files, path, _) = place(&Arc::new(catalog), &path, sudo)?;
+            let listing = files.list(&path)?;
+            for file in &listing.entries {
+                let mark = if file.kind == FileKind::Dir { "/" } else { "" };
+                // A name from another system must not control the terminal.
+                println!("{:>14}  {:12}  {}{mark}", file.size, visible(&file.owner), file.name.escape_debug());
+            }
+            if listing.truncated {
+                eprintln!("there are more, not listed");
+            }
+        }
+        Action::Cp { from, to, recursive, force, sudo, yes } => {
+            let catalog = Arc::new(catalog);
+            let ((source, from, _), (target, to, production)) =
+                (place(&catalog, &from, sudo)?, place(&catalog, &to, sudo)?);
+            if production && !yes {
+                return Err("the target is a production system: add --yes to confirm".into());
+            }
+            let name = from.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string();
+            let into = to.ends_with(['/', '\\']) || target.is_local() && Path::new(&to).is_dir();
+            let progress = Progress::default();
+            if recursive {
+                let parent = source.parent(&from).unwrap_or_default();
+                let into = if into { to } else { return Err("the target of a directory must end with a slash".into()) };
+                for skipped in copy_dir(&source, &parent, &name, &target, &into, &progress)? {
+                    eprintln!("left out: {}", skipped.escape_debug());
+                }
+            } else {
+                let to = if into { target.place(&to, &name)? } else { to };
+                let expected = if force { Expected::Anything } else { Expected::Nothing };
+                copy_file(&source, &from, &target, &to, &expected, &progress)?;
+            }
+        }
         Action::Cleanup => {
             catalog.listen()?;
             for Stale { item, why } in catalog.stale() {
@@ -207,7 +274,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
                     Why::Duplicate(name) => format!("same as {name}"),
                     Why::Silent(_) => "silent for a long time".into(),
                 };
-                println!("{}  {} ({}): {why}", item.id, item.name, item.group);
+                println!("{}", visible(&format!("{}  {} ({}): {why}", item.id, item.name, item.group)));
             }
         }
         Action::Password { identity, op, clear } => set_password(&catalog, &identity, op, clear)?,
@@ -223,6 +290,18 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The files that an argument is about, the path, and whether the system is a production one.
+fn place(catalog: &Arc<Catalog>, argument: &str, sudo: bool) -> Result<(Files, String, bool), Box<dyn Error>> {
+    let is_drive = argument.as_bytes().get(1) == Some(&b':') && argument.as_bytes()[0].is_ascii_alphabetic();
+    match argument.split_once(":/").filter(|_| !is_drive) {
+        None => Ok((Files::local(), std::path::absolute(argument)?.to_string_lossy().into_owned(), false)),
+        Some((connection, path)) => {
+            let item = catalog.find(connection)?;
+            Ok((Files::open(catalog.clone(), &item.id, sudo)?, format!("/{path}"), item.production))
+        }
+    }
+}
+
 fn refresh_all(catalog: &Catalog, filter: &str) -> Result<ExitCode, Box<dyn Error>> {
     let mut sources = catalog.sources();
     sources.retain(|(id, _)| catalog.name(id).to_lowercase().contains(filter));
@@ -236,7 +315,7 @@ fn refresh_all(catalog: &Catalog, filter: &str) -> Result<ExitCode, Box<dyn Erro
             Ok(()) => println!("{}: ok", catalog.name(id)),
             Err(error) => {
                 code = ExitCode::FAILURE;
-                println!("{}: {error}", catalog.name(id));
+                println!("{}", visible(&format!("{}: {error}", catalog.name(id))));
             }
         }
     }
@@ -275,7 +354,7 @@ fn check_steps(catalog: &Catalog, item: &Item) -> Result<ExitCode, Box<dyn Error
         print!("{} ... ", step.name);
         std::io::stdout().flush()?;
         if let Err(failure) = check(catalog, &item.id, &step) {
-            println!("{failure}");
+            println!("{}", visible(&failure.to_string()));
             return Ok(ExitCode::FAILURE);
         }
         println!("ok");
@@ -405,6 +484,6 @@ fn print_table(items: &[Item]) {
     for i in items {
         let mark = if i.blocked.is_some() { "-" } else { " " };
         let state = i.state.as_ref().map(|s| format!("  [{}]", s.text)).unwrap_or_default();
-        println!("{mark} {:name$}  {:group$}  {}{state}", i.name, i.group, i.detail);
+        println!("{}", visible(&format!("{mark} {:name$}  {:group$}  {}{state}", i.name, i.group, i.detail)));
     }
 }
