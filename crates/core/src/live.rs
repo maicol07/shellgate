@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub services: Vec<Service>,
     pub tasks: Vec<Task>,
     pub nodes: Vec<Node>,
+    /// The names of the S3 buckets.
+    pub buckets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,7 +173,14 @@ impl Task {
 /// Asks a source, and remembers the answer.
 pub fn refresh(catalog: &Catalog, source: &str) -> Result<(), LiveError> {
     let mut snapshot = match catalog.origin(source)? {
-        Origin::Aws(profile) => Snapshot { instances: instances(catalog, &profile)?, ..Default::default() },
+        Origin::Aws(profile) => {
+            let instances = instances(catalog, &profile)?;
+            // Many users may not list them, or use none.
+            let names = profile.command(&["s3api", "list-buckets", "--query", "Buckets[].Name", "--output", "json"]);
+            let names = one(catalog, &Route::default(), &names).ok();
+            let buckets = names.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+            Snapshot { instances, buckets, ..Default::default() }
+        }
         Origin::Kubernetes(route, cluster) => Snapshot { pods: pods(catalog, &route, &cluster)?, ..Default::default() },
         Origin::Docker(route, context) => docker(catalog, &route, &context)?,
     };

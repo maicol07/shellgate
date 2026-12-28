@@ -35,6 +35,8 @@ pub struct Settings {
     pub workspaces: Vec<Workspace>,
     pub mica_alt: bool,
     pub language: Language,
+    /// The name of one of [`crate::editors`]; `None` is the first.
+    pub editor: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +80,13 @@ pub struct Source {
 impl Default for Settings {
     fn default() -> Self {
         let workspace = Workspace { name: DEFAULT.into(), xpipe: true, ..Default::default() };
-        Self { active: DEFAULT.into(), workspaces: vec![workspace], mica_alt: false, language: Language::default() }
+        Self {
+            active: DEFAULT.into(),
+            workspaces: vec![workspace],
+            mica_alt: false,
+            language: Language::default(),
+            editor: None,
+        }
     }
 }
 

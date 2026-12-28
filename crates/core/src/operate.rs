@@ -63,7 +63,7 @@ impl Catalog {
                 }
                 None => Vec::new(),
             },
-            Place::Pod { .. } | Place::Task { .. } => Vec::new(),
+            Place::Pod { .. } | Place::Task { .. } | Place::Bucket { .. } => Vec::new(),
         }
     }
 

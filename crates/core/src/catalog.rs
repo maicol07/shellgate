@@ -54,12 +54,37 @@ pub struct State {
 /// for the AWS profile, the cluster or the Docker context.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Place {
-    Instance { source: String, instance: String },
-    Pod { source: String, namespace: Option<String>, name: String },
-    Container { source: String, name: String },
-    Project { source: String, name: String },
-    Service { source: String, name: String },
-    Task { source: String, container: String, task: String },
+    Instance {
+        source: String,
+        instance: String,
+    },
+    Pod {
+        source: String,
+        namespace: Option<String>,
+        name: String,
+    },
+    Container {
+        source: String,
+        name: String,
+    },
+    Project {
+        source: String,
+        name: String,
+    },
+    Service {
+        source: String,
+        name: String,
+    },
+    Task {
+        source: String,
+        container: String,
+        task: String,
+    },
+    /// An S3 bucket.
+    Bucket {
+        source: String,
+        name: String,
+    },
 }
 
 impl Place {
@@ -70,7 +95,8 @@ impl Place {
             | Self::Container { source, .. }
             | Self::Project { source, .. }
             | Self::Service { source, .. }
-            | Self::Task { source, .. } => source,
+            | Self::Task { source, .. }
+            | Self::Bucket { source, .. } => source,
         }
     }
 
@@ -86,6 +112,7 @@ impl Place {
             Self::Project { name, .. } => format!("{source}/project/{name}"),
             Self::Service { name, .. } => format!("{source}/service/{name}"),
             Self::Task { container, .. } => format!("{source}/task/{container}"),
+            Self::Bucket { name, .. } => format!("{source}/bucket/{name}"),
         }
     }
 }
@@ -122,6 +149,8 @@ pub struct Item {
     pub source: Option<String>,
     pub actions: Vec<Action>,
     pub logs: bool,
+    /// Whether [`crate::Files`] can enter it.
+    pub files: bool,
     /// Why the connection cannot be opened, if it cannot.
     pub blocked: Option<ResolveError>,
 }
@@ -149,6 +178,8 @@ pub enum ResolveError {
     NoNode(String),
     #[error("it has no shell of its own")]
     NoShell,
+    #[error("it is a bucket: it has files, but no shell")]
+    OnlyFiles,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -207,6 +238,11 @@ impl Catalog {
             })
             .collect();
         Ok(Self::new(workspace.clone(), vaults, &config, recent, live))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self::new(Workspace::default(), Vec::new(), "", HashMap::new(), HashMap::new())
     }
 
     fn new(
@@ -400,6 +436,11 @@ impl Catalog {
                 };
                 Some(Place::Instance { source: source.clone(), instance: instance_id.clone() })
             }
+            Store::AwsS3Bucket { group, name } => {
+                let Store::AwsS3Group { parent: profile } = &self.refer(id, group).ok()?.store else { return None };
+                self.refer(group, profile).ok()?;
+                Some(Place::Bucket { source: profile.clone(), name: name.clone() })
+            }
             _ => None,
         }
     }
@@ -492,7 +533,8 @@ impl Catalog {
             Place::Pod { name, .. }
             | Place::Container { name, .. }
             | Place::Project { name, .. }
-            | Place::Service { name, .. } => name.clone(),
+            | Place::Service { name, .. }
+            | Place::Bucket { name, .. } => name.clone(),
             Place::Task { container, .. } => self.task(place).map_or_else(|| container.clone(), |t| t.name.clone()),
         }
     }
@@ -546,6 +588,7 @@ impl Catalog {
                 Ok(Route { hops: vec![hop], ..Default::default() })
             }
             (_, Place::Project { .. }) => Err(ResolveError::NoShell),
+            (_, Place::Bucket { .. }) => Err(ResolveError::OnlyFiles),
             _ => Err(ResolveError::MissingReference),
         }
     }
@@ -635,7 +678,7 @@ impl Catalog {
                 let alias = checked("host name", &host_entry.name, ssh_config::is_host)?;
                 Ok(Route { hops: vec![Hop::Ssh { alias }], ..Default::default() })
             }
-            Store::Docker { .. } | Store::K8sPod { .. } | Store::AwsEc2Instance { .. } => {
+            Store::Docker { .. } | Store::K8sPod { .. } | Store::AwsEc2Instance { .. } | Store::AwsS3Bucket { .. } => {
                 let place = self.place(id).ok_or(ResolveError::MissingReference)?;
                 self.enter(id, &place, depth)
             }
@@ -994,6 +1037,7 @@ impl Catalog {
             source: None,
             actions: Vec::new(),
             logs: true,
+            files: true,
             blocked: None,
             id,
         }
@@ -1007,7 +1051,7 @@ impl Catalog {
             id: id.into(),
             name: self.place_name(place),
             kind: match place {
-                Place::Instance { .. } => Kind::Aws,
+                Place::Instance { .. } | Place::Bucket { .. } => Kind::Aws,
                 Place::Pod { .. } => Kind::Kubernetes,
                 Place::Container { .. } => Kind::Container,
                 Place::Project { .. } | Place::Service { .. } | Place::Task { .. } => Kind::Service,
@@ -1024,6 +1068,7 @@ impl Catalog {
             source: None,
             actions: Vec::new(),
             logs: false,
+            files: self.has_files(id),
             blocked: self.route(id).err(),
         };
         self.describe(&mut item, place);
@@ -1034,7 +1079,7 @@ impl Catalog {
     fn describe(&self, item: &mut Item, place: &Place) {
         let Ok(source) = self.entry(place.source()) else { return };
         let names: &[&str] = match place {
-            Place::Instance { .. } => &["awsProfile"],
+            Place::Instance { .. } | Place::Bucket { .. } => &["awsProfile"],
             Place::Pod { .. } => &["k8sCluster"],
             _ => &["ssh", "sshConfigHost", "wsl", "local"],
         };
@@ -1042,7 +1087,7 @@ impl Catalog {
         item.group = above.find(|e| names.contains(&e.type_name.as_str())).map(|e| e.name.clone()).unwrap_or_default();
         item.source = self.origin(place.source()).is_ok().then(|| place.source().into());
         item.actions = self.actions(place);
-        item.logs = item.source.is_some();
+        item.logs = item.source.is_some() && !matches!(place, Place::Bucket { .. });
         let state = |running: bool, text: &str| Some(State { running, text: text.into() });
         let mut stack = "";
         // The vault has things that a later answer no longer lists.
@@ -1079,6 +1124,10 @@ impl Catalog {
                 stack = &s.stack;
                 state(s.is_healthy(), s.counts())
             }),
+            Place::Bucket { .. } => {
+                item.detail = "S3".into();
+                None
+            }
             Place::Task { source, .. } => self.task(place).and_then(|t| {
                 item.detail.clone_from(&t.node);
                 let mut services = self.live.get(source).into_iter().flat_map(|s| &s.services);
@@ -1087,10 +1136,27 @@ impl Catalog {
                 state(t.is_running(), t.state.split(' ').next().unwrap_or_default())
             }),
         }
-        .or(gone);
+        .or(gone.filter(|_| !matches!(place, Place::Bucket { .. })));
         if !stack.is_empty() {
             item.group = format!("{} · {stack}", item.group);
         }
+    }
+
+    fn has_files(&self, id: &str) -> bool {
+        match self.route(id) {
+            Ok(route) => !route.hops.iter().any(|h| matches!(h, Hop::Ssm { .. })),
+            Err(ResolveError::OnlyFiles) => self.bucket(id).is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    /// The account and the name of an S3 bucket.
+    pub(crate) fn bucket(&self, id: &str) -> Result<(Profile, String), ResolveError> {
+        let Some(Place::Bucket { source, name }) = self.place(id) else { return Err(ResolveError::MissingReference) };
+        let Origin::Aws(profile) = self.origin(&source)? else { return Err(ResolveError::MissingReference) };
+        let is_name =
+            |n: &str| ssh_config::is_safe(n) && n.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c));
+        Ok((profile, checked("bucket name", &name, is_name)?))
     }
 
     fn is_production(&self, entry: &Entry) -> bool {
@@ -1167,6 +1233,7 @@ impl Catalog {
             source: None,
             actions: Vec::new(),
             logs: false,
+            files: self.has_files(id),
             blocked: self.route(id).err(),
         };
         item.logs = item.blocked.is_none() && self.log_command(id, None).is_ok();
@@ -1234,6 +1301,7 @@ fn places(source: &str, live: &Snapshot) -> Vec<Place> {
     out.extend(projects.into_iter().map(|p| Place::Project { source: source(), name: p.clone() }));
     out.extend(live.services.iter().map(|s| Place::Service { source: source(), name: s.name.clone() }));
     out.extend(live.tasks.iter().map(|t| task_place(&source(), t)));
+    out.extend(live.buckets.iter().map(|b| Place::Bucket { source: source(), name: b.clone() }));
     out
 }
 
@@ -1340,7 +1408,7 @@ fn rfc3339(seconds: u64) -> String {
     Timestamp::from_second(seconds as i64).unwrap_or_default().to_string()
 }
 
-fn epoch_seconds(time: &str) -> Option<u64> {
+pub(crate) fn epoch_seconds(time: &str) -> Option<u64> {
     time.parse::<Timestamp>().ok()?.as_second().try_into().ok()
 }
 

@@ -15,7 +15,8 @@ use crate::{
 const SYSTEM_SSH: &str = r"System32\OpenSSH\ssh.exe";
 /// Color of the tabs of production systems.
 const PRODUCTION_TAB: &str = "#C42B1C";
-const CONNECT_TIMEOUT: &str = "ConnectTimeout=10";
+/// Never wait forever: neither to connect, nor for a system that disappeared.
+const LIMITS: [&str; 4] = ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
@@ -57,7 +58,7 @@ pub fn background_argv(catalog: &Catalog, route: &Route, mut argv: Vec<String>) 
     if !starts_with_ssh(route) {
         return local(catalog, argv);
     }
-    argv.splice(1..1, ["-o".to_string(), CONNECT_TIMEOUT.to_string()]);
+    argv.splice(1..1, LIMITS.map(String::from));
     let mut command = local(catalog, argv.clone())?;
     if cli().is_ok_and(|cli| askpass::prepare(&mut command, catalog, route, &cli, false)) {
         return Ok(command);

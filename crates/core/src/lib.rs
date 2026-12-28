@@ -6,6 +6,7 @@ mod cleanup;
 mod crypto;
 mod diagnose;
 mod edit;
+mod files;
 mod hop;
 mod json;
 mod live;
@@ -26,6 +27,10 @@ pub use catalog::{Catalog, Item, Kind, LookupError, Named, ResolveError, State};
 pub use cleanup::{Stale, Why};
 pub use diagnose::{Failure, Reason, Step, check, steps};
 pub use edit::{Draft, EditError, LoginDraft, SshDraft};
+pub use files::{
+    Edit, Expected, FileEntry, FileKind, Files, FilesError, Listing, Progress, Start, copy_dir, copy_file, editors,
+    pick,
+};
 pub use hop::{Hop, Route};
 pub use live::{LiveError, refresh};
 pub use operate::{Action, LOG_LINES, Log};

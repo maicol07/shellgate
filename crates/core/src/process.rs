@@ -46,7 +46,7 @@ pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Output> {
         }
         thread::sleep(POLL);
     };
-    Ok(Output { status, stdout: finish(stdout), stderr: String::from_utf8_lossy(&finish(stderr)).into_owned() })
+    Ok(Output { status, stdout: finish(&stdout), stderr: String::from_utf8_lossy(&finish(&stderr)).into_owned() })
 }
 
 /// Starts the command without a console window.
@@ -55,9 +55,10 @@ pub fn hide(command: &mut Command) {
     std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
 }
 
-type Reader = (JoinHandle<()>, Arc<Mutex<Vec<u8>>>);
+pub type Reader = (JoinHandle<()>, Arc<Mutex<Vec<u8>>>);
 
-fn collect(mut pipe: impl Read + Send + 'static) -> Reader {
+/// Reads a pipe in the background.
+pub fn collect(mut pipe: impl Read + Send + 'static) -> Reader {
     let buffer = Arc::new(Mutex::new(Vec::new()));
     let target = buffer.clone();
     let reader = thread::spawn(move || {
@@ -70,7 +71,7 @@ fn collect(mut pipe: impl Read + Send + 'static) -> Reader {
 }
 
 /// A grandchild can keep the pipe open for good, so the wait is limited.
-fn finish((reader, buffer): Reader) -> Vec<u8> {
+pub fn finish((reader, buffer): &Reader) -> Vec<u8> {
     let start = Instant::now();
     while !reader.is_finished() && start.elapsed() < DRAIN {
         thread::sleep(POLL);

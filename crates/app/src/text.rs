@@ -38,6 +38,7 @@ pub fn blocked(error: &ResolveError) -> SharedString {
         ResolveError::Stopped => tr!("It is not running."),
         ResolveError::NoNode(node) => tr!("It runs on node %{node}, which no SSH connection reaches.", node = node),
         ResolveError::NoShell => tr!("This is a set of containers: open one of them."),
+        ResolveError::OnlyFiles => tr!("It is a bucket: it has files, but no shell."),
         ResolveError::OtherVault => tr!("It depends on a connection of another vault."),
         ResolveError::Unsafe(field) => {
             tr!("It contains characters that are not allowed: %{field}.", field = tr!(*field))

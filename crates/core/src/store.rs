@@ -79,6 +79,13 @@ pub enum Store {
         identity: Option<Identity>,
         additional_options: Option<String>,
     },
+    AwsS3Group {
+        parent: String,
+    },
+    AwsS3Bucket {
+        group: String,
+        name: String,
+    },
     LocalIdentity(Login),
     SyncedIdentity(Login),
     #[serde(other)]
