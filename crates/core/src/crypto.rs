@@ -16,7 +16,7 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
     &URL_SAFE,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
-const IV_LEN: usize = 12;
+pub const IV_LEN: usize = 12;
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
@@ -55,7 +55,7 @@ impl VaultKey {
     }
 
     fn decrypt(&self, value: &str) -> Option<Vec<u8>> {
-        let bytes = BASE64.decode(value).ok()?;
+        let bytes = decode(value)?;
         let (iv, data) = bytes.split_at_checked(IV_LEN)?;
         self.0.decrypt(&Nonce::try_from(iv).ok()?, data).ok()
     }
@@ -73,6 +73,10 @@ impl VaultKey {
             .filter(|s| self.decrypt(&s.token).is_some_and(|t| t == s.principal.as_bytes()))
             .find_map(|s| serde_json::from_slice(&self.decrypt(&s.secret)?).ok())
     }
+}
+
+pub fn decode(text: &str) -> Option<Vec<u8>> {
+    BASE64.decode(text).ok()
 }
 
 pub fn is_encrypted(value: &Value) -> bool {

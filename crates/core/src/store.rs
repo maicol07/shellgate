@@ -76,6 +76,7 @@ pub enum Identity {
 #[serde(rename_all = "camelCase")]
 pub struct Login {
     pub username: Option<String>,
-    /// May be encrypted. The password next to it is never read.
+    /// May be encrypted, like the password.
     pub ssh_identity: Option<Value>,
+    pub password: Option<Value>,
 }

@@ -1,15 +1,20 @@
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, ExitStatus},
 };
 
 use crate::{
-    catalog::{Catalog, ResolveError},
+    askpass,
+    catalog::{Catalog, Item, ResolveError},
+    hop::Hop,
     paths::PathsError,
+    workspace::Workspace,
 };
 
 /// The Windows build: only this one can talk to agents on a named pipe.
 const SYSTEM_SSH: &str = r"System32\OpenSSH\ssh.exe";
+/// Color of the tabs of production systems.
+const PRODUCTION_TAB: &str = "#C42B1C";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
@@ -36,27 +41,39 @@ pub fn launch(catalog: &mut Catalog, id: &str, command: &[String], tty: bool) ->
     if command.is_empty() {
         catalog.mark_used(id)?;
     }
-    Command::new(&program).args(argv).status().map_err(|source| TerminalError::Start { program, source })
+    let mut child = Command::new(&program);
+    child.args(argv);
+    if route.hops.first().is_some_and(|h| matches!(h, Hop::Ssh { .. })) {
+        askpass::prepare(&mut child, catalog, id, &cli()?, true);
+    }
+    child.status().map_err(|source| TerminalError::Start { program, source })
 }
 
 /// Opens a connection in a new Windows Terminal tab.
 ///
 /// The tab runs `shellgate exec <id>`: the real command never goes through
 /// Windows Terminal or PowerShell, which would alter its quoting. The tab does
-/// not inherit this environment, so the vault is passed as an argument.
-pub fn open_in_terminal(vault_dir: &Path, name: &str, id: &str) -> Result<(), TerminalError> {
-    let start = |program: &str, source| TerminalError::Start { program: program.into(), source };
-    let cli = std::env::current_exe().map_err(|e| start("shellgate", e))?.with_file_name("shellgate.exe");
-    if !cli.is_file() {
-        return Err(start(&cli.to_string_lossy(), std::io::ErrorKind::NotFound.into()));
+/// not inherit this environment, so the workspace is passed as an argument.
+pub fn open_in_terminal(workspace: &Workspace, item: &Item) -> Result<(), TerminalError> {
+    let mut command = Command::new("wt.exe");
+    command.args(["-w", "0", "new-tab", "--title", &escape(&item.name)]);
+    if item.production {
+        command.args(["--tabColor", PRODUCTION_TAB]);
     }
-    Command::new("wt.exe")
-        .args(["-w", "0", "new-tab", "--title", &escape(name)])
-        .arg(escape(&cli.to_string_lossy()))
-        .args(["--vault", &escape(&vault_dir.to_string_lossy()), "exec", &escape(id)])
+    command
+        .arg(escape(&cli()?.to_string_lossy()))
+        .args(workspace.args().iter().map(|a| escape(a)))
+        .args(["exec", &escape(&item.id)])
         .spawn()
-        .map_err(|e| start("wt.exe", e))?;
+        .map_err(|source| TerminalError::Start { program: "wt.exe".into(), source })?;
     Ok(())
+}
+
+/// The command line program, next to this one.
+pub fn cli() -> Result<PathBuf, TerminalError> {
+    let error = |program: &str, source| TerminalError::Start { program: program.into(), source };
+    let cli = std::env::current_exe().map_err(|e| error("shellgate", e))?.with_file_name("shellgate.exe");
+    if cli.is_file() { Ok(cli) } else { Err(error(&cli.to_string_lossy(), std::io::ErrorKind::NotFound.into())) }
 }
 
 /// Windows Terminal splits its arguments at every semicolon.
@@ -64,7 +81,7 @@ fn escape(argument: &str) -> String {
     argument.replace(';', r"\;")
 }
 
-fn system_ssh() -> Option<String> {
+pub fn system_ssh() -> Option<String> {
     let path = PathBuf::from(std::env::var_os("SystemRoot")?).join(SYSTEM_SSH);
     path.is_file().then(|| path.to_string_lossy().into_owned())
 }

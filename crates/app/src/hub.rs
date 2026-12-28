@@ -16,7 +16,7 @@ use gpui_winui::{
     paint::hsla,
     theme::keys,
 };
-use shellgate_core::{Catalog, Item, Kind, open_in_terminal, vault_dir};
+use shellgate_core::{Catalog, Item, Kind, Workspace, open_in_terminal};
 
 use crate::text;
 
@@ -66,7 +66,8 @@ impl Hub {
         self.loading = true;
         self.error = None;
         let load = cx.background_spawn(async {
-            let catalog = Catalog::load(&vault_dir(None).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let catalog =
+                Catalog::load(&Workspace::choose(None, None).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             Ok::<_, String>((catalog.items(), catalog.unreadable()))
         });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -88,9 +89,9 @@ impl Hub {
         self.selected = Some(item.id.clone());
         self.error = match &item.blocked {
             Some(reason) => Some(text::blocked(reason)),
-            None => vault_dir(None)
+            None => Workspace::choose(None, None)
                 .map_err(|e| e.to_string())
-                .and_then(|dir| open_in_terminal(&dir, &item.name, &item.id).map_err(|e| e.to_string()))
+                .and_then(|workspace| open_in_terminal(&workspace, item).map_err(|e| e.to_string()))
                 .err(),
         };
         cx.notify();

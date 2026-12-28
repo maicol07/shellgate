@@ -1,0 +1,200 @@
+//! Which vaults to read, and the settings that stay on this PC.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    paths::{self, PathsError},
+    ssh_config,
+};
+
+/// Name of the workspace that exists without any configuration.
+const DEFAULT: &str = "XPipe";
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkspaceError {
+    #[error(transparent)]
+    Paths(#[from] PathsError),
+    #[error("cannot read {}: {source}", path.display())]
+    Read { path: PathBuf, source: std::io::Error },
+    #[error("{} is malformed: {source}", path.display())]
+    Malformed { path: PathBuf, source: serde_json::Error },
+    #[error("there is no workspace called \"{0}\"")]
+    Unknown(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub active: String,
+    pub workspaces: Vec<Workspace>,
+    pub mica_alt: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Workspace {
+    pub name: String,
+    /// Clones of vault repositories, the only places Shellgate writes to.
+    pub vaults: Vec<PathBuf>,
+    /// Also show the entries that the local XPipe does not synchronize.
+    pub xpipe: bool,
+    /// Pipe of the SSH agent; `None` is the one `ssh` uses by itself.
+    pub agent: Option<String>,
+    /// Agents of single identities, by id.
+    pub agents: BTreeMap<String, String>,
+    /// `op://` references or `keyring`, by identity id.
+    pub passwords: BTreeMap<String, String>,
+    /// A vault given on the command line, read-only.
+    #[serde(skip)]
+    pub only: Option<PathBuf>,
+}
+
+pub struct Source {
+    pub dir: PathBuf,
+    pub writable: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let workspace = Workspace { name: DEFAULT.into(), xpipe: true, ..Default::default() };
+        Self { active: DEFAULT.into(), workspaces: vec![workspace], mica_alt: false }
+    }
+}
+
+impl Settings {
+    pub fn load() -> Result<Self, WorkspaceError> {
+        let path = file()?;
+        match std::fs::read(&path) {
+            Ok(text) => {
+                let settings: Self =
+                    serde_json::from_slice(&text).map_err(|source| WorkspaceError::Malformed { path, source })?;
+                Ok(if settings.workspaces.is_empty() { Self::default() } else { settings })
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(source) => Err(WorkspaceError::Read { path, source }),
+        }
+    }
+
+    pub fn save(&self) -> Result<(), WorkspaceError> {
+        let text = serde_json::to_string_pretty(self).expect("settings serialize");
+        Ok(paths::write_atomic(&file()?, &text)?)
+    }
+
+    pub fn active(&self) -> &Workspace {
+        self.workspaces.iter().find(|w| w.name == self.active).unwrap_or(&self.workspaces[0])
+    }
+
+    pub fn active_mut(&mut self) -> &mut Workspace {
+        let index = self.workspaces.iter().position(|w| w.name == self.active).unwrap_or(0);
+        &mut self.workspaces[index]
+    }
+
+    /// Adds a clone to the workspace `name`, made if needed, and activates it.
+    pub fn add_vault(&mut self, name: &str, dir: PathBuf, xpipe: bool) {
+        let index = self.workspaces.iter().position(|w| w.name.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
+            self.workspaces.push(Workspace { name: name.into(), ..Default::default() });
+            self.workspaces.len() - 1
+        });
+        let workspace = &mut self.workspaces[index];
+        workspace.xpipe |= xpipe;
+        if !workspace.vaults.contains(&dir) {
+            workspace.vaults.push(dir);
+        }
+        self.active = workspace.name.clone();
+    }
+
+    /// The folder for a new clone, or the one that already holds this repository.
+    pub fn clone_dir(&self, remote: &str) -> Result<PathBuf, PathsError> {
+        let name = remote.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default();
+        let slug = ssh_config::slug(name.trim_end_matches(".git"));
+        let slug = slug.strip_prefix("sg-").unwrap_or(&slug);
+        Ok(paths::cache_dir()?.join("vaults").join(format!("{slug}-{:08x}", fnv(remote))))
+    }
+}
+
+/// Two repositories may have the same name; the hash keeps their clones apart.
+fn fnv(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
+}
+
+fn file() -> Result<PathBuf, PathsError> {
+    Ok(paths::data_dir()?.join("settings.json"))
+}
+
+impl Workspace {
+    /// The vault or workspace named by the caller, `SHELLGATE_VAULT`, or the active workspace.
+    pub fn choose(vault: Option<PathBuf>, name: Option<&str>) -> Result<Self, WorkspaceError> {
+        if let Some(name) = name {
+            let settings = Settings::load()?;
+            let found = settings.workspaces.into_iter().find(|w| w.name.eq_ignore_ascii_case(name));
+            return found.ok_or_else(|| WorkspaceError::Unknown(name.into()));
+        }
+        match vault.or_else(|| std::env::var_os("SHELLGATE_VAULT").map(PathBuf::from)) {
+            Some(dir) => Ok(Self { name: dir.to_string_lossy().into_owned(), only: Some(dir), ..Default::default() }),
+            None => Ok(Settings::load()?.active().clone()),
+        }
+    }
+
+    /// The arguments that select this workspace in another `shellgate`.
+    pub fn args(&self) -> [String; 2] {
+        match &self.only {
+            Some(dir) => ["--vault".into(), dir.to_string_lossy().into_owned()],
+            None => ["--workspace".into(), self.name.clone()],
+        }
+    }
+
+    /// Where to read from. The first source that has an entry wins.
+    pub fn sources(&self) -> Result<Vec<Source>, PathsError> {
+        if let Some(dir) = &self.only {
+            return Ok(vec![Source { dir: dir.clone(), writable: false }]);
+        }
+        let mut sources: Vec<Source> =
+            self.vaults.iter().map(|dir| Source { dir: dir.clone(), writable: true }).collect();
+        if self.xpipe {
+            sources.push(Source { dir: xpipe_dir()?, writable: false });
+        }
+        Ok(sources)
+    }
+
+    /// The folder of the files generated for this workspace.
+    pub fn state_dir(&self) -> Result<PathBuf, PathsError> {
+        Ok(paths::data_dir()?.join("workspaces").join(format!("{:08x}", fnv(&self.name))))
+    }
+}
+
+pub fn xpipe_dir() -> Result<PathBuf, PathsError> {
+    Ok(paths::home()?.join(".xpipe").join("storage"))
+}
+
+/// The SSH agents that are listening now, as pipes.
+pub fn running_agents() -> Vec<String> {
+    let Ok(pipes) = std::fs::read_dir(Path::new(r"\\.\pipe\")) else { return Vec::new() };
+    let mut found: Vec<String> = pipes
+        .filter_map(|p| p.ok()?.file_name().into_string().ok())
+        .filter(|n| n.contains("ssh-agent") || n.starts_with("pageant"))
+        .map(|n| format!(r"\\.\pipe\{n}"))
+        .filter(|p| ssh_config::is_pipe(p))
+        .collect();
+    found.sort();
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_settings_and_separates_clones() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"active":"Lavoro","workspaces":[{"name":"Lavoro"}]}"#).unwrap();
+        assert_eq!((settings.active().name.as_str(), settings.active().xpipe), ("Lavoro", false));
+        let dir = |remote: &str| settings.clone_dir(remote).unwrap();
+        assert_ne!(dir("git@a:x/vault.git"), dir("git@b:x/vault.git"));
+        assert!(dir("git@a:x/vault.git").file_name().unwrap().to_str().unwrap().starts_with("vault-"));
+    }
+}

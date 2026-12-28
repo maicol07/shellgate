@@ -8,8 +8,9 @@ use serde_json::Value;
 
 use crate::{
     crypto::{KeyError, VaultKey},
-    paths::{self, PathsError},
+    paths::PathsError,
     store::Store,
+    workspace::Source,
 };
 
 const OLDEST_VERSION: u32 = 24;
@@ -30,14 +31,6 @@ pub enum VaultError {
     Paths(#[from] PathsError),
 }
 
-/// `chosen`, `SHELLGATE_VAULT`, or the vault of the local XPipe installation.
-pub fn vault_dir(chosen: Option<PathBuf>) -> Result<PathBuf, PathsError> {
-    match chosen.or_else(|| std::env::var_os("SHELLGATE_VAULT").map(PathBuf::from)) {
-        Some(dir) => Ok(dir),
-        None => Ok(paths::home()?.join(".xpipe").join("storage")),
-    }
-}
-
 /// The XPipe version that wrote the vault.
 pub fn version(dir: &Path) -> Option<String> {
     std::fs::read_to_string(dir.join("vaultversion")).ok()
@@ -51,8 +44,9 @@ pub fn is_writable(version: &str) -> bool {
     major(version).is_some_and(|v| (OLDEST_VERSION..=NEWEST_WRITABLE).contains(&v))
 }
 
-/// A read-only view of an XPipe vault.
+/// The entries of an XPipe vault.
 pub struct Vault {
+    pub writable: bool,
     pub dir: PathBuf,
     pub entries: HashMap<String, Entry>,
     pub categories: HashMap<String, String>,
@@ -62,6 +56,7 @@ pub struct Vault {
 }
 
 pub struct Entry {
+    pub id: String,
     pub name: String,
     pub category: String,
     pub tags: Vec<String>,
@@ -93,16 +88,15 @@ struct StateFile {
 }
 
 impl Vault {
-    pub fn load(dir: &Path) -> Result<Self, VaultError> {
-        let version =
-            std::fs::read_to_string(dir.join("vaultversion")).map_err(|_| VaultError::NotFound(dir.to_path_buf()))?;
-        let major = version.trim().split('.').next().and_then(|v| v.parse::<u32>().ok());
-        if major.is_none_or(|v| v < OLDEST_VERSION) {
+    pub fn load(Source { dir, writable }: &Source) -> Result<Self, VaultError> {
+        let version = version(dir).ok_or_else(|| VaultError::NotFound(dir.clone()))?;
+        if major(&version).is_none_or(|v| v < OLDEST_VERSION) {
             return Err(VaultError::TooOld(version.trim().to_string()));
         }
         let key = VaultKey::load(&dir.join("vaultkey"))?;
         let mut vault = Vault {
-            dir: dir.to_path_buf(),
+            writable: *writable && is_writable(&version),
+            dir: dir.clone(),
             entries: HashMap::new(),
             categories: HashMap::new(),
             unreadable: Vec::new(),
@@ -114,12 +108,24 @@ impl Vault {
             }
         }
         for (id, path) in children(&dir.join("stores"))? {
-            match read_entry(&vault.key, &path) {
+            match read_entry(&vault.key, &id, &path) {
                 Some(entry) => drop(vault.entries.insert(id, entry)),
                 None => vault.unreadable.push(id),
             }
         }
         Ok(vault)
+    }
+
+    /// Hides the other entries.
+    pub fn keep(&mut self, wanted: impl Fn(&String) -> bool) {
+        self.entries.retain(|id, _| wanted(id));
+        self.unreadable.retain(|id| wanted(id));
+    }
+}
+
+impl Entry {
+    pub fn is_production(&self) -> bool {
+        self.tags.iter().any(|t| ["prod", "production", "produzione"].contains(&t.to_lowercase().as_str()))
     }
 }
 
@@ -140,12 +146,13 @@ fn read<T: for<'a> Deserialize<'a>>(key: &VaultKey, file: &Path) -> Option<T> {
     serde_json::from_value(key.open(value)?).ok()
 }
 
-fn read_entry(key: &VaultKey, dir: &Path) -> Option<Entry> {
+fn read_entry(key: &VaultKey, id: &str, dir: &Path) -> Option<Entry> {
     let file: EntryFile = read(key, &dir.join("entry.json"))?;
     let raw: Value = read(key, &dir.join("store.json"))?;
     let state: StateFile = read(key, &dir.join("state.json")).unwrap_or_default();
     let notes = std::fs::read_to_string(dir.join("notes.md")).ok().filter(|n| !n.trim().is_empty());
     Some(Entry {
+        id: id.into(),
         name: file.name,
         category: file.category_uuid,
         tags: file.tags,

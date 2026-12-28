@@ -1,7 +1,9 @@
 use std::fmt::Write;
 
+use crate::password::Password;
+
 /// A host of the generated configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Host {
     pub alias: String,
     pub host: String,
@@ -9,6 +11,30 @@ pub struct Host {
     pub user: Option<String>,
     pub identity_file: Option<String>,
     pub jump: Option<String>,
+    /// Pipe of the SSH agent to ask, if not the usual one.
+    pub agent: Option<String>,
+    pub password: Option<Password>,
+    /// Password of the key file.
+    pub passphrase: Option<Password>,
+}
+
+impl Host {
+    /// Whether `prompt`, written by `ssh`, asks for a secret of this host.
+    ///
+    /// `ssh` puts the user and the host in front of what the server sends, so
+    /// a server cannot ask for the password of another one.
+    pub fn answer(&self, prompt: &str) -> Option<&Password> {
+        let prompt = prompt.trim();
+        if let Some(file) = &self.identity_file
+            && prompt == format!("Enter passphrase for key '{file}':")
+        {
+            return self.passphrase.as_ref();
+        }
+        let prompt = prompt.to_lowercase();
+        let login = format!("{}@{}", self.user.as_ref()?, self.host).to_lowercase();
+        let interactive = prompt.strip_prefix(&format!("({login}) ")).is_some_and(|rest| rest.ends_with("password:"));
+        (interactive || prompt == format!("{login}'s password:")).then_some(self.password.as_ref()).flatten()
+    }
 }
 
 /// Values come from a synchronized vault. A line break or a quote in one of
@@ -25,6 +51,13 @@ pub fn is_host(value: &str) -> bool {
 
 pub fn is_user(value: &str) -> bool {
     is_safe(value) && value.chars().all(|c| c.is_alphanumeric() || ".-_@+\\".contains(c))
+}
+
+/// The named pipe of an SSH agent on this PC.
+pub fn is_pipe(value: &str) -> bool {
+    value
+        .strip_prefix(r"\\.\pipe\")
+        .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)))
 }
 
 /// A file on a local drive. A network path would send the Windows credentials
@@ -53,9 +86,19 @@ pub fn render(hosts: &[Host]) -> String {
         }
         if let Some(file) = &h.identity_file {
             option("  IdentityFile", file);
+            // Servers close the connection after a few keys, and an agent may hold many.
+            option("  IdentitiesOnly", "yes");
         }
         if let Some(jump) = &h.jump {
             option("  ProxyJump", jump);
+        }
+        if let Some(agent) = &h.agent {
+            // Inside quotes `ssh` reads a backslash as an escape character.
+            option("  IdentityAgent", &agent.replace('\\', "/"));
+        }
+        if h.password.is_some() {
+            // The answer would be the same wrong password again.
+            option("  NumberOfPasswordPrompts", "1");
         }
         if let Some(port) = h.port {
             writeln!(out, "  Port {port}").expect("writing to a string");
@@ -110,6 +153,33 @@ mod tests {
         {
             assert!(!is_local_file(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn answers_only_its_own_prompts() {
+        let password = Password::from_setting("op://a/b/c", "");
+        let host = Host {
+            alias: "sg-a".into(),
+            host: "A.example".into(),
+            port: None,
+            user: Some("me".into()),
+            identity_file: Some("C:/k".into()),
+            jump: None,
+            agent: Some(r"\\.\pipe\x".into()),
+            password: password.clone(),
+            passphrase: None,
+        };
+        for prompt in ["me@a.example's password: ", "(me@a.example) Password: "] {
+            assert!(host.answer(prompt) == password.as_ref() && password.is_some(), "{prompt}");
+        }
+        for prompt in [
+            "me@b.example's password: ",
+            "(me@b.example) me@a.example's password:",
+            "Enter passphrase for key 'C:/k': ",
+        ] {
+            assert!(host.answer(prompt).is_none(), "{prompt}");
+        }
+        assert!(is_pipe(r"\\.\pipe\x") && !is_pipe(r"\\host\pipe\x") && !is_pipe(r"\\.\pipe\..\x"));
     }
 
     #[test]
