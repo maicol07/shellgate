@@ -8,16 +8,20 @@ Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con 
 
 ## Regole
 
-- Il vault XPipe si legge soltanto. Mai scrivere in `~/.xpipe`.
-- Ogni valore del vault è input non fidato: passa da `ssh_config::is_safe` prima di arrivare a un comando o a un file di configurazione.
+- Mai scrivere in `~/.xpipe`: si modifica solo il clone git del workspace, sotto `%LOCALAPPDATA%\shellgate\vaults`.
+- Il JSON del vault si scrive solo con `json::to_string`, partendo dal file letto: XPipe e Shellgate devono produrre gli stessi byte.
+- Nuove versioni del formato: provarle con XPipe, poi alzare `NEWEST_WRITABLE` in `vault.rs`.
+- Processi che possono bloccarsi (rete, agenti) passano da `process::run`, con un tempo massimo.
+- Ogni valore del vault è input non fidato: passa da `ssh_config::is_safe`, o da un controllo più stretto, prima di arrivare a un comando o a un file di configurazione.
 - Ciò che non è supportato va rifiutato con un `ResolveError`, mai ignorato.
 - Il quoting remoto passa solo da `quote.rs` e deve valere per shell POSIX e `fish`.
-- Windows Terminal avvia `shellgate exec <id>`, mai il comando vero.
+- Windows Terminal avvia `shellgate --workspace <nome> exec <id>`, mai il comando vero.
 - `gpui-pre` resta alla versione esatta richiesta da `gpui-winui`.
 
 ## Comandi
 
     cargo test
+    cargo test -- --ignored        # portachiavi di questo PC e vault reale in SHELLGATE_VAULT, in sola lettura
     cargo clippy --all-targets
     cargo run -p shellgate -- ls
     cargo build && target/debug/shellgate-app.exe

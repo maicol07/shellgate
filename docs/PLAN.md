@@ -49,7 +49,7 @@ Verificato nel sorgente di XPipe 25.5 e nella struttura del vault locale (versio
 
 Regole:
 
-1. Shellgate lavora su un proprio clone del repository, mai dentro `~/.xpipe`. Lo scambio con XPipe passa da git.
+1. Shellgate lavora su un proprio clone del repository, mai dentro `~/.xpipe`. Lo scambio con XPipe passa da git. Le voci che XPipe non sincronizza si leggono da `~/.xpipe` e restano in sola lettura.
 2. I campi e i tipi sconosciuti si conservano byte per byte; si riscrive solo la voce modificata.
 3. Ciò che XPipe non ha (EFS, repository collegati) sta in `shellgate/`, per UUID, mai in `stores/`.
 4. Con una `vaultversion` principale non ancora provata il vault si apre in sola lettura. I vault precedenti alla 24 vanno prima migrati con XPipe.
@@ -172,6 +172,16 @@ Stato al 28/12/2026: scritta. Provato dalla CLI un `docker exec` simulato dietro
 Agenti SSH, 1Password, portachiavi, diagnosi per passaggio e "Riprova da qui"; scrittura del vault, git nei due sensi, conflitti, workspace.
 
 Verifica: una modifica fatta in XPipe arriva in Shellgate e viceversa, senza differenze sulle altre voci. Con 1Password bloccato, l'app indica il passaggio fermo entro il timeout.
+
+Stato al 28/12/2026: scritta.
+- Provato con XPipe 25.5 isolato: modifica, creazione ed eliminazione da Shellgate lette da XPipe; una voce aggiunta in XPipe ricevuta da Shellgate insieme a una modifica locale; nessun'altra voce toccata.
+- Provato con server SSH in container: password dal vault e da `op` (simulato) attraverso un bastion; un agente che non risponde viene indicato dopo 30 secondi. Il portachiavi è provato solo in lettura e scrittura, non in un accesso completo.
+- Provati a schermo modifica, creazione, eliminazione con conferma, scelta su un conflitto, diagnosi.
+- Mancano le prove con il repository, i server e 1Password reali.
+- `ssh` riceve le password tramite `SSH_ASKPASS`: `shellgate` risponde solo se la domanda nomina utente e host della connessione.
+- I riferimenti `op://` valgono solo se scelti su questo PC: quelli scritti nel vault si ignorano e `ssh` chiede la password.
+- Rischio aperto, da chiudere prima del vault del team: una password scelta su questo PC segue l'identità. Chi può scrivere nel vault può cambiare l'host di una connessione e riceverla quando la si apre. Serve un'approvazione locale per ogni coppia utente e host.
+- Rimandati: ponte dell'agente verso WSL (fase 5), modifica delle voci cifrate per intero, scelta della password dall'app (ora `shellgate password`). Il popup Acrylic non serve: la ricerca filtra già l'elenco.
 
 ### 3. AWS, Kubernetes, Compose e Swarm
 Compose e Swarm dalla CLI Docker via SSH, EC2 con SSH e SSM, avvio e arresto, cluster e pod, aggiornamento in background.
