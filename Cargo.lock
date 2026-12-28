@@ -4970,6 +4970,7 @@ dependencies = [
  "aes-gcm",
  "argon2",
  "base64",
+ "jiff 1.1.1",
  "keyring",
  "serde",
  "serde_json",
