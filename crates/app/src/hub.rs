@@ -24,8 +24,8 @@ use shellgate_core::{
 
 use crate::{details::Diagnosis, form::Form, settings::NewVault, text};
 
-const KINDS: [Kind; 7] =
-    [Kind::Server, Kind::Container, Kind::Kubernetes, Kind::Aws, Kind::Shell, Kind::Local, Kind::Other];
+const KINDS: [Kind; 8] =
+    [Kind::Server, Kind::Container, Kind::Service, Kind::Kubernetes, Kind::Aws, Kind::Shell, Kind::Local, Kind::Other];
 const ALL: &str = "all";
 const SETTINGS: &str = "settings";
 const ROW_HEIGHT: f32 = 48.0;
@@ -648,6 +648,7 @@ fn glyph(kind: Kind) -> Glyph {
     match kind {
         Kind::Server => glyphs::REMOTE,
         Kind::Container => glyphs::PACKAGE,
+        Kind::Service => glyphs::LIBRARY,
         Kind::Kubernetes => glyphs::NETWORK,
         Kind::Aws => glyphs::CLOUD,
         Kind::Local => glyphs::PC1,

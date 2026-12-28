@@ -173,6 +173,11 @@ impl Workspace {
     pub fn state_dir(&self) -> Result<PathBuf, PathsError> {
         Ok(paths::data_dir()?.join("workspaces").join(format!("{:08x}", fnv(&self.name))))
     }
+
+    /// The last answers of Docker, Kubernetes and AWS.
+    pub fn live_dir(&self) -> Result<PathBuf, PathsError> {
+        Ok(paths::cache_dir()?.join("live").join(format!("{:08x}", fnv(&self.name))))
+    }
 }
 
 pub fn xpipe_dir() -> Result<PathBuf, PathsError> {

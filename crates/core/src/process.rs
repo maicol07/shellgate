@@ -29,8 +29,7 @@ impl Output {
 
 /// Runs a command without a window, and stops it with its children after `timeout`.
 pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    hide(command);
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let stdout = collect(child.stdout.take().expect("stdout is piped"));
     let stderr = collect(child.stderr.take().expect("stderr is piped"));
@@ -48,6 +47,12 @@ pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Output> {
         thread::sleep(POLL);
     };
     Ok(Output { status, stdout: finish(stdout), stderr: String::from_utf8_lossy(&finish(stderr)).into_owned() })
+}
+
+/// Starts the command without a console window.
+pub fn hide(command: &mut Command) {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
 }
 
 type Reader = (JoinHandle<()>, Arc<Mutex<Vec<u8>>>);
@@ -75,7 +80,7 @@ fn finish((reader, buffer): Reader) -> Vec<u8> {
 
 /// `ssh` starts another `ssh` for each jump host, and `git` starts `ssh`.
 #[cfg(windows)]
-fn stop_tree(id: u32) {
+pub fn stop_tree(id: u32) {
     use std::os::windows::process::CommandExt;
     let _ = Command::new("taskkill")
         .args(["/T", "/F", "/PID", &id.to_string()])
@@ -86,7 +91,7 @@ fn stop_tree(id: u32) {
 }
 
 #[cfg(not(windows))]
-fn stop_tree(_: u32) {}
+pub fn stop_tree(_: u32) {}
 
 #[cfg(test)]
 mod tests {

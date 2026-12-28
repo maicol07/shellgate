@@ -15,6 +15,50 @@ pub enum Hop {
         distribution: String,
         user: Option<String>,
     },
+    Kube {
+        cluster: Cluster,
+        pod: String,
+    },
+    /// An EC2 instance through AWS Systems Manager.
+    Ssm {
+        profile: Profile,
+        instance: String,
+    },
+}
+
+/// Where `kubectl` looks for pods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cluster {
+    pub config: Option<String>,
+    pub context: String,
+    pub namespace: Option<String>,
+}
+
+impl Cluster {
+    pub fn command(&self, rest: &[&str]) -> Vec<String> {
+        let mut out = strings(&["kubectl"]);
+        let options =
+            [("--kubeconfig", &self.config), ("--context", &Some(self.context.clone())), ("-n", &self.namespace)];
+        for (option, value) in options {
+            out.extend(value.iter().flat_map(|v| strings(&[option, v])));
+        }
+        prefixed_owned(out, strings(rest))
+    }
+}
+
+/// An account and a region of the `aws` program of this PC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    pub region: Option<String>,
+}
+
+impl Profile {
+    pub fn command(&self, rest: &[&str]) -> Vec<String> {
+        let mut out = strings(&["aws", "--no-cli-pager", "--profile", &self.name]);
+        out.extend(self.region.iter().flat_map(|r| strings(&["--region", r])));
+        prefixed_owned(out, strings(rest))
+    }
 }
 
 /// How to reach a system, and the shell to start there.
@@ -86,6 +130,19 @@ impl Hop {
                 }
                 out
             }
+            Hop::Kube { cluster, pod } => {
+                let out = cluster.command(&["exec", if tty { "-it" } else { "-i" }, pod, "--"]);
+                prefixed_owned(out, inner.unwrap_or_else(|| strings(&["sh", "-c", DEFAULT_SHELL])))
+            }
+            Hop::Ssm { profile, instance } => {
+                let mut out = profile.command(&["ssm", "start-session", "--target", instance]);
+                if let Some(inner) = inner {
+                    let parameters = serde_json::json!({ "command": [quote::join(&inner)] }).to_string();
+                    let document = ["--document-name", "AWS-StartInteractiveCommand", "--parameters", &parameters];
+                    out.extend(strings(&document));
+                }
+                out
+            }
         }
     }
 }
@@ -121,6 +178,20 @@ mod tests {
             route.run_command(&strings(&["echo", "it's"]), false),
             strings(&["ssh", "-T", "web", "--", r"'docker' '--context' 'default' 'exec' '-i' 'app' 'echo' 'it'\''s'"]),
         );
+    }
+
+    #[test]
+    fn enters_pods_and_instances() {
+        let cluster = Cluster { config: None, context: "c".into(), namespace: Some("shop".into()) };
+        let route = Route { hops: vec![ssh(), Hop::Kube { cluster, pod: "web".into() }], ..Default::default() };
+        assert_eq!(
+            route.run_command(&strings(&["id"]), true)[4],
+            "'kubectl' '--context' 'c' '-n' 'shop' 'exec' '-it' 'web' '--' 'id'"
+        );
+        let profile = Profile { name: "p".into(), region: None };
+        let route = Route { hops: vec![Hop::Ssm { profile, instance: "i-1".into() }], ..Default::default() };
+        assert_eq!(route.shell_command().join(" "), "aws --no-cli-pager --profile p ssm start-session --target i-1");
+        assert_eq!(route.run_command(&strings(&["a\"b"]), true).pop().unwrap(), r#"{"command":["'a\"b'"]}"#);
     }
 
     #[test]

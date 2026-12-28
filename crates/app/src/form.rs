@@ -19,7 +19,8 @@ pub struct Form {
 
 impl Form {
     pub fn new(catalog: &Catalog) -> Option<Self> {
-        let ssh = SshDraft { host: String::new(), port: 22, gateway: None, login: LoginDraft::User(String::new()) };
+        let ssh =
+            SshDraft { host: Some(String::new()), port: 22, gateway: None, login: LoginDraft::User(String::new()) };
         let draft = Draft { category: catalog.new_category()?, ssh: Some(ssh), ..Default::default() };
         Some(Self::with(catalog, None, draft))
     }
@@ -42,7 +43,7 @@ impl Form {
         let tags = self.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect();
         let mut draft = Draft { name: self.draft.name.trim().into(), tags, ..self.draft.clone() };
         if let Some(ssh) = &mut draft.ssh {
-            ssh.host = ssh.host.trim().into();
+            ssh.host = ssh.host.as_ref().map(|h| h.trim().into());
         }
         draft
     }
@@ -58,8 +59,9 @@ impl Form {
             .children(error)
             .child(self.text_box("Nome", &self.draft.name, cx, |form, text| form.draft.name = text));
         if let Some(ssh) = &self.draft.ssh {
+            let host = ssh.host.as_ref();
             form = form
-                .child(self.text_box("Host", &ssh.host, cx, |form, text| form.ssh(|s| s.host = text)))
+                .children(host.map(|h| self.text_box("Host", h, cx, |form, text| form.ssh(|s| s.host = Some(text)))))
                 .child(self.port(ssh.port, cx))
                 .child(self.login(ssh, cx))
                 .children(matches!(ssh.login, LoginDraft::User(_)).then(|| {
@@ -67,6 +69,11 @@ impl Form {
                         form.user = text.trim().into();
                         let login = LoginDraft::User(form.user.clone());
                         form.ssh(|s| s.login = login);
+                    })
+                    .description(if ssh.host.is_none() {
+                        "Se è vuoto, quello previsto dall'immagine."
+                    } else {
+                        ""
                     })
                 }))
                 .child(self.gateway(ssh, cx));

@@ -6,7 +6,7 @@ use std::{
 use crate::{
     askpass,
     catalog::{Catalog, Item, ResolveError},
-    hop::Hop,
+    hop::{Hop, Route},
     paths::PathsError,
     workspace::Workspace,
 };
@@ -15,6 +15,7 @@ use crate::{
 const SYSTEM_SSH: &str = r"System32\OpenSSH\ssh.exe";
 /// Color of the tabs of production systems.
 const PRODUCTION_TAB: &str = "#C42B1C";
+const CONNECT_TIMEOUT: &str = "ConnectTimeout=10";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
@@ -29,24 +30,56 @@ pub enum TerminalError {
 /// Runs a command, or an interactive shell, in the current terminal.
 pub fn launch(catalog: &mut Catalog, id: &str, command: &[String], tty: bool) -> Result<ExitStatus, TerminalError> {
     let route = catalog.route(id)?;
-    let mut argv = if command.is_empty() { route.shell_command() } else { route.run_command(command, tty) };
-    let mut program = argv.remove(0);
-    if program == "ssh" {
-        let config = catalog.write_ssh_config()?;
-        argv.splice(0..0, ["-F".to_string(), config.to_string_lossy().into_owned()]);
-        if let Some(system) = system_ssh() {
-            program = system;
-        }
-    }
+    let argv = if command.is_empty() { route.shell_command() } else { route.run_command(command, tty) };
     if command.is_empty() {
         catalog.mark_used(id)?;
     }
-    let mut child = Command::new(&program);
-    child.args(argv);
-    if route.hops.first().is_some_and(|h| matches!(h, Hop::Ssh { .. })) {
-        askpass::prepare(&mut child, catalog, id, &cli()?, true);
+    run_here(catalog, &route, argv)
+}
+
+/// Runs a command that a route already wraps, in the current terminal.
+pub fn run_here(catalog: &Catalog, route: &Route, argv: Vec<String>) -> Result<ExitStatus, TerminalError> {
+    let mut child = local(catalog, argv)?;
+    if starts_with_ssh(route) {
+        askpass::prepare(&mut child, catalog, route, &cli()?, true);
     }
+    let program = child.get_program().to_string_lossy().into_owned();
     child.status().map_err(|source| TerminalError::Start { program, source })
+}
+
+/// A command at the end of a route, for when nobody can answer questions.
+pub fn background(catalog: &Catalog, route: &Route, command: &[String]) -> Result<Command, TerminalError> {
+    background_argv(catalog, route, route.run_command(command, false))
+}
+
+/// Like [`background`], for a command that the route already wraps.
+pub fn background_argv(catalog: &Catalog, route: &Route, mut argv: Vec<String>) -> Result<Command, TerminalError> {
+    if !starts_with_ssh(route) {
+        return local(catalog, argv);
+    }
+    argv.splice(1..1, ["-o".to_string(), CONNECT_TIMEOUT.to_string()]);
+    let mut command = local(catalog, argv.clone())?;
+    if cli().is_ok_and(|cli| askpass::prepare(&mut command, catalog, route, &cli, false)) {
+        return Ok(command);
+    }
+    argv.splice(1..1, ["-o".to_string(), "BatchMode=yes".to_string()]);
+    local(catalog, argv)
+}
+
+fn starts_with_ssh(route: &Route) -> bool {
+    matches!(route.hops.first(), Some(Hop::Ssh { .. }))
+}
+
+fn local(catalog: &Catalog, argv: Vec<String>) -> Result<Command, TerminalError> {
+    let (program, arguments) = argv.split_first().expect("a route always gives a program");
+    if program != "ssh" {
+        let mut command = Command::new(program);
+        command.args(arguments);
+        return Ok(command);
+    }
+    let mut command = Command::new(system_ssh().unwrap_or_else(|| program.clone()));
+    command.arg("-F").arg(catalog.write_ssh_config()?).args(arguments);
+    Ok(command)
 }
 
 /// Opens a connection in a new Windows Terminal tab.

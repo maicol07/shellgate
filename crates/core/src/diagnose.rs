@@ -1,16 +1,13 @@
 //! Finds which step of a route fails, and why.
 
-use std::{process::Command, time::Duration};
+use std::time::Duration;
 
 use crate::{
-    askpass,
     catalog::{Catalog, ResolveError},
     hop::{Hop, Route},
-    process::{self, Output},
-    terminal,
+    process, terminal,
 };
 
-const CONNECT_TIMEOUT: &str = "ConnectTimeout=10";
 /// Time to approve a request of the SSH agent.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -23,9 +20,19 @@ pub struct Step {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Probe {
-    Ssh { alias: String },
-    Container { outside: Route, context: String, container: String },
-    Command { route: Route, command: Vec<String> },
+    Ssh {
+        alias: String,
+    },
+    /// A command outside the system that tells its state.
+    State {
+        outside: Route,
+        command: Vec<String>,
+        wanted: &'static str,
+    },
+    Command {
+        route: Route,
+        command: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -46,7 +53,7 @@ pub enum Reason {
     AgentRefused,
     #[error("the server refused the login")]
     Denied,
-    #[error("the container is not running")]
+    #[error("it is not running")]
     Stopped,
     #[error("no answer in time")]
     Timeout,
@@ -83,8 +90,29 @@ pub fn steps(catalog: &Catalog, id: &str) -> Result<Vec<Step>, ResolveError> {
             }
             Hop::Docker { context, container } => steps.push(Step {
                 name: container.clone(),
-                probe: Probe::Container { outside, context: context.clone(), container: container.clone() },
+                probe: Probe::State {
+                    outside,
+                    command: ["docker", "--context", context, "inspect", "-f", "{{.State.Running}}", container]
+                        .map(String::from)
+                        .into(),
+                    wanted: "true",
+                },
             }),
+            Hop::Kube { cluster, pod } => steps.push(Step {
+                name: pod.clone(),
+                probe: Probe::State {
+                    outside,
+                    command: cluster.command(&["get", "pod", pod, "-o", "jsonpath={.status.phase}"]),
+                    wanted: "Running",
+                },
+            }),
+            Hop::Ssm { profile, instance } => {
+                let filter = format!("Key=InstanceIds,Values={instance}");
+                let mut command = profile.command(&["ssm", "describe-instance-information", "--filters", &filter]);
+                let status = ["--query", "InstanceInformationList[0].PingStatus", "--output", "text"];
+                command.extend(status.map(String::from));
+                steps.push(Step { name: own_name.clone(), probe: Probe::State { outside, command, wanted: "Online" } });
+            }
             Hop::Wsl { distribution, .. } => steps.push(Step {
                 name: distribution.clone(),
                 probe: Probe::Command {
@@ -108,18 +136,21 @@ pub fn steps(catalog: &Catalog, id: &str) -> Result<Vec<Step>, ResolveError> {
 
 /// Tests one step. The previous ones are crossed again, but not reported.
 pub fn check(catalog: &Catalog, id: &str, step: &Step) -> Result<(), Failure> {
-    let argv = match &step.probe {
-        Probe::Ssh { alias } => ["ssh", "-v", "-T", alias, "exit"].map(String::from).to_vec(),
-        Probe::Container { outside, context, container } => {
-            let inspect = ["docker", "--context", context, "inspect", "-f", "{{.State.Running}}", container];
-            outside.run_command(&inspect.map(String::from), false)
+    let other = |detail: String| Failure { reason: Reason::Other, detail };
+    let command = match &step.probe {
+        // The chain of the whole route has the passwords of the hosts before this one.
+        Probe::Ssh { alias } => catalog.route(id).map_err(|e| other(e.to_string())).and_then(|route| {
+            let argv = ["ssh", "-v", "-T", alias, "exit"].map(String::from).to_vec();
+            terminal::background_argv(catalog, &route, argv).map_err(|e| other(e.to_string()))
+        }),
+        Probe::State { outside: route, command, .. } | Probe::Command { route, command } => {
+            terminal::background(catalog, route, command).map_err(|e| other(e.to_string()))
         }
-        Probe::Command { route, command } => route.run_command(command, false),
     };
-    let output = run(catalog, id, argv)?;
+    let output = process::run(&mut command?, TIMEOUT).map_err(|e| other(e.to_string()))?;
     match &step.probe {
         _ if output.success() => match &step.probe {
-            Probe::Container { .. } if output.stdout.trim_ascii() != b"true" => {
+            Probe::State { wanted, .. } if output.stdout.trim_ascii() != wanted.as_bytes() => {
                 Err(Failure { reason: Reason::Stopped, detail: String::new() })
             }
             _ => Ok(()),
@@ -130,24 +161,6 @@ pub fn check(catalog: &Catalog, id: &str, step: &Step) -> Result<(), Failure> {
             detail: last_message(&output.stderr),
         }),
     }
-}
-
-fn run(catalog: &Catalog, id: &str, mut argv: Vec<String>) -> Result<Output, Failure> {
-    let other = |detail: String| Failure { reason: Reason::Other, detail };
-    let program = argv.remove(0);
-    let mut command = if program == "ssh" {
-        let config = catalog.write_ssh_config().map_err(|e| other(e.to_string()))?;
-        let mut command = Command::new(terminal::system_ssh().unwrap_or(program));
-        command.arg("-F").arg(config).args(["-o", CONNECT_TIMEOUT]);
-        match terminal::cli() {
-            Ok(cli) if askpass::prepare(&mut command, catalog, id, &cli, false) => {}
-            _ => drop(command.args(["-o", "BatchMode=yes"])),
-        }
-        command
-    } else {
-        Command::new(program)
-    };
-    process::run(command.args(argv), TIMEOUT).map_err(|e| other(e.to_string()))
 }
 
 /// Reads the output of `ssh -v`. When it stopped, the last stage tells where.

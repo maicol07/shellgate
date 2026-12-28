@@ -39,13 +39,14 @@ pub struct Draft {
     pub tags: Vec<String>,
     pub notes: String,
     pub category: String,
-    /// Present for SSH connections only.
+    /// Present for SSH connections and EC2 instances only.
     pub ssh: Option<SshDraft>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshDraft {
-    pub host: String,
+    /// `None` for EC2 instances: AWS gives their address.
+    pub host: Option<String>,
     pub port: u16,
     pub gateway: Option<String>,
     pub login: LoginDraft,
@@ -69,7 +70,7 @@ impl Draft {
             return Err(EditError::Invalid("tag"));
         }
         let Some(ssh) = &self.ssh else { return Ok(()) };
-        if !ssh_config::is_host(&ssh.host) {
+        if ssh.host.as_ref().is_some_and(|h| !ssh_config::is_host(h)) {
             return Err(EditError::Invalid("host name"));
         }
         if ssh.port == 0 {

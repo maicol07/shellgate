@@ -5,7 +5,8 @@ use std::{path::Path, process::Command};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    catalog::{Catalog, ResolveError},
+    catalog::Catalog,
+    hop::Route,
     password::{Password, PasswordError},
     vault::VaultError,
     workspace::{Workspace, WorkspaceError},
@@ -23,8 +24,6 @@ pub enum AskpassError {
     #[error(transparent)]
     Vault(#[from] VaultError),
     #[error(transparent)]
-    Resolve(#[from] ResolveError),
-    #[error(transparent)]
     Password(#[from] PasswordError),
 }
 
@@ -32,13 +31,14 @@ pub enum AskpassError {
 struct Request {
     vault: Option<std::path::PathBuf>,
     workspace: Option<String>,
-    id: String,
+    /// The hosts of the generated SSH configuration that this `ssh` crosses.
+    hosts: Vec<String>,
     interactive: bool,
 }
 
-/// Makes `ssh` ask `cli` for its passwords. Returns whether this connection has any.
-pub fn prepare(command: &mut Command, catalog: &Catalog, id: &str, cli: &Path, interactive: bool) -> bool {
-    let chain = catalog.route(id).map(|r| catalog.chain(&r)).unwrap_or_default();
+/// Makes `ssh` ask `cli` for its passwords. Returns whether this route has any.
+pub fn prepare(command: &mut Command, catalog: &Catalog, route: &Route, cli: &Path, interactive: bool) -> bool {
+    let chain = catalog.chain(route);
     if !chain.iter().any(|h| h.password.is_some() || h.passphrase.is_some()) {
         return false;
     }
@@ -46,7 +46,7 @@ pub fn prepare(command: &mut Command, catalog: &Catalog, id: &str, cli: &Path, i
     let request = Request {
         vault: workspace.only.clone(),
         workspace: workspace.only.is_none().then(|| workspace.name.clone()),
-        id: id.into(),
+        hosts: chain.into_iter().map(|h| h.alias).collect(),
         interactive,
     };
     command
@@ -67,7 +67,8 @@ pub enum Answer {
 pub fn answer(request: &str, prompt: &str) -> Result<Answer, AskpassError> {
     let request: Request = serde_json::from_str(request)?;
     let catalog = Catalog::load(&Workspace::choose(request.vault, request.workspace.as_deref())?)?;
-    let chain = catalog.chain(&catalog.route(&request.id)?);
+    let mut chain = catalog.ssh_hosts();
+    chain.retain(|h| request.hosts.contains(&h.alias));
     let found: Vec<&Password> = chain.iter().filter_map(|h| h.answer(prompt)).collect();
     match found.split_first() {
         // The same user and host with two passwords, on different ports: do not guess.

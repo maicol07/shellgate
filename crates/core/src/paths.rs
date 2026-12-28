@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PathsError {
@@ -32,7 +35,9 @@ pub fn write_atomic(path: &Path, content: &str) -> Result<(), PathsError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(error)?;
     }
-    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_extension(format!("tmp{}-{count}", std::process::id()));
     std::fs::write(&temporary, content).map_err(error)?;
     std::fs::rename(&temporary, path).map_err(error)
 }

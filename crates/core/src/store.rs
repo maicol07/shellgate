@@ -48,6 +48,37 @@ pub enum Store {
         commands: Option<Value>,
         scripts: Option<Value>,
     },
+    K8sCmd {
+        host: String,
+    },
+    K8sCluster {
+        /// `None` is the `kubectl` of this PC.
+        cmd: Option<String>,
+        context_name: String,
+        namespace_name: Option<String>,
+        config_file: Option<String>,
+    },
+    K8sPod {
+        cluster: String,
+        pod_name: String,
+    },
+    AwsProfile {
+        name: String,
+        region: Option<String>,
+        source_from_file: Option<bool>,
+    },
+    AwsEc2Group {
+        parent: String,
+    },
+    AwsEc2Instance {
+        parent: String,
+        instance_id: String,
+        use_ssm: Option<bool>,
+        port: Option<u16>,
+        gateway: Option<String>,
+        identity: Option<Identity>,
+        additional_options: Option<String>,
+    },
     LocalIdentity(Login),
     SyncedIdentity(Login),
     #[serde(other)]

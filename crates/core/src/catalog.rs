@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::{
     edit::{self, Draft, EditError, LoginDraft, SshDraft},
-    hop::{Hop, Route},
+    hop::{Cluster, Hop, Profile, Route},
+    live::{Container, Instance, Service, Snapshot, Task},
+    operate::Action,
     password::Password,
     paths::{self, PathsError},
     ssh_config::{self, Host},
@@ -31,11 +33,67 @@ const CONFIG_PREFIX: &str = "ssh-config:";
 pub enum Kind {
     Server,
     Container,
+    /// Compose projects, and the services and tasks of a Swarm.
+    Service,
     Kubernetes,
     Aws,
     Local,
     Shell,
     Other,
+}
+
+/// What the source of a connection said about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct State {
+    pub running: bool,
+    pub text: String,
+}
+
+/// Something that a source lists. `source` is the id of the entry of the vault
+/// for the AWS profile, the cluster or the Docker context.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Place {
+    Instance { source: String, instance: String },
+    Pod { source: String, namespace: Option<String>, name: String },
+    Container { source: String, name: String },
+    Project { source: String, name: String },
+    Service { source: String, name: String },
+    Task { source: String, container: String, task: String },
+}
+
+impl Place {
+    pub fn source(&self) -> &str {
+        match self {
+            Self::Instance { source, .. }
+            | Self::Pod { source, .. }
+            | Self::Container { source, .. }
+            | Self::Project { source, .. }
+            | Self::Service { source, .. }
+            | Self::Task { source, .. } => source,
+        }
+    }
+
+    /// An id for what is not in the vault.
+    fn id(&self) -> String {
+        let source = self.source();
+        match self {
+            Self::Instance { instance, .. } => format!("{source}/instance/{instance}"),
+            Self::Pod { namespace, name, .. } => {
+                format!("{source}/pod/{}/{name}", namespace.as_deref().unwrap_or_default())
+            }
+            Self::Container { name, .. } => format!("{source}/container/{name}"),
+            Self::Project { name, .. } => format!("{source}/project/{name}"),
+            Self::Service { name, .. } => format!("{source}/service/{name}"),
+            Self::Task { container, .. } => format!("{source}/task/{container}"),
+        }
+    }
+}
+
+/// How to question a source.
+pub enum Origin {
+    Aws(Profile),
+    Kubernetes(Route, Cluster),
+    Docker(Route, String),
 }
 
 /// A connection as shown to the user.
@@ -57,6 +115,12 @@ pub struct Item {
     pub production: bool,
     /// Whether [`Catalog::draft`] and [`Catalog::delete`] work.
     pub editable: bool,
+    /// As of the last refresh of `source`, if any.
+    pub state: Option<State>,
+    /// What to refresh to update the state.
+    pub source: Option<String>,
+    pub actions: Vec<Action>,
+    pub logs: bool,
     /// Why the connection cannot be opened, if it cannot.
     pub blocked: Option<ResolveError>,
 }
@@ -76,6 +140,14 @@ pub enum ResolveError {
     Unsafe(&'static str),
     #[error("it refers to a connection of another vault")]
     OtherVault,
+    #[error("its address is not known yet: refresh its state")]
+    NoAddress,
+    #[error("it is not running")]
+    Stopped,
+    #[error("it runs on {0}, and no SSH connection leads there")]
+    NoNode(String),
+    #[error("it has no shell of its own")]
+    NoShell,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -101,6 +173,10 @@ pub struct Catalog {
     aliases: HashMap<String, String>,
     config_hosts: Vec<String>,
     recent: HashMap<String, u64>,
+    /// The last answers, by source.
+    live: HashMap<String, Snapshot>,
+    /// What the sources list and the vault does not have, by id.
+    discovered: BTreeMap<String, Place>,
 }
 
 impl Catalog {
@@ -121,13 +197,48 @@ impl Catalog {
             vault.keep(|id| !vaults.iter().any(|v| v.entries.contains_key(id)));
             vaults.push(vault);
         }
-        Ok(Self::new(workspace.clone(), vaults, &config, recent))
+        let dir = workspace.live_dir()?;
+        let sources = vaults.iter().flat_map(|v| &v.entries).filter(|(_, e)| is_source(e));
+        let live = sources
+            .filter_map(|(id, _)| {
+                let text = std::fs::read(dir.join(format!("{id}.json"))).ok()?;
+                Some((id.clone(), serde_json::from_slice(&text).ok()?))
+            })
+            .collect();
+        Ok(Self::new(workspace.clone(), vaults, &config, recent, live))
     }
 
-    fn new(workspace: Workspace, vaults: Vec<Vault>, user_config: &str, recent: HashMap<String, u64>) -> Self {
+    fn new(
+        workspace: Workspace,
+        vaults: Vec<Vault>,
+        user_config: &str,
+        recent: HashMap<String, u64>,
+        live: HashMap<String, Snapshot>,
+    ) -> Self {
         let config_hosts = ssh_config::host_names(user_config);
-        let aliases = aliases(vaults.iter().flat_map(|v| &v.entries), &config_hosts);
-        Self { workspace, vaults, aliases, config_hosts, recent }
+        let mut catalog = Self {
+            workspace,
+            vaults,
+            aliases: HashMap::new(),
+            config_hosts,
+            recent,
+            live,
+            discovered: BTreeMap::new(),
+        };
+        let known: HashSet<Place> = catalog.entries().filter_map(|(id, _)| catalog.place(id)).collect();
+        let found = catalog.live.iter().flat_map(|(source, snapshot)| places(source, snapshot));
+        catalog.discovered = found.filter(|p| !known.contains(p)).map(|p| (p.id(), p)).collect();
+        let mut servers: Vec<(&str, &str)> = catalog
+            .entries()
+            .filter(|(_, e)| matches!(e.store, Store::Ssh { .. } | Store::AwsEc2Instance { .. }))
+            .map(|(id, e)| (id.as_str(), e.name.as_str()))
+            .collect();
+        servers.extend(catalog.discovered.iter().filter_map(|(id, place)| {
+            let Place::Instance { instance, .. } = place else { return None };
+            Some((id.as_str(), catalog.instance(place)?.name.as_deref().unwrap_or(instance)))
+        }));
+        catalog.aliases = aliases(servers, &catalog.config_hosts);
+        catalog
     }
 
     pub fn workspace(&self) -> &Workspace {
@@ -156,6 +267,7 @@ impl Catalog {
             .entries()
             .filter_map(|(id, entry)| self.item(id, entry))
             .chain(hosts.map(|h| self.config_item(h)))
+            .chain(self.discovered.iter().filter_map(|(id, place)| self.discovered_item(id, place)))
             .collect();
         items.sort_by_cached_key(|i| (i.kind, i.group.to_lowercase(), i.name.to_lowercase(), i.id.clone()));
         items
@@ -227,7 +339,28 @@ impl Catalog {
         paths::write_atomic(&paths::data_dir()?.join("recent.json"), &text)
     }
 
+    /// The entries that can be asked for what they contain, with the kind of what they list.
+    pub fn sources(&self) -> Vec<(String, Kind)> {
+        let kind = |entry: &Entry| match entry.store {
+            Store::AwsProfile { .. } => Kind::Aws,
+            Store::K8sCluster { .. } => Kind::Kubernetes,
+            _ => Kind::Container,
+        };
+        let sources = self.entries().filter(|(id, e)| is_source(e) && self.origin(id).is_ok());
+        let mut out: Vec<(String, Kind)> = sources.map(|(id, e)| (id.clone(), kind(e))).collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// When a source last answered, in seconds since the Unix epoch.
+    pub fn refreshed(&self, source: &str) -> Option<u64> {
+        self.live.get(source).map(|s| s.time)
+    }
+
     pub fn name(&self, id: &str) -> String {
+        if let Some(place) = self.discovered.get(id) {
+            return self.place_name(place);
+        }
         self.entry(id).map_or_else(|_| id.trim_start_matches(CONFIG_PREFIX).into(), |e| e.name.clone())
     }
 
@@ -236,11 +369,227 @@ impl Catalog {
         self.aliases.iter().find(|(_, a)| *a == alias).map_or_else(|| alias.into(), |(id, _)| self.name(id))
     }
 
+    /// What a connection is for its source.
+    pub fn place(&self, id: &str) -> Option<Place> {
+        if let Some(place) = self.discovered.get(id) {
+            return Some(place.clone());
+        }
+        match &self.entry(id).ok()?.store {
+            Store::Docker { context, container_name } => {
+                self.refer(id, context).ok()?;
+                Some(Place::Container { source: context.clone(), name: container_name.clone() })
+            }
+            Store::K8sPod { cluster, pod_name } => {
+                let Store::K8sCluster { namespace_name, .. } = &self.refer(id, cluster).ok()?.store else {
+                    return None;
+                };
+                let live = self.live.get(cluster).and_then(|s| s.pods.iter().find(|p| p.name == *pod_name));
+                let namespace = live.map(|p| p.namespace.clone()).or(namespace_name.clone());
+                Some(Place::Pod { source: cluster.clone(), namespace, name: pod_name.clone() })
+            }
+            Store::AwsEc2Instance { parent, instance_id, .. } => {
+                let source = match &self.refer(id, parent).ok()?.store {
+                    Store::AwsEc2Group { parent: profile } => {
+                        self.refer(parent, profile).ok()?;
+                        profile
+                    }
+                    _ => parent,
+                };
+                Some(Place::Instance { source: source.clone(), instance: instance_id.clone() })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn origin(&self, source: &str) -> Result<Origin, ResolveError> {
+        self.origin_at(source, 0)
+    }
+
+    fn origin_at(&self, source: &str, depth: usize) -> Result<Origin, ResolveError> {
+        // Its shell does not matter: commands run without one.
+        let host = |from: &str, host: &str| {
+            self.refer(from, host)?;
+            match self.resolve(host, depth + 1)? {
+                Route { elevated: true, .. } => Err(ResolveError::UnsupportedOption("an elevated shell as a source")),
+                route => Ok(Route { hops: route.hops, ..Default::default() }),
+            }
+        };
+        match &self.entry(source)?.store {
+            Store::DockerContext { cmd, name } => {
+                let Store::DockerCmd { host: system } = &self.refer(source, cmd)?.store else {
+                    return Err(ResolveError::MissingReference);
+                };
+                Ok(Origin::Docker(host(cmd, system)?, safe("Docker context", name)?))
+            }
+            Store::K8sCluster { cmd, context_name, namespace_name, config_file } => {
+                let route = match cmd {
+                    None => Route::default(),
+                    Some(cmd) => match &self.refer(source, cmd)?.store {
+                        Store::K8sCmd { host: system } => host(cmd, system)?,
+                        _ => return Err(ResolveError::MissingReference),
+                    },
+                };
+                let config = match config_file.as_deref() {
+                    // XPipe may keep the path of another system: here `kubectl` has its own.
+                    Some(file) if route.hops.is_empty() && file.starts_with('/') => None,
+                    // These files can name programs to run.
+                    Some(file) if route.hops.is_empty() => {
+                        let own = paths::home().is_ok_and(|home| is_inside(file, &home.join(".kube")));
+                        let error = ResolveError::UnsupportedOption("a Kubernetes configuration outside ~/.kube");
+                        Some(own.then(|| file.to_string()).ok_or(error)?)
+                    }
+                    Some(file) => Some(safe("configuration path", file)?),
+                    None => None,
+                };
+                let namespace = namespace_name.as_deref().map(|n| safe("namespace", n)).transpose()?;
+                Ok(Origin::Kubernetes(
+                    route,
+                    Cluster { config, context: safe("Kubernetes context", context_name)?, namespace },
+                ))
+            }
+            Store::AwsProfile { source_from_file: Some(false), .. } => {
+                Err(ResolveError::UnsupportedOption("AWS keys saved in the vault"))
+            }
+            Store::AwsProfile { name, region, .. } => Ok(Origin::Aws(Profile {
+                name: safe("AWS profile", name)?,
+                region: region.as_deref().map(|r| safe("AWS region", r)).transpose()?,
+            })),
+            _ => Err(ResolveError::MissingReference),
+        }
+    }
+
+    pub(crate) fn instance(&self, place: &Place) -> Option<&Instance> {
+        let Place::Instance { source, instance } = place else { return None };
+        self.live.get(source)?.instances.iter().find(|i| i.id == *instance)
+    }
+
+    pub(crate) fn container(&self, place: &Place) -> Option<&Container> {
+        let Place::Container { source, name } = place else { return None };
+        self.live.get(source)?.containers.iter().find(|c| c.name == *name)
+    }
+
+    pub(crate) fn service(&self, place: &Place) -> Option<&Service> {
+        let Place::Service { source, name } = place else { return None };
+        self.live.get(source)?.services.iter().find(|s| s.name == *name)
+    }
+
+    fn task(&self, place: &Place) -> Option<&Task> {
+        let Place::Task { source, task, .. } = place else { return None };
+        self.live.get(source)?.tasks.iter().find(|t| t.id == *task)
+    }
+
+    fn place_name(&self, place: &Place) -> String {
+        match place {
+            Place::Instance { instance, .. } => {
+                self.instance(place).and_then(|i| i.name.clone()).unwrap_or_else(|| instance.clone())
+            }
+            Place::Pod { name, .. }
+            | Place::Container { name, .. }
+            | Place::Project { name, .. }
+            | Place::Service { name, .. } => name.clone(),
+            Place::Task { container, .. } => self.task(place).map_or_else(|| container.clone(), |t| t.name.clone()),
+        }
+    }
+
+    /// The route to what a source lists. Instances with SSH are resolved by `id`.
+    fn enter(&self, id: &str, place: &Place, depth: usize) -> Result<Route, ResolveError> {
+        let live = self.live.get(place.source());
+        let docker = |mut route: Route, context: String, container: &str| {
+            route.hops.push(Hop::Docker { context, container: safe("container name", container)? });
+            Ok(route)
+        };
+        match (self.origin_at(place.source(), depth)?, place) {
+            (Origin::Docker(route, context), Place::Container { name, .. }) => docker(route, context, name),
+            (Origin::Docker(..), Place::Task { container, .. }) => {
+                let node = &self.task(place).ok_or(ResolveError::Stopped)?.node;
+                // Here the context is the one of the node, not the one of the manager.
+                let (route, context) = self.node(place.source(), node, depth)?;
+                docker(route, context, container)
+            }
+            (Origin::Docker(..), Place::Service { source, .. }) => {
+                let (service, tasks) = (self.service(place).ok_or(ResolveError::Stopped)?, live.map(|l| &l.tasks));
+                let mut result = Err(ResolveError::Stopped);
+                for task in tasks.into_iter().flatten().filter(|t| t.is_running() && service.owns(t)) {
+                    result = self.enter(id, &task_place(source, task), depth);
+                    if result.is_ok() {
+                        break;
+                    }
+                }
+                result
+            }
+            (Origin::Kubernetes(mut route, mut cluster), Place::Pod { namespace, name, .. }) => {
+                if let Some(namespace) = namespace {
+                    cluster.namespace = Some(safe("namespace", namespace)?);
+                }
+                route.hops.push(Hop::Kube { cluster, pod: safe("pod name", name)? });
+                Ok(route)
+            }
+            (Origin::Aws(profile), Place::Instance { instance, .. }) => {
+                if self.instance(place).is_some_and(|i| !i.is_running()) {
+                    return Err(ResolveError::Stopped);
+                }
+                let uses_ssm =
+                    self.entry(id).is_ok_and(|e| matches!(e.store, Store::AwsEc2Instance { use_ssm: Some(true), .. }));
+                let hop = if uses_ssm {
+                    let is_id = |i: &str| i.starts_with("i-") && i[2..].chars().all(|c| c.is_ascii_alphanumeric());
+                    Hop::Ssm { profile, instance: checked("instance id", instance, is_id)? }
+                } else {
+                    self.ssh_host(id, depth)?;
+                    Hop::Ssh { alias: self.aliases[id].clone() }
+                };
+                Ok(Route { hops: vec![hop], ..Default::default() })
+            }
+            (_, Place::Project { .. }) => Err(ResolveError::NoShell),
+            _ => Err(ResolveError::MissingReference),
+        }
+    }
+
+    /// How to use Docker on a node of the Swarm seen from `source`.
+    fn node(&self, source: &str, hostname: &str, depth: usize) -> Result<(Route, String), ResolveError> {
+        let error = || ResolveError::NoNode(hostname.into());
+        let nodes = &self.live.get(source).ok_or_else(error)?.nodes;
+        let node = nodes.iter().find(|n| n.hostname == hostname).ok_or_else(error)?;
+        if node.this
+            && let Origin::Docker(route, context) = self.origin_at(source, depth)?
+        {
+            return Ok((route, context));
+        }
+        let mut servers: Vec<(&String, Vec<&str>, String)> = self
+            .aliases
+            .keys()
+            .filter(|id| self.refer(source, id.split('/').next().unwrap_or(id)).is_ok())
+            .map(|id| (id, self.addresses(id), self.name(id)))
+            .collect();
+        servers.sort();
+        // The address says more than the name, which may be the same in two networks.
+        let same = |name: &str| name.split('.').next().unwrap_or(name).eq_ignore_ascii_case(hostname);
+        let by_address = servers.iter().find(|(_, addresses, _)| addresses.contains(&node.address.as_str()));
+        let found = by_address
+            .or_else(|| servers.iter().find(|(_, addresses, name)| same(name) || addresses.iter().any(|a| same(a))));
+        let route = match found {
+            Some((id, ..)) => self.resolve(id, depth + 1)?,
+            None => {
+                let host = self.config_hosts.iter().find(|h| h.eq_ignore_ascii_case(hostname)).ok_or_else(error)?;
+                Route { hops: vec![Hop::Ssh { alias: host.clone() }], ..Default::default() }
+            }
+        };
+        Ok((route, "default".into()))
+    }
+
+    /// The addresses of a server, as other systems may know it.
+    fn addresses(&self, id: &str) -> Vec<&str> {
+        if let Ok(Entry { store: Store::Ssh { host, .. }, .. }) = self.entry(id) {
+            return vec![host];
+        }
+        let instance = self.place(id).and_then(|p| self.instance(&p));
+        instance.map(|i| i.addresses().map(String::as_str).collect()).unwrap_or_default()
+    }
+
     fn vault_of(&self, id: &str) -> Option<&Vault> {
         self.vaults.iter().find(|v| v.entries.contains_key(id))
     }
 
-    fn entry(&self, id: &str) -> Result<&Entry, ResolveError> {
+    pub(crate) fn entry(&self, id: &str) -> Result<&Entry, ResolveError> {
         self.vaults.iter().find_map(|v| v.entries.get(id)).ok_or(ResolveError::MissingReference)
     }
 
@@ -260,12 +609,15 @@ impl Catalog {
         if depth > MAX_DEPTH {
             return Err(ResolveError::Cycle);
         }
+        if let Some(place) = self.discovered.get(id) {
+            return self.enter(id, place, depth);
+        }
         let entry = self.entry(id)?;
         let parent = |parent: &String| self.refer(id, parent).and_then(|_| self.resolve(parent, depth + 1));
         match &entry.store {
             Store::Local => Ok(Route::default()),
             Store::Ssh { .. } => {
-                self.ssh_host(id, entry, depth)?;
+                self.ssh_host(id, depth)?;
                 Ok(Route { hops: vec![Hop::Ssh { alias: self.aliases[id].clone() }], ..Default::default() })
             }
             Store::SshConfigHost { config, host_entry } => {
@@ -277,19 +629,9 @@ impl Catalog {
                 let alias = checked("host name", &host_entry.name, ssh_config::is_host)?;
                 Ok(Route { hops: vec![Hop::Ssh { alias }], ..Default::default() })
             }
-            Store::Docker { context, container_name } => {
-                let Store::DockerContext { cmd, name } = &self.refer(id, context)?.store else {
-                    return Err(ResolveError::MissingReference);
-                };
-                let Store::DockerCmd { host } = &self.refer(id, cmd)?.store else {
-                    return Err(ResolveError::MissingReference);
-                };
-                let mut route = parent(host)?;
-                route.hops.push(Hop::Docker {
-                    context: safe("Docker context", name)?,
-                    container: safe("container name", container_name)?,
-                });
-                Ok(route)
+            Store::Docker { .. } | Store::K8sPod { .. } | Store::AwsEc2Instance { .. } => {
+                let place = self.place(id).ok_or(ResolveError::MissingReference)?;
+                self.enter(id, &place, depth)
             }
             Store::Wsl { host, distribution, identity } => {
                 let host = match &self.refer(id, host)?.store {
@@ -347,10 +689,27 @@ impl Catalog {
         }
     }
 
-    fn ssh_host(&self, id: &str, entry: &Entry, depth: usize) -> Result<Host, ResolveError> {
-        let Store::Ssh { host, port, gateway, identity, additional_options } = &entry.store else {
-            return Err(ResolveError::MissingReference);
+    fn ssh_host(&self, id: &str, depth: usize) -> Result<Host, ResolveError> {
+        let place = self.place(id);
+        let instance = place.as_ref().and_then(|p| self.instance(p));
+        let none = (&None, &None, &None, &None);
+        let (host, (port, gateway, identity, additional_options)) = match self.entry(id) {
+            Ok(Entry { store: Store::Ssh { host, port, gateway, identity, additional_options }, .. }) => {
+                (host.as_str(), (port, gateway, identity, additional_options))
+            }
+            Ok(Entry {
+                store: Store::AwsEc2Instance { port, gateway, identity, additional_options, .. },
+                address,
+                ..
+            }) => {
+                let address = instance_address(instance, address.as_deref(), gateway.is_some());
+                (address.ok_or(ResolveError::NoAddress)?, (port, gateway, identity, additional_options))
+            }
+            _ => (instance_address(instance, None, false).ok_or(ResolveError::NoAddress)?, none),
         };
+        if instance.is_some_and(|i| i.platform.is_some()) {
+            return Err(ResolveError::UnsupportedOption("a Windows instance"));
+        }
         if additional_options.as_ref().is_some_and(|o| !o.trim().is_empty()) {
             return Err(ResolveError::UnsupportedOption("additional SSH options"));
         }
@@ -369,6 +728,8 @@ impl Catalog {
         let user = login
             .and_then(|(_, l)| l.username.as_deref())
             .filter(|u| !u.is_empty())
+            // `ssh` would use the name of the Windows user, which no image has.
+            .or_else(|| place.as_ref().map(|_| instance.and_then(|i| i.user.as_deref()).unwrap_or("ec2-user")))
             .map(|u| checked("user name", u, ssh_config::is_user))
             .transpose()?;
         let key = login.map(|(id, l)| self.key(id, l)).transpose()?.unwrap_or_default();
@@ -442,9 +803,12 @@ impl Catalog {
         let mut targets: Vec<String> = self
             .entries()
             .filter_map(|(id, entry)| {
-                let Store::Ssh { identity: login, .. } = &entry.store else { return None };
+                let (Store::Ssh { identity: login, .. } | Store::AwsEc2Instance { identity: login, .. }) = &entry.store
+                else {
+                    return None;
+                };
                 let (used, _) = self.login(id, login.as_ref()).ok()??;
-                let host = (used == identity).then(|| self.ssh_host(id, entry, 0).ok())??;
+                let host = (used == identity).then(|| self.ssh_host(id, 0).ok())??;
                 Some(target(host.user.as_deref(), &host.host, host.port))
             })
             .collect();
@@ -507,20 +871,22 @@ impl Catalog {
         let vault = self.vault_of(id).filter(|v| v.writable)?;
         let entry = &vault.entries[id];
         let ssh = match &entry.store {
-            Store::Ssh { host, port, gateway, identity, .. } => Some(SshDraft {
-                host: host.clone(),
-                port: port.unwrap_or(22),
-                gateway: gateway.clone(),
-                login: match identity {
-                    Some(Identity::Ref { r#ref }) => LoginDraft::Identity(r#ref.clone()),
-                    _ => {
-                        let login = self.login(id, identity.as_ref()).ok().flatten();
-                        LoginDraft::User(login.and_then(|(_, l)| l.username.clone()).unwrap_or_default())
-                    }
-                },
-            }),
+            Store::Ssh { host, port, gateway, identity, .. } => Some((Some(host.clone()), port, gateway, identity)),
+            Store::AwsEc2Instance { port, gateway, identity, .. } => Some((None, port, gateway, identity)),
             _ => None,
         };
+        let ssh = ssh.map(|(host, port, gateway, identity)| SshDraft {
+            host,
+            port: port.unwrap_or(22),
+            gateway: gateway.clone(),
+            login: match identity {
+                Some(Identity::Ref { r#ref }) => LoginDraft::Identity(r#ref.clone()),
+                _ => {
+                    let login = self.login(id, identity.as_ref()).ok().flatten();
+                    LoginDraft::User(login.and_then(|(_, l)| l.username.clone()).unwrap_or_default())
+                }
+            },
+        });
         Some(Draft {
             name: entry.name.clone(),
             tags: entry.tags.clone(),
@@ -556,18 +922,51 @@ impl Catalog {
     }
 
     pub fn delete(&self, id: &str) -> Result<(), EditError> {
-        let vault = self.vault_of(id).filter(|v| v.writable).ok_or(EditError::ReadOnly)?;
-        let mut users: Vec<String> =
-            self.entries().filter(|(_, e)| refers_to(&e.raw, id)).map(|(_, e)| e.name.clone()).collect();
+        self.delete_all(&[id.to_string()])
+    }
+
+    /// Whether other entries need this one.
+    pub(crate) fn is_used(&self, id: &str) -> bool {
+        self.entries().any(|(_, e)| refers_to(&e.raw, id))
+    }
+
+    /// Two entries with the same destination are duplicates.
+    pub(crate) fn destination(&self, id: &str) -> Option<String> {
+        let entry = self.entry(id).ok()?;
+        if let Store::Ssh { gateway, .. } = &entry.store {
+            let host = self.ssh_host(id, 0).ok()?;
+            let target = target(host.user.as_deref(), &host.host, host.port);
+            return Some(format!("{target} through {}", gateway.as_deref().unwrap_or_default()));
+        }
+        // Only what opens the same thing in the same way.
+        self.route(id).ok().map(|_| entry.raw.to_string())
+    }
+
+    /// The SSH servers reached without a gateway: id, address and port.
+    pub(crate) fn direct_hosts(&self) -> Vec<(String, String, u16)> {
+        let servers = self.entries().filter(|(_, e)| matches!(e.store, Store::Ssh { .. }));
+        let hosts = servers.filter_map(|(id, _)| Some((id, self.ssh_host(id, 0).ok()?)));
+        hosts.filter(|(_, h)| h.jump.is_none()).map(|(id, h)| (id.clone(), h.host, h.port.unwrap_or(22))).collect()
+    }
+
+    /// Deletes several entries, or none of them when others still need one.
+    pub fn delete_all(&self, ids: &[String]) -> Result<(), EditError> {
+        let writable = |id: &String| self.vault_of(id).filter(|v| v.writable).ok_or(EditError::ReadOnly);
+        let vaults = ids.iter().map(writable).collect::<Result<Vec<_>, _>>()?;
+        let mut users: Vec<String> = self
+            .entries()
+            .filter(|(user, e)| !ids.contains(user) && ids.iter().any(|id| refers_to(&e.raw, id)))
+            .map(|(_, e)| e.name.clone())
+            .collect();
         if !users.is_empty() {
             users.sort();
             return Err(EditError::InUse(users));
         }
-        edit::delete(&vault.dir, id)
+        ids.iter().zip(vaults).try_for_each(|(id, vault)| edit::delete(&vault.dir, id))
     }
 
-    fn ssh_hosts(&self) -> Vec<Host> {
-        let mut hosts: Vec<Host> = self.entries().filter_map(|(id, e)| self.ssh_host(id, e, 0).ok()).collect();
+    pub(crate) fn ssh_hosts(&self) -> Vec<Host> {
+        let mut hosts: Vec<Host> = self.aliases.keys().filter_map(|id| self.ssh_host(id, 0).ok()).collect();
         hosts.sort_by(|a, b| a.alias.cmp(&b.alias));
         hosts
     }
@@ -585,9 +984,125 @@ impl Catalog {
             last_used: self.recent.get(&id).copied(),
             production: false,
             editable: false,
+            state: None,
+            source: None,
+            actions: Vec::new(),
+            logs: true,
             blocked: None,
             id,
         }
+    }
+
+    fn discovered_item(&self, id: &str, place: &Place) -> Option<Item> {
+        let source = self.entry(place.source()).ok()?;
+        let mut path = self.path(source);
+        path.push(self.place_name(place));
+        let mut item = Item {
+            id: id.into(),
+            name: self.place_name(place),
+            kind: match place {
+                Place::Instance { .. } => Kind::Aws,
+                Place::Pod { .. } => Kind::Kubernetes,
+                Place::Container { .. } => Kind::Container,
+                Place::Project { .. } | Place::Service { .. } | Place::Task { .. } => Kind::Service,
+            },
+            group: String::new(),
+            detail: String::new(),
+            path,
+            tags: Vec::new(),
+            notes: None,
+            last_used: self.recent.get(id).copied(),
+            production: self.is_production(source),
+            editable: false,
+            state: None,
+            source: None,
+            actions: Vec::new(),
+            logs: false,
+            blocked: self.route(id).err(),
+        };
+        self.describe(&mut item, place);
+        Some(item)
+    }
+
+    /// Completes an item with what its source knows.
+    fn describe(&self, item: &mut Item, place: &Place) {
+        let Ok(source) = self.entry(place.source()) else { return };
+        let names: &[&str] = match place {
+            Place::Instance { .. } => &["awsProfile"],
+            Place::Pod { .. } => &["k8sCluster"],
+            _ => &["ssh", "sshConfigHost", "wsl", "local"],
+        };
+        let mut above = std::iter::once(source).chain(self.parents(source, false));
+        item.group = above.find(|e| names.contains(&e.type_name.as_str())).map(|e| e.name.clone()).unwrap_or_default();
+        item.source = self.origin(place.source()).is_ok().then(|| place.source().into());
+        item.actions = self.actions(place);
+        item.logs = item.source.is_some();
+        let state = |running: bool, text: &str| Some(State { running, text: text.into() });
+        let mut stack = "";
+        // The vault has things that a later answer no longer lists.
+        let gone = self.live.contains_key(place.source()).then(|| State { running: false, text: "missing".into() });
+        item.state = match place {
+            Place::Instance { .. } => {
+                let instance = self.instance(place);
+                item.logs &= item.blocked.is_none();
+                item.detail = match self.ssh_host(&item.id, 0) {
+                    Ok(host) => format!("{}@{}", host.user.unwrap_or_default(), host.host),
+                    Err(_) => instance.map(|i| i.r#type.clone()).unwrap_or_default(),
+                };
+                instance.and_then(|i| state(i.is_running(), &i.state))
+            }
+            Place::Pod { source, namespace, name } => {
+                item.detail = namespace.clone().unwrap_or_default();
+                let mut pods = self.live.get(source).into_iter().flat_map(|s| &s.pods);
+                let pod = pods.find(|p| p.name == *name && Some(&p.namespace) == namespace.as_ref());
+                pod.and_then(|p| state(p.phase == "Running", &p.phase))
+            }
+            Place::Container { .. } => self.container(place).and_then(|c| {
+                item.detail = without_digest(&c.image);
+                stack = if c.stack.is_empty() { &c.project } else { &c.stack };
+                state(c.state == "running", &c.state)
+            }),
+            Place::Project { source, name } => {
+                stack = name;
+                let all = self.live.get(source).into_iter().flat_map(|s| &s.containers).filter(|c| c.project == *name);
+                let (count, running) = all.fold((0, 0), |(n, r), c| (n + 1, r + usize::from(c.state == "running")));
+                state(count == running, &format!("{running}/{count}"))
+            }
+            Place::Service { .. } => self.service(place).and_then(|s| {
+                item.detail = without_digest(&s.image);
+                stack = &s.stack;
+                state(s.is_healthy(), s.counts())
+            }),
+            Place::Task { source, .. } => self.task(place).and_then(|t| {
+                item.detail.clone_from(&t.node);
+                let mut services = self.live.get(source).into_iter().flat_map(|s| &s.services);
+                stack = services.find(|s| s.owns(t)).map_or("", |s| &s.stack);
+                // The rest is the time, relative to the refresh.
+                state(t.is_running(), t.state.split(' ').next().unwrap_or_default())
+            }),
+        }
+        .or(gone);
+        if !stack.is_empty() {
+            item.group = format!("{} · {stack}", item.group);
+        }
+    }
+
+    fn is_production(&self, entry: &Entry) -> bool {
+        // Going through a production gateway does not make a system production.
+        std::iter::once(entry).chain(self.parents(entry, false)).any(Entry::is_production)
+    }
+
+    /// The systems crossed to get to an entry, this one included if it is one.
+    fn path(&self, entry: &Entry) -> Vec<String> {
+        const SYSTEMS: [&str; 7] =
+            ["ssh", "sshConfigHost", "wsl", "docker", "k8sCluster", "awsProfile", "awsEc2Instance"];
+        let mut path: Vec<String> = std::iter::once(entry)
+            .chain(self.parents(entry, true))
+            .filter(|e| SYSTEMS.contains(&e.type_name.as_str()))
+            .map(|e| e.name.clone())
+            .collect();
+        path.reverse();
+        path
     }
 
     fn item(&self, id: &str, entry: &Entry) -> Option<Item> {
@@ -606,7 +1121,6 @@ impl Catalog {
             |types: &[&str]| parents.iter().find(|p| types.contains(&p.type_name.as_str())).map(|p| p.name.clone());
         let group = match kind {
             Kind::Container => nearest(&["ssh", "sshConfigHost", "wsl", "local"]),
-            Kind::Kubernetes => nearest(&["k8sCluster"]),
             Kind::Aws => nearest(&["awsProfile"]),
             Kind::Shell => parents.first().map(|p| p.name.clone()),
             _ => self.vaults.iter().find_map(|v| v.categories.get(&entry.category)).cloned(),
@@ -627,17 +1141,11 @@ impl Catalog {
             Store::Wsl { distribution, .. } => distribution.clone(),
             _ => String::new(),
         };
-        let mut path: Vec<String> = parents
-            .iter()
-            .rev()
-            .filter(|p| {
-                matches!(p.type_name.as_str(), "ssh" | "sshConfigHost" | "wsl" | "docker" | "k8sCluster" | "awsProfile")
-            })
-            .map(|p| p.name.clone())
-            .collect();
+        let mut path = self.path(entry);
+        path.pop_if(|last| *last == entry.name);
         path.push(entry.name.clone());
         let used = entry.last_used.as_deref().and_then(epoch_seconds);
-        Some(Item {
+        let mut item = Item {
             id: id.into(),
             name: entry.name.clone(),
             kind,
@@ -647,15 +1155,23 @@ impl Catalog {
             tags: entry.tags.clone(),
             notes: entry.notes.clone(),
             last_used: self.recent.get(id).copied().max(used),
-            // Going through a production gateway does not make a system production.
-            production: std::iter::once(entry).chain(self.parents(entry, false)).any(Entry::is_production),
+            production: self.is_production(entry),
             editable: self.vault_of(id).is_some_and(|v| v.writable),
+            state: None,
+            source: None,
+            actions: Vec::new(),
+            logs: false,
             blocked: self.route(id).err(),
-        })
+        };
+        item.logs = item.blocked.is_none() && self.log_command(id, None).is_ok();
+        if let Some(place) = self.place(id) {
+            self.describe(&mut item, &place);
+        }
+        Some(item)
     }
 
     /// The chain of entries this one depends on, nearest first.
-    fn parents<'a>(&'a self, entry: &'a Entry, gateways: bool) -> Vec<&'a Entry> {
+    pub(crate) fn parents<'a>(&'a self, entry: &'a Entry, gateways: bool) -> Vec<&'a Entry> {
         const KEYS: [&str; 8] = ["parent", "host", "context", "cluster", "group", "config", "cmd", "gateway"];
         let keys = if gateways { &KEYS[..] } else { &KEYS[..7] };
         let mut out = Vec::new();
@@ -682,13 +1198,56 @@ struct Key {
     passphrase: Option<Password>,
 }
 
-fn aliases<'a>(entries: impl Iterator<Item = (&'a String, &'a Entry)>, taken: &[String]) -> HashMap<String, String> {
-    let mut servers: Vec<(&String, &Entry)> = entries.filter(|(_, e)| matches!(e.store, Store::Ssh { .. })).collect();
-    servers.sort_by_key(|(id, _)| *id);
+fn without_digest(image: &str) -> String {
+    image.split('@').next().unwrap_or_default().into()
+}
+
+fn is_source(entry: &Entry) -> bool {
+    matches!(entry.store, Store::AwsProfile { .. } | Store::K8sCluster { .. } | Store::DockerContext { .. })
+}
+
+fn task_place(source: &str, task: &Task) -> Place {
+    Place::Task { source: source.into(), container: task.container(), task: task.id.clone() }
+}
+
+fn places(source: &str, live: &Snapshot) -> Vec<Place> {
+    let source = || source.to_string();
+    let mut out = Vec::new();
+    let instances = live.instances.iter().filter(|i| i.state != "terminated");
+    out.extend(instances.map(|i| Place::Instance { source: source(), instance: i.id.clone() }));
+    out.extend(live.pods.iter().map(|p| Place::Pod {
+        source: source(),
+        namespace: Some(p.namespace.clone()),
+        name: p.name.clone(),
+    }));
+    // The containers of the tasks are listed as tasks, with those of the other nodes.
+    let tasks: HashSet<String> = live.tasks.iter().map(Task::container).collect();
+    let containers = live.containers.iter().filter(|c| !tasks.contains(&c.name));
+    out.extend(containers.map(|c| Place::Container { source: source(), name: c.name.clone() }));
+    let projects: BTreeSet<&String> = live.containers.iter().map(|c| &c.project).filter(|p| !p.is_empty()).collect();
+    out.extend(projects.into_iter().map(|p| Place::Project { source: source(), name: p.clone() }));
+    out.extend(live.services.iter().map(|s| Place::Service { source: source(), name: s.name.clone() }));
+    out.extend(live.tasks.iter().map(|t| task_place(&source(), t)));
+    out
+}
+
+/// The address to use: the one chosen in XPipe if it is still valid.
+fn instance_address<'a>(instance: Option<&'a Instance>, chosen: Option<&'a str>, gateway: bool) -> Option<&'a str> {
+    let Some(instance) = instance else { return chosen };
+    let all: Vec<&str> = instance.addresses().map(String::as_str).collect();
+    if let Some(chosen) = chosen.filter(|c| all.contains(c)) {
+        return Some(chosen);
+    }
+    // A gateway is in the same network, where the private address always works.
+    if gateway && instance.private_ip.is_some() { instance.private_ip.as_deref() } else { all.first().copied() }
+}
+
+fn aliases(mut servers: Vec<(&str, &str)>, taken: &[String]) -> HashMap<String, String> {
+    servers.sort_by_key(|(id, _)| (id.contains('/'), *id));
     let mut used: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
     let mut out = HashMap::new();
-    for (id, entry) in servers {
-        let mut alias = ssh_config::slug(&entry.name);
+    for (id, name) in servers {
+        let mut alias = ssh_config::slug(name);
         if used.contains(&alias) {
             // Stable across runs, whatever else is in the vault.
             alias = format!("{alias}-{}", id.get(..8).unwrap_or(id));
@@ -697,7 +1256,7 @@ fn aliases<'a>(entries: impl Iterator<Item = (&'a String, &'a Entry)>, taken: &[
             alias = ssh_config::slug(id);
         }
         used.push(alias.clone());
-        out.insert(id.clone(), alias);
+        out.insert(id.to_string(), alias);
     }
     out
 }
@@ -716,7 +1275,11 @@ fn checked(what: &'static str, value: &str, allowed: fn(&str) -> bool) -> Result
 
 /// An included configuration can run programs, so only the user's own files count.
 fn is_own_config(file: &str, home: &Path) -> bool {
-    let own = home.join(".ssh").canonicalize();
+    is_inside(file, &home.join(".ssh"))
+}
+
+fn is_inside(file: &str, dir: &Path) -> bool {
+    let own = dir.canonicalize();
     ssh_config::is_local_file(file)
         && own.is_ok_and(|own| Path::new(file).canonicalize().is_ok_and(|f| f.starts_with(own)))
 }
@@ -743,7 +1306,7 @@ fn slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -776,6 +1339,7 @@ fn epoch_seconds(time: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::{
+        cleanup::Why,
         crypto::{VaultKey, tests::KEY_FILE},
         json,
         workspace::Source,
@@ -808,7 +1372,7 @@ mod tests {
             );
             write(&format!("stores/{name}/store.json"), store.to_string());
         }
-        Catalog::new(workspace, vec![vault(dir)], user_config, HashMap::new())
+        Catalog::new(workspace, vec![vault(dir)], user_config, HashMap::new(), HashMap::new())
     }
 
     fn vault(dir: &Path) -> Vault {
@@ -858,6 +1422,9 @@ mod tests {
                 ("key", key),
                 ("inject", ssh("h\nProxyCommand calc", None)),
                 ("loop", ssh("h", Some("loop"))),
+                ("inside", json!({"type": "docker", "context": "ctx", "containerName": "x"})),
+                ("ctx", json!({"type": "dockerContext", "cmd": "cmd", "name": "default"})),
+                ("cmd", json!({"type": "dockerCmd", "host": "inside"})),
                 ("lost", ssh("h", Some("nowhere"))),
                 ("new", json!({"type": "rdpSimple"})),
                 ("local", json!({"type": "local"})),
@@ -871,12 +1438,92 @@ mod tests {
         assert!(matches!(error("options"), ResolveError::UnsupportedOption(_)));
         assert_eq!(error("key"), ResolveError::UnsupportedOption("key type"));
         assert_eq!(error("inject"), ResolveError::Unsafe("host name"));
-        assert_eq!(error("loop"), ResolveError::Cycle);
+        assert_eq!((error("loop"), error("inside")), (ResolveError::Cycle, ResolveError::Cycle));
         assert!(matches!(error("program"), ResolveError::UnsupportedOption(_)));
         assert!(matches!(error("included"), ResolveError::UnsupportedOption(_)));
         assert_eq!(error("lost"), ResolveError::MissingReference);
         assert_eq!(error("new"), ResolveError::Unsupported("rdpSimple".into()));
         assert!(c.ssh_hosts().is_empty());
+    }
+
+    #[test]
+    fn adds_what_the_sources_list() {
+        let stores = [
+            ("Manager", ssh("10.0.0.1", None)),
+            ("Worker", ssh("10.0.0.2", Some("Manager"))),
+            ("Xcopy", ssh("10.0.0.2", Some("Manager"))),
+            ("in-old", json!({"type": "shellEnvironment", "host": "old", "shell": "bash"})),
+            ("cmd", json!({"type": "dockerCmd", "host": "Manager"})),
+            ("ctx", json!({"type": "dockerContext", "cmd": "cmd", "name": "swarm"})),
+            ("db", json!({"type": "docker", "context": "ctx", "containerName": "db"})),
+            ("old", json!({"type": "docker", "context": "ctx", "containerName": "old"})),
+            ("aws", json!({"type": "awsProfile", "name": "work", "region": "eu-west-1", "sourceFromFile": true})),
+            ("ec2", json!({"type": "awsEc2Group", "parent": "aws"})),
+            ("box", json!({"type": "awsEc2Instance", "parent": "ec2", "instanceId": "i-1", "useSsm": false})),
+            ("ssm", json!({"type": "awsEc2Instance", "parent": "ec2", "instanceId": "i-3", "useSsm": true})),
+            (
+                "k8s",
+                json!({"type": "k8sCluster", "cmd": null, "contextName": "c", "configFile": "/home/me/.kube/config"}),
+            ),
+            ("pod", json!({"type": "k8sPod", "cluster": "k8s", "podName": "web"})),
+        ];
+        let snapshot = |value: Value| serde_json::from_value::<Snapshot>(value).unwrap();
+        let container = |name: &str, project: &str| json!({"name": name, "state": "running", "image": "x", "project": project, "stack": ""});
+        let task = |id: &str, name: &str, node: &str| json!({"id": id, "name": name, "node": node, "state": "Running"});
+        let live = HashMap::from([
+            (
+                "ctx".to_string(),
+                snapshot(json!({
+                    "containers": [container("db", "shop"), container("cache", "shop"), container("web.1.t1", "")],
+                    "services": [{"id": "s", "name": "web", "mode": "replicated", "replicas": "2/3", "image": "nginx"}],
+                    "tasks": [task("t1", "web.1", "m"), task("t2", "web.2", "n2"), task("t3", "web.3", "n3")],
+                    "nodes": [{"hostname": "m", "address": "0.0.0.0", "this": true},
+                        {"hostname": "n2", "address": "10.0.0.2", "this": false},
+                        {"hostname": "n3", "address": "10.0.0.3", "this": false}],
+                })),
+            ),
+            (
+                "aws".to_string(),
+                snapshot(json!({"instances": [
+                    {"id": "i-1", "state": "running", "private_ip": "10.1.0.1", "user": "ubuntu"},
+                    {"id": "i-2", "state": "stopped", "name": "Batch", "private_ip": "10.1.0.2"},
+                    {"id": "i-3", "state": "running"}, {"id": "i-4", "state": "terminated"}]})),
+            ),
+            (
+                "k8s".to_string(),
+                snapshot(json!({"pods": [{"namespace": "shop", "name": "web", "phase": "Running", "node": null}]})),
+            ),
+        ]);
+        let mut c = catalog(&stores, "");
+        c = Catalog::new(Workspace::default(), c.vaults, "", HashMap::new(), live);
+        let docker = |alias: &str, context: &str, name: &str| {
+            vec![Hop::Ssh { alias: alias.into() }, Hop::Docker { context: context.into(), container: name.into() }]
+        };
+        let hops = |name: &str| c.route(&c.find(name).unwrap().id).map(|r| r.hops);
+        assert_eq!(hops("cache"), Ok(docker("sg-manager", "swarm", "cache")));
+        assert_eq!(hops("web.1"), Ok(docker("sg-manager", "swarm", "web.1.t1")));
+        assert_eq!(hops("web.2"), Ok(docker("sg-worker", "default", "web.2.t2")), "a task on another node");
+        assert_eq!(hops("web.3"), Err(ResolveError::NoNode("n3".into())));
+        assert_eq!(hops("ctx/service/web"), hops("web.1"));
+        assert_eq!(hops("Batch"), Err(ResolveError::Stopped));
+        assert!(matches!(&hops("ssm").unwrap()[..], [Hop::Ssm { instance, .. }] if instance == "i-3"));
+        let Hop::Kube { cluster, .. } = &hops("pod").unwrap()[0] else { panic!("not a pod") };
+        assert_eq!((cluster.namespace.as_deref(), &cluster.config), (Some("shop"), &None));
+
+        assert_eq!(hops("box"), Ok(vec![Hop::Ssh { alias: "sg-box".into() }]));
+        assert_eq!(c.find("box").unwrap().detail, "ubuntu@10.1.0.1");
+        let shown = |name: &str| c.find(name).unwrap();
+        assert_eq!(shown("old").state.unwrap().text, "missing");
+        assert_eq!((shown("cache").group.as_str(), shown("db").editable), ("Manager · shop", true));
+        assert_eq!(shown("ctx/service/web").actions, [Action::Restart, Action::Update, Action::Scale(3)]);
+        assert_eq!(shown("ctx/project/shop").blocked, Some(ResolveError::NoShell));
+        assert!(c.find("i-4").is_err() && c.find("web.1.t1").is_err(), "terminated, and listed as a task");
+        assert_eq!(c.sources().len(), 3);
+        let stale: Vec<_> = c.stale().into_iter().map(|s| (s.item.name, s.why)).collect();
+        let twin = Why::Duplicate("Worker".into());
+        assert_eq!(stale, [("Xcopy".to_string(), twin), ("old".into(), Why::Gone), ("in-old".into(), Why::Gone)]);
+        let (_, logs) = c.log_command(&shown("web.2").id, None).unwrap();
+        assert_eq!(logs.join(" "), "docker --context swarm service logs --follow --tail 200 t2");
     }
 
     #[test]
@@ -895,7 +1542,8 @@ mod tests {
         c.save(Some("Web"), &draft).unwrap();
         assert_eq!(std::fs::read_to_string(file("Web/store.json")).unwrap(), before.to_string(), "untouched file");
         let ssh = draft.ssh.as_mut().unwrap();
-        (ssh.host, ssh.gateway, ssh.login) = ("new".into(), Some("Bastion".into()), LoginDraft::User("root".into()));
+        (ssh.host, ssh.gateway, ssh.login) =
+            (Some("new".into()), Some("Bastion".into()), LoginDraft::User("root".into()));
         c.save(Some("Web"), &draft).unwrap();
         let mut expected = before;
         (expected["host"], expected["gateway"]) = (json!("new"), json!("Bastion"));
@@ -904,15 +1552,15 @@ mod tests {
 
         draft.ssh.as_mut().unwrap().gateway = Some("behind".into());
         assert!(matches!(c.save(Some("Web"), &draft), Err(EditError::Loop)));
-        draft.ssh.as_mut().unwrap().host = "a;calc".into();
+        draft.ssh.as_mut().unwrap().host = Some("a;calc".into());
         assert!(matches!(c.save(Some("Web"), &draft), Err(EditError::Invalid(_))));
         assert!(matches!(c.delete("Web"), Err(EditError::InUse(users)) if users == ["behind"]));
-        c.delete("behind").unwrap();
+        c.delete_all(&["behind".to_string()]).unwrap();
         assert!(!file("behind").exists());
 
         let new = Draft { name: "Nuovo".into(), category: "c".into(), ssh: c.draft("Bastion").unwrap().ssh, ..draft };
         let id = c.save(None, &new).unwrap();
-        let c = Catalog::new(Workspace::default(), vec![vault(dir.path())], "", HashMap::new());
+        let c = Catalog::new(Workspace::default(), vec![vault(dir.path())], "", HashMap::new(), HashMap::new());
         assert_eq!(c.draft(&id).unwrap(), new);
         assert!(c.find("Web").unwrap().production && c.route(&id).is_ok());
     }
@@ -945,7 +1593,9 @@ mod tests {
         catalog_in(team.path(), &[("Web", ssh("w", Some("Bastion")))], "", Workspace::default());
         let both = |own| {
             let vaults = [&mine, &team].map(|d| Vault { own, ..vault(d.path()) });
-            Catalog::new(Workspace::default(), vaults.into(), "", HashMap::new()).route("Web").map(|_| ())
+            Catalog::new(Workspace::default(), vaults.into(), "", HashMap::new(), HashMap::new())
+                .route("Web")
+                .map(|_| ())
         };
         assert_eq!((both(false), both(true)), (Err(ResolveError::OtherVault), Ok(())));
     }

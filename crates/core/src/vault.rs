@@ -64,6 +64,8 @@ pub struct Entry {
     pub tags: Vec<String>,
     pub notes: Option<String>,
     pub last_used: Option<String>,
+    /// The address of an EC2 instance chosen in XPipe.
+    pub address: Option<String>,
     pub type_name: String,
     pub raw: Value,
     pub store: Store,
@@ -87,6 +89,8 @@ struct CategoryFile {
 #[serde(rename_all = "camelCase")]
 struct StateFile {
     last_used: Option<String>,
+    #[serde(default)]
+    persistent_state: Value,
 }
 
 impl Vault {
@@ -163,6 +167,7 @@ fn read_entry(key: &VaultKey, id: &str, dir: &Path) -> Option<Entry> {
         tags: file.tags,
         notes,
         last_used: state.last_used,
+        address: state.persistent_state.pointer("/address/value").and_then(Value::as_str).map(String::from),
         type_name: raw.get("type")?.as_str()?.to_string(),
         store: Store::deserialize(&raw).ok()?,
         raw,
