@@ -89,6 +89,11 @@ impl Hub {
             let show = cx.listener(move |hub, _, _, cx| hub.show_log(&item, cx));
             div().flex_none().child(Button::new("log").stretch(true).content(tr!("Live log")).on_click(show))
         });
+        let files = item.files.then(|| {
+            let item = item.clone();
+            let browse = cx.listener(move |hub, _, _, cx| hub.show_files_of(&item, cx));
+            div().flex_none().child(Button::new("files").stretch(true).content(tr!("Browse files")).on_click(browse))
+        });
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
         let open = Button::new("open")
             .accent()
@@ -108,6 +113,7 @@ impl Hub {
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
         // A stretched button also fills its parent's height, so each one gets its own.
         pane.child(div().flex_none().child(open))
+            .children(files)
             .children(log)
             .child(div().flex_none().child(diagnose))
             .child(div().flex_none().child(copy))
@@ -158,7 +164,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 4] {
+    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 5] {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
@@ -202,7 +208,7 @@ impl Hub {
                     cx.notify();
                 })
             });
-        [delete, conflicts, self.confirm_action(cx), self.confirm_cleanup(cx)]
+        [delete, conflicts, self.confirm_action(cx), self.confirm_cleanup(cx), self.files_dialog(cx)]
     }
 
     fn conflicts(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {

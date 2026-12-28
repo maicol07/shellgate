@@ -1,7 +1,7 @@
 //! Interface text for values that come from the core.
 
 use gpui::SharedString;
-use shellgate_core::{Action, EditError, Failure, Kind, LiveError, Reason, ResolveError, SyncError};
+use shellgate_core::{Action, EditError, Failure, FilesError, Kind, LiveError, Reason, ResolveError, SyncError};
 
 pub fn kind(kind: Kind) -> SharedString {
     match kind {
@@ -52,6 +52,23 @@ pub fn live_error(error: &LiveError) -> SharedString {
         LiveError::Timeout => tr!("No answer in time."),
         LiveError::Start { program, .. } => tr!("Cannot start %{program}: is it installed?", program = program),
         _ => error.to_string().into(),
+    }
+}
+
+pub fn files_error(error: &FilesError) -> SharedString {
+    match error {
+        FilesError::Resolve(error) => blocked(error),
+        FilesError::Live(error) => live_error(error),
+        FilesError::Timeout => tr!("No answer in time."),
+        FilesError::Exists => tr!("It already exists."),
+        FilesError::Changed => tr!("It has changed in the meantime."),
+        FilesError::Incomplete => tr!("The transfer stopped before the end."),
+        FilesError::Cancelled => tr!("Cancelled"),
+        FilesError::Unsupported(what) => tr!("This is not possible here: %{what}.", what = tr!(*what)),
+        FilesError::BadName(name) => tr!("Windows does not accept the name “%{name}”.", name = name),
+        FilesError::Local { .. } | FilesError::Failed(_) | FilesError::Terminal(_) | FilesError::Paths(_) => {
+            error.to_string().into()
+        }
     }
 }
 

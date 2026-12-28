@@ -6,7 +6,7 @@ use gpui::{
     App, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_winui::{Button, ComboBox, SystemBackdrop, TextBox, ToggleSwitch, WinUiRoot};
-use shellgate_core::{Language, Settings, Workspace, clone, remote_url, running_agents, xpipe_dir};
+use shellgate_core::{Language, Settings, Workspace, clone, editors, remote_url, running_agents, xpipe_dir};
 
 use crate::{
     hub::{Colors, Hub, page, two_lines},
@@ -98,6 +98,18 @@ impl Hub {
                 rust_i18n::set_locale(locale(language));
                 hub.update(cx, |hub, cx| hub.configure(|s| s.language = language, cx))
             });
+        let known: Vec<&str> = editors().into_iter().map(|(name, _)| name).collect();
+        let chosen = known.iter().position(|n| Some(*n) == self.settings.editor.as_deref()).unwrap_or(0);
+        let hub = cx.entity();
+        let editor = ComboBox::new("editor")
+            .width(260.0)
+            .accessibility_label(tr!("Editor"))
+            .selected_index(Some(chosen))
+            .items(known.iter().map(|n| n.to_string()))
+            .on_selection_changed(move |index, _, cx| {
+                let Some(name) = index.and_then(|i| known.get(i)).copied() else { return };
+                hub.update(cx, |hub, cx| hub.configure(|s| s.editor = Some(name.into()), cx))
+            });
         page(tr!("Settings"), None)
             .children(self.error_bar(cx))
             .child(section(tr!("Workspace")))
@@ -106,6 +118,8 @@ impl Hub {
             .child(section(tr!("SSH agent")))
             .child(card(two_lines(tr!("Agent of the workspace"), agents_found(&agents), colors), agent, colors))
             .children(identities)
+            .child(section(tr!("Files")))
+            .child(card(two_lines(tr!("Editor"), tr!("For the files of other systems"), colors), editor, colors))
             .child(section(tr!("Appearance")))
             .child(card(
                 two_lines(tr!("Language"), tr!("Some messages of other programs stay in English"), colors),

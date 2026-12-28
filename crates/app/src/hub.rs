@@ -25,6 +25,7 @@ use shellgate_core::{
 use crate::{
     cleanup::Cleanup,
     details::Diagnosis,
+    files::Browser,
     form::Form,
     live::{self, Request, Source},
     log::LogView,
@@ -36,6 +37,7 @@ const KINDS: [Kind; 8] =
     [Kind::Server, Kind::Container, Kind::Service, Kind::Kubernetes, Kind::Aws, Kind::Shell, Kind::Local, Kind::Other];
 const ALL: &str = "all";
 const SETTINGS: &str = "settings";
+const FILES: &str = "files";
 const CLEANUP: &str = "cleanup";
 const ROW_HEIGHT: f32 = 48.0;
 const RECENT: usize = 3;
@@ -43,6 +45,7 @@ const RECENT: usize = 3;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     List,
+    Files,
     Cleanup,
     Settings,
 }
@@ -79,6 +82,7 @@ pub struct Hub {
     pub scale: Option<u32>,
     pub log: Option<LogView>,
     pub cleanup: Cleanup,
+    pub browser: Browser,
     query: SharedString,
     /// Groups whose state differs from the default of their kind.
     toggled: HashSet<(Kind, String)>,
@@ -119,6 +123,7 @@ impl Hub {
             scale: None,
             log: None,
             cleanup: Cleanup::default(),
+            browser: Browser::default(),
             query: "".into(),
             toggled: HashSet::new(),
             selected: None,
@@ -246,6 +251,13 @@ impl Hub {
         cx.notify();
     }
 
+    /// Shows the files of a connection.
+    pub fn show_files_of(&mut self, item: &Item, cx: &mut Context<Self>) {
+        self.select(None);
+        self.page = Page::Files;
+        self.browse(item, cx);
+    }
+
     pub fn items(&self) -> &[Item] {
         &self.items
     }
@@ -322,7 +334,10 @@ impl Hub {
     }
 
     fn navigation(&self, content: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut menu = vec![NavigationViewItem::new(ALL, tr!("All")).icon(glyphs::HOME)];
+        let mut menu = vec![
+            NavigationViewItem::new(ALL, tr!("All")).icon(glyphs::HOME),
+            NavigationViewItem::new(FILES, tr!("Files")).icon(glyphs::FOLDER),
+        ];
         menu.extend(
             KINDS
                 .into_iter()
@@ -351,6 +366,7 @@ impl Hub {
             .selected(Some(match self.page {
                 Page::Settings => SETTINGS.to_string(),
                 Page::Cleanup => CLEANUP.to_string(),
+                Page::Files => FILES.to_string(),
                 Page::List => self.section.map_or(ALL.to_string(), |k| format!("{k:?}")),
             }))
             .on_selection_changed(move |event, _, cx| {
@@ -360,11 +376,15 @@ impl Hub {
                     hub.page = match event.selected_key.as_ref() {
                         SETTINGS => Page::Settings,
                         CLEANUP => Page::Cleanup,
+                        FILES => Page::Files,
                         _ => Page::List,
                     };
                     hub.log = None;
                     if hub.page == Page::Cleanup {
                         hub.search_stale(cx);
+                    }
+                    if hub.page == Page::Files {
+                        hub.show_files(cx);
                     }
                     hub.select(None);
                     hub.toggled.clear();
@@ -573,7 +593,7 @@ impl Hub {
 }
 
 impl Render for Hub {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
         let scroll =
             |id: &'static str, page: AnyElement| ScrollViewer::new(id).size_full().child(page).into_any_element();
@@ -581,6 +601,7 @@ impl Render for Hub {
             (Some(log), _) => log.render(colors, cx),
             (None, Page::Settings) => scroll("settings", self.settings_page(colors, cx).into_any_element()),
             (None, Page::Cleanup) => scroll("cleanup", self.cleanup_page(colors, cx).into_any_element()),
+            (None, Page::Files) => self.files_page(colors, window, cx),
             (None, Page::List) => scroll("list", self.list(colors, cx)),
         };
         let content = div()

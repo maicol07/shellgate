@@ -9,6 +9,8 @@ macro_rules! tr {
 
 mod cleanup;
 mod details;
+mod exchange;
+mod files;
 mod form;
 mod hub;
 mod live;
@@ -23,6 +25,7 @@ use shellgate_core::Settings;
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         gpui_winui::init(cx);
+        cx.background_spawn(async { exchange::tidy() }).detach();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx))),
             window_min_size: Some(size(px(720.0), px(480.0))),
@@ -80,6 +83,6 @@ mod tests {
                 found += 1;
             }
         }
-        assert!(found > 100, "only {found}");
+        assert!(found > 150, "only {found}");
     }
 }
