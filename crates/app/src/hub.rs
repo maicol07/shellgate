@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -22,14 +22,30 @@ use shellgate_core::{
     Catalog, Conflict, Item, Kind, Outcome, Settings, Side, Workspace, open_in_terminal, remote_url, sync,
 };
 
-use crate::{details::Diagnosis, form::Form, settings::NewVault, text};
+use crate::{
+    cleanup::Cleanup,
+    details::Diagnosis,
+    form::Form,
+    live::{self, Request, Source},
+    log::LogView,
+    settings::NewVault,
+    text,
+};
 
 const KINDS: [Kind; 8] =
     [Kind::Server, Kind::Container, Kind::Service, Kind::Kubernetes, Kind::Aws, Kind::Shell, Kind::Local, Kind::Other];
 const ALL: &str = "all";
 const SETTINGS: &str = "settings";
+const CLEANUP: &str = "cleanup";
 const ROW_HEIGHT: f32 = 48.0;
 const RECENT: usize = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    List,
+    Cleanup,
+    Settings,
+}
 
 /// A question to answer before a synchronization can end.
 pub struct Question {
@@ -49,11 +65,20 @@ pub struct Hub {
     pub questions: Vec<Question>,
     pub error: Option<String>,
     section: Option<Kind>,
-    in_settings: bool,
+    page: Page,
     pub new_vault: NewVault,
     pub form: Option<Form>,
     pub diagnosis: Option<Diagnosis>,
     pub deleting: Option<Item>,
+    /// The sources asked since the program started, by id.
+    pub live: HashMap<String, Source>,
+    pub confirming: Option<Request>,
+    /// The connection whose action has not ended yet.
+    pub acting: Option<String>,
+    /// The number of tasks being chosen for the selected service.
+    pub scale: Option<u32>,
+    pub log: Option<LogView>,
+    pub cleanup: Cleanup,
     query: SharedString,
     /// Groups whose state differs from the default of their kind.
     toggled: HashSet<(Kind, String)>,
@@ -83,11 +108,17 @@ impl Hub {
             questions: Vec::new(),
             error,
             section: None,
-            in_settings: false,
+            page: Page::List,
             new_vault: NewVault::default(),
             form: None,
             diagnosis: None,
             deleting: None,
+            live: HashMap::new(),
+            confirming: None,
+            acting: None,
+            scale: None,
+            log: None,
+            cleanup: Cleanup::default(),
             query: "".into(),
             toggled: HashSet::new(),
             selected: None,
@@ -97,6 +128,7 @@ impl Hub {
             hub.reload(cx);
             hub.sync(cx);
         }
+        Self::refresh_forever(cx);
         hub
     }
 
@@ -115,6 +147,9 @@ impl Hub {
                 match loaded {
                     Ok((items, catalog, remotes)) => {
                         (hub.items, hub.catalog, hub.remotes) = (Rc::new(items), Some(catalog), remotes);
+                        if hub.page == Page::Cleanup {
+                            hub.search_stale(cx);
+                        }
                     }
                     Err(error) => {
                         // Never show the connections of another workspace.
@@ -215,7 +250,7 @@ impl Hub {
 
     fn select(&mut self, id: Option<String>) {
         if self.selected != id {
-            (self.selected, self.form, self.diagnosis) = (id, None, None);
+            (self.selected, self.form, self.diagnosis, self.scale) = (id, None, None, None);
         }
     }
 
@@ -307,17 +342,28 @@ impl Hub {
             .menu_items(menu)
             // The one of the library is always in English.
             .settings_visible(false)
-            .footer_menu_items([NavigationViewItem::new(SETTINGS, "Impostazioni").icon(glyphs::SETTINGS)])
-            .selected(Some(if self.in_settings {
-                SETTINGS.to_string()
-            } else {
-                self.section.map_or(ALL.to_string(), |k| format!("{k:?}"))
+            .footer_menu_items([
+                NavigationViewItem::new(CLEANUP, "Pulizia del vault").icon(glyphs::BROOM),
+                NavigationViewItem::new(SETTINGS, "Impostazioni").icon(glyphs::SETTINGS),
+            ])
+            .selected(Some(match self.page {
+                Page::Settings => SETTINGS.to_string(),
+                Page::Cleanup => CLEANUP.to_string(),
+                Page::List => self.section.map_or(ALL.to_string(), |k| format!("{k:?}")),
             }))
             .on_selection_changed(move |event, _, cx| {
                 let kind = KINDS.into_iter().find(|k| format!("{k:?}") == event.selected_key.as_ref());
                 select.update(cx, |hub, cx| {
                     hub.section = kind;
-                    hub.in_settings = event.selected_key.as_ref() == SETTINGS;
+                    hub.page = match event.selected_key.as_ref() {
+                        SETTINGS => Page::Settings,
+                        CLEANUP => Page::Cleanup,
+                        _ => Page::List,
+                    };
+                    hub.log = None;
+                    if hub.page == Page::Cleanup {
+                        hub.search_stale(cx);
+                    }
                     hub.select(None);
                     hub.toggled.clear();
                     cx.notify();
@@ -337,6 +383,21 @@ impl Hub {
             actions = actions
                 .child(ProgressRing::new("syncing").size(px(16.0)))
                 .child(div().px(px(4.0)).text_color(colors.secondary).child("Sincronizzazione"));
+        }
+        // In the general list it would question every system at once.
+        let sources = if self.section.is_some() { self.sources(self.section) } else { Vec::new() };
+        if !sources.is_empty() {
+            let refreshing = self.is_refreshing(&sources);
+            let asked = sources.clone();
+            actions = actions
+                .children(refreshing.then(|| ProgressRing::new("refreshing").size(px(16.0))))
+                .child(div().text_size(px(12.0)).text_color(colors.secondary).child(self.freshness(&sources)))
+                .child(
+                    Button::new("refresh")
+                        .content("Aggiorna lo stato")
+                        .disabled(refreshing)
+                        .on_click(cx.listener(move |hub, _, _, cx| hub.refresh(asked.clone(), cx))),
+                );
         }
         if has_vaults {
             actions = actions.child(icon_button("new", glyphs::ADD, "Nuova connessione SSH").on_click(cx.listener(
@@ -361,6 +422,7 @@ impl Hub {
         if self.form.is_none() {
             page = page.children(self.error_bar(cx));
         }
+        page = page.children(self.refresh_errors(&sources));
         let unreadable = self.catalog.as_ref().map_or(0, |c| c.unreadable());
         if unreadable > 0 {
             page = page.child(
@@ -512,15 +574,20 @@ impl Hub {
 impl Render for Hub {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
-        let (id, page) = match self.in_settings {
-            true => ("settings", self.settings_page(colors, cx).into_any_element()),
-            false => ("list", self.list(colors, cx)),
+        let scroll =
+            |id: &'static str, page: AnyElement| ScrollViewer::new(id).size_full().child(page).into_any_element();
+        let page = match (&self.log, self.page) {
+            (Some(log), _) => log.render(colors, cx),
+            (None, Page::Settings) => scroll("settings", self.settings_page(colors, cx).into_any_element()),
+            (None, Page::Cleanup) => scroll("cleanup", self.cleanup_page(colors, cx).into_any_element()),
+            (None, Page::List) => scroll("list", self.list(colors, cx)),
         };
         let content = div()
             .size_full()
             .flex()
-            .child(div().flex_1().min_w(px(0.0)).h_full().child(ScrollViewer::new(id).size_full().child(page)))
-            .children(self.side_pane(colors, cx))
+            .child(div().flex_1().min_w(px(0.0)).h_full().child(page))
+            // Logs have long lines.
+            .children(self.log.is_none().then(|| self.side_pane(colors, cx)).flatten())
             .children(self.dialogs(colors, cx))
             .into_any_element();
         div()
@@ -571,6 +638,7 @@ fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> Any
         .child(FontIcon::new(glyph(item.kind)).font_size(16.0))
         .child(two_lines(item.name.clone(), detail, colors))
         .child(div().flex_1())
+        .children(live::state(item, colors))
         .children(item.production.then(|| production(colors)))
         .children(item.tags.iter().map(|t| div().text_size(px(12.0)).text_color(colors.secondary).child(t.clone())))
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
@@ -640,11 +708,14 @@ pub fn field(label: &'static str, value: &str, colors: Colors) -> Option<gpui::D
 }
 
 pub fn used(item: &Item) -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    item.last_used.map(|t| text::ago(now.saturating_sub(t))).unwrap_or_default()
+    item.last_used.map(|t| text::ago(now().saturating_sub(t))).unwrap_or_default()
 }
 
-fn glyph(kind: Kind) -> Glyph {
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub fn glyph(kind: Kind) -> Glyph {
     match kind {
         Kind::Server => glyphs::REMOTE,
         Kind::Container => glyphs::PACKAGE,

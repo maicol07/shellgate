@@ -47,6 +47,7 @@ impl Hub {
                 hub.update(cx, |hub, cx| {
                     hub.selected = None;
                     hub.questions.clear();
+                    hub.live.clear();
                     hub.configure(|s| s.active = name, cx);
                     hub.sync(cx);
                 })

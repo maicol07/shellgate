@@ -1,8 +1,11 @@
 #![windows_subsystem = "windows"]
 
+mod cleanup;
 mod details;
 mod form;
 mod hub;
+mod live;
+mod log;
 mod settings;
 mod text;
 

@@ -1,0 +1,245 @@
+//! Refreshes of AWS, Kubernetes and Docker, and actions on what they contain.
+
+use std::{sync::Arc, time::Duration};
+
+use gpui::{AsyncApp, Context, IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px};
+use gpui_winui::{
+    Button, ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, InfoBarSeverity, NumberBox,
+};
+use shellgate_core::{Action, Item, Kind, refresh};
+
+use crate::{
+    hub::{Colors, Hub, now},
+    log::LogView,
+    text,
+};
+
+/// Each refresh may start a program that gives credentials, so it is not more frequent.
+const EVERY: Duration = Duration::from_secs(300);
+/// When to look again after an action, whose effect is not immediate.
+const AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_secs(5), Duration::from_secs(15)];
+
+/// The refreshes of a source since the program started.
+#[derive(Default)]
+pub struct Source {
+    pub running: bool,
+    pub error: Option<String>,
+}
+
+/// An action to confirm, or its result.
+pub struct Request {
+    pub item: Item,
+    pub action: Action,
+}
+
+impl Hub {
+    /// Keeps up to date the sources that the user has already refreshed once.
+    ///
+    /// The others may ask for an approval, and nobody would know why.
+    pub fn refresh_forever(cx: &mut Context<Self>) {
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(EVERY).await;
+                let alive = hub.update(cx, |hub, cx| {
+                    if cx.active_window().is_some() {
+                        let known = hub.live.iter().filter(|(_, s)| s.error.is_none());
+                        let sources = known.map(|(id, _)| id.clone()).collect();
+                        hub.refresh(sources, cx);
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn refresh(&mut self, sources: Vec<String>, cx: &mut Context<Self>) {
+        let Some(catalog) = self.catalog.clone() else { return };
+        for source in sources {
+            let state = self.live.entry(source.clone()).or_default();
+            if std::mem::replace(&mut state.running, true) {
+                continue;
+            }
+            let (catalog, asked) = (catalog.clone(), source.clone());
+            let work = cx.background_spawn(async move { refresh(&catalog, &asked).map_err(|e| text::live_error(&e)) });
+            cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let result = work.await;
+                let _ = hub.update(cx, |hub, cx| {
+                    hub.live.insert(source, Source { running: false, error: result.err() });
+                    // One reading of the vault is enough for sources that end together.
+                    if !hub.live.values().any(|s| s.running) {
+                        hub.reload(cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// The sources of what a section shows.
+    pub fn sources(&self, section: Option<Kind>) -> Vec<String> {
+        let wanted = match section {
+            Some(Kind::Service) => Some(Kind::Container),
+            other => other,
+        };
+        let sources = self.catalog.iter().flat_map(|c| c.sources());
+        sources.filter(|(_, kind)| wanted.is_none_or(|w| w == *kind)).map(|(id, _)| id).collect()
+    }
+
+    pub fn is_refreshing(&self, sources: &[String]) -> bool {
+        sources.iter().any(|s| self.live.get(s).is_some_and(|s| s.running))
+    }
+
+    /// How old the oldest answer is, or that some never came.
+    pub fn freshness(&self, sources: &[String]) -> String {
+        let Some(catalog) = &self.catalog else { return String::new() };
+        match sources.iter().map(|s| catalog.refreshed(s)).min().flatten() {
+            Some(time) => format!("Stato di: {}", text::ago(now().saturating_sub(time))),
+            None => "Stato mai aggiornato, o solo in parte".into(),
+        }
+    }
+
+    pub fn refresh_errors(&self, sources: &[String]) -> Option<InfoBar> {
+        let catalog = self.catalog.as_ref()?;
+        let errors: Vec<String> = sources
+            .iter()
+            .filter_map(|s| Some(format!("{}: {}", catalog.name(s), self.live.get(s)?.error.as_ref()?)))
+            .collect();
+        (!errors.is_empty()).then(|| {
+            InfoBar::new("refresh-errors")
+                .severity(InfoBarSeverity::Warning)
+                .title("Stato non aggiornato")
+                .message(errors.join("\n"))
+                .closable(false)
+                .open(true)
+        })
+    }
+
+    pub fn action_buttons(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let busy = self.acting.is_some();
+        let mut row = div().flex().flex_wrap().gap(px(8.0));
+        for (i, action) in item.actions.iter().copied().enumerate() {
+            let label = match action {
+                Action::Scale(_) => continue,
+                other => text::action(other),
+            };
+            let item = item.clone();
+            row = row.child(
+                Button::new(("action", i))
+                    .content(label)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |hub, _, _, cx| hub.request(item.clone(), action, cx))),
+            );
+        }
+        if let Some(present) = item.actions.iter().find_map(|a| if let Action::Scale(n) = a { Some(*n) } else { None })
+        {
+            let wanted = self.scale.unwrap_or(present);
+            let (hub, item) = (cx.entity(), item.clone());
+            let number = NumberBox::new(gpui::SharedString::from(format!("scale/{}", item.id)))
+                .header("Repliche")
+                .value(f64::from(wanted))
+                .minimum(0.0)
+                .maximum(1000.0)
+                .on_value_changed(move |value, _, cx| {
+                    if !value.is_nan() {
+                        hub.update(cx, |hub, cx| {
+                            hub.scale = Some(value as u32);
+                            cx.notify();
+                        })
+                    }
+                });
+            let scale = Button::new("scale")
+                .content("Scala")
+                .disabled(busy || wanted == present)
+                .on_click(cx.listener(move |hub, _, _, cx| hub.request(item.clone(), Action::Scale(wanted), cx)));
+            row = row.child(div().flex().items_end().gap(px(8.0)).child(number).child(scale));
+        }
+        row
+    }
+
+    fn request(&mut self, item: Item, action: Action, cx: &mut Context<Self>) {
+        // Turning something off is never a surprise, and production even less so.
+        let ask = action == Action::Stop || action == Action::Scale(0) || (item.production && action.interrupts());
+        let request = Request { item, action };
+        match ask {
+            true => self.confirming = Some(request),
+            false => self.act(request, cx),
+        }
+        cx.notify();
+    }
+
+    fn act(&mut self, request: Request, cx: &mut Context<Self>) {
+        let Some(catalog) = self.catalog.clone() else { return };
+        let Request { item, action } = request;
+        (self.acting, self.error, self.scale) = (Some(item.id.clone()), None, None);
+        let id = item.id.clone();
+        let work = cx.background_spawn(async move { catalog.act(&id, action).map_err(|e| text::live_error(&e)) });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let error = work.await.err();
+            let done = hub.update(cx, |hub, cx| {
+                (hub.acting, hub.error) = (None, error);
+                cx.notify();
+                hub.error.is_none()
+            });
+            if !done.unwrap_or(false) {
+                return;
+            }
+            for wait in AFTER {
+                cx.background_executor().timer(wait).await;
+                let _ = hub.update(cx, |hub, cx| hub.refresh(item.source.iter().cloned().collect(), cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn confirm_action(&self, cx: &mut Context<Self>) -> ContentDialog {
+        let hub = cx.entity();
+        let (title, label, production) = match &self.confirming {
+            Some(Request { item, action }) => {
+                (format!("{} «{}»", text::action(*action), item.name), text::action(*action), item.production)
+            }
+            None => Default::default(),
+        };
+        let warning = match production {
+            true => "È un sistema di produzione. Chi lo sta usando perderà il collegamento.",
+            false => "Chi lo sta usando perderà il collegamento.",
+        };
+        ContentDialog::new("confirm-action")
+            .open(self.confirming.is_some())
+            .title(title)
+            .content(warning)
+            .primary_button_text(label)
+            .close_button_text("Annulla")
+            .default_button(ContentDialogButton::Close)
+            .on_result(move |result, _, cx| {
+                hub.update(cx, |hub, cx| {
+                    let request = hub.confirming.take();
+                    if let Some(request) = request.filter(|_| result == ContentDialogResult::Primary) {
+                        hub.act(request, cx);
+                    }
+                    cx.notify();
+                })
+            })
+    }
+
+    pub fn show_log(&mut self, item: &Item, cx: &mut Context<Self>) {
+        let Some(catalog) = self.catalog.clone() else { return };
+        self.error = None;
+        self.log = Some(LogView::open(Arc::clone(&catalog), item, cx));
+        cx.notify();
+    }
+}
+
+/// A dot and a word.
+pub fn state(item: &Item, colors: Colors) -> Option<gpui::Div> {
+    let state = item.state.as_ref()?;
+    let color = if state.running { gpui_winui::paint::hsla(colors.success) } else { colors.secondary };
+    let dot = div().flex_none().size(px(8.0)).rounded_full().bg(color);
+    let word = div().text_size(px(12.0)).text_color(colors.secondary).child(text::state(&state.text));
+    Some(div().flex_none().flex().items_center().gap(px(6.0)).child(dot).child(word))
+}

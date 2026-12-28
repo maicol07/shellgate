@@ -12,7 +12,7 @@ use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
 use crate::{
     form::Form,
     hub::{Colors, Hub, field, icon_button, production, two_lines, used},
-    text,
+    live, text,
 };
 
 pub struct Diagnosis {
@@ -58,6 +58,7 @@ impl Hub {
         if item.production {
             pane = pane.child(div().flex().child(production(colors)));
         }
+        pane = pane.children(live::state(&item, colors));
         if let Some(reason) = &item.blocked {
             pane = pane.child(
                 InfoBar::new("blocked")
@@ -74,11 +75,19 @@ impl Hub {
         let command = format!("shellgate exec {}", item.id);
         let notes = item.notes.as_ref().and_then(|n| field("Note", n, colors));
         pane = pane
-            .children(field("Indirizzo", &item.detail, colors))
+            .children(field(text::detail(item.kind), &item.detail, colors))
             .children(field("Tag", &item.tags.join(", "), colors))
             .children(field("Ultimo uso", &used(&item), colors))
             .children(notes);
+        if !item.actions.is_empty() {
+            pane = pane.child(self.action_buttons(&item, cx));
+        }
         let blocked = item.blocked.is_some();
+        let log = item.logs.then(|| {
+            let item = item.clone();
+            let show = cx.listener(move |hub, _, _, cx| hub.show_log(&item, cx));
+            div().flex_none().child(Button::new("log").stretch(true).content("Log in diretta").on_click(show))
+        });
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
         let open = Button::new("open")
             .accent()
@@ -98,6 +107,7 @@ impl Hub {
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
         // A stretched button also fills its parent's height, so each one gets its own.
         pane.child(div().flex_none().child(open))
+            .children(log)
             .child(div().flex_none().child(diagnose))
             .child(div().flex_none().child(copy))
             .into_any_element()
@@ -147,7 +157,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 2] {
+    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 4] {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
@@ -187,7 +197,7 @@ impl Hub {
                     cx.notify();
                 })
             });
-        [delete, conflicts]
+        [delete, conflicts, self.confirm_action(cx), self.confirm_cleanup(cx)]
     }
 
     fn conflicts(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
