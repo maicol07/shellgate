@@ -8,6 +8,7 @@ mod diagnose;
 mod edit;
 mod files;
 mod hop;
+mod ide;
 mod json;
 mod live;
 mod operate;
@@ -15,6 +16,7 @@ mod password;
 mod paths;
 mod process;
 mod quote;
+mod repo;
 mod ssh_config;
 mod store;
 mod sync;
@@ -32,11 +34,16 @@ pub use files::{
     pick,
 };
 pub use hop::{Hop, Route};
+pub use ide::{Ide, ides};
 pub use live::{LiveError, refresh};
 pub use operate::{Action, LOG_LINES, Log};
 pub use password::{KEYRING, PasswordError, forget as forget_password, store as store_password};
 pub use paths::PathsError;
+pub use repo::{
+    Difference, Location, Origin as ProjectOrigin, Project, RepoError, Repository, compare, distributions, has_origins,
+    link_folder, origins,
+};
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, remote_url, sync};
-pub use terminal::{TerminalError, launch, open_in_terminal, run_here};
+pub use terminal::{TerminalError, clone_in_terminal, launch, open_in_terminal, run_here};
 pub use vault::{Vault, VaultError};
 pub use workspace::{Language, Settings, Workspace, WorkspaceError, running_agents, xpipe_dir};

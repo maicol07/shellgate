@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::{
     crypto::{KeyError, VaultKey},
     paths::PathsError,
+    repo::{self, Repository},
     store::Store,
     workspace::Source,
 };
@@ -55,6 +56,8 @@ pub struct Vault {
     /// Entries that cannot be read: other roles, or damaged files.
     pub unreadable: Vec<String>,
     pub key: VaultKey,
+    /// See [`repo::links`].
+    pub repositories: BTreeMap<String, Repository>,
 }
 
 pub struct Entry {
@@ -108,6 +111,7 @@ impl Vault {
             categories: HashMap::new(),
             unreadable: Vec::new(),
             key,
+            repositories: repo::links(dir),
         };
         for (id, path) in children(&dir.join("categories"))? {
             if let Some(category) = read::<CategoryFile>(&vault.key, &path.join("category.json")) {

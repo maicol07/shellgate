@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, ExitStatus},
 };
 
@@ -89,6 +89,18 @@ fn local(catalog: &Catalog, argv: Vec<String>) -> Result<Command, TerminalError>
 /// Windows Terminal or PowerShell, which would alter its quoting. The tab does
 /// not inherit this environment, so the workspace is passed as an argument.
 pub fn open_in_terminal(workspace: &Workspace, item: &Item) -> Result<(), TerminalError> {
+    new_tab(workspace, item, &["exec", &item.id])
+}
+
+/// Clones the repository of a connection in a new tab, in `folder` if there is one.
+pub fn clone_in_terminal(workspace: &Workspace, item: &Item, folder: Option<&Path>) -> Result<(), TerminalError> {
+    let folder = folder.map(|f| f.to_string_lossy().into_owned());
+    let mut arguments = vec!["clone", &item.id];
+    arguments.extend(folder.iter().flat_map(|f| ["--into", f]));
+    new_tab(workspace, item, &arguments)
+}
+
+fn new_tab(workspace: &Workspace, item: &Item, arguments: &[&str]) -> Result<(), TerminalError> {
     let mut command = Command::new("wt.exe");
     command.args(["-w", "0", "new-tab", "--title", &escape(&item.name)]);
     if item.production {
@@ -97,7 +109,7 @@ pub fn open_in_terminal(workspace: &Workspace, item: &Item) -> Result<(), Termin
     command
         .arg(escape(&cli()?.to_string_lossy()))
         .args(workspace.args().iter().map(|a| escape(a)))
-        .args(["exec", &escape(&item.id)])
+        .args(arguments.iter().map(|a| escape(a)))
         .spawn()
         .map_err(|source| TerminalError::Start { program: "wt.exe".into(), source })?;
     Ok(())

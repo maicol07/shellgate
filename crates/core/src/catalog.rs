@@ -15,6 +15,7 @@ use crate::{
     operate::Action,
     password::Password,
     paths::{self, PathsError},
+    repo::Repository,
     ssh_config::{self, Host},
     store::{Identity, Login, Store},
     sync,
@@ -518,6 +519,65 @@ impl Catalog {
     pub(crate) fn service(&self, place: &Place) -> Option<&Service> {
         let Place::Service { source, name } = place else { return None };
         self.live.get(source)?.services.iter().find(|s| s.name == *name)
+    }
+
+    /// Docker of a container, or of a task of a service, with its context and the name of the container.
+    pub(crate) fn container_hop(&self, id: &str) -> Option<(Route, String, String)> {
+        let id = match self.place(id) {
+            Some(Place::Project { source, name }) => {
+                let container = self.live.get(&source)?.containers.iter().find(|c| c.project == name)?;
+                Place::Container { source, name: container.name.clone() }.id()
+            }
+            _ => id.into(),
+        };
+        let mut route = self.route(&id).ok()?;
+        let Some(Hop::Docker { context, container }) = route.hops.pop() else { return None };
+        Some((Route { hops: route.hops, ..Default::default() }, context, container))
+    }
+
+    /// The vault that keeps the link of a connection. What only this PC knows goes in the vault of the user.
+    fn link_vault(&self, id: &str) -> Option<&Vault> {
+        let owner = self.place(id).map_or_else(|| id.into(), |p| p.source().to_string());
+        let own = || self.vaults.iter().find(|v| v.writable && v.own);
+        match self.vault_of(id).or_else(|| self.vault_of(&owner)) {
+            Some(vault) if vault.own && !vault.writable => own().or(Some(vault)),
+            Some(vault) => Some(vault),
+            None => own(),
+        }
+    }
+
+    /// The repository of a connection, and the name of the Compose project or
+    /// of the service that has the link in its place.
+    pub fn repository(&self, id: &str) -> Option<(&Repository, Option<String>)> {
+        let linked = |id: &str| self.link_vault(id)?.repositories.get(id);
+        if let Some(repository) = linked(id) {
+            return Some((repository, None));
+        }
+        let place = self.place(id)?;
+        let owner = match &place {
+            Place::Container { source, .. } => {
+                let project = &self.container(&place)?.project;
+                Place::Project { source: source.clone(), name: project.clone() }
+            }
+            Place::Task { source, .. } => {
+                let (task, live) = (self.task(&place)?, self.live.get(source)?);
+                let service = live.services.iter().find(|s| s.owns(task))?;
+                Place::Service { source: source.clone(), name: service.name.clone() }
+            }
+            _ => return None,
+        };
+        Some((linked(&owner.id())?, Some(self.place_name(&owner))))
+    }
+
+    /// Links a connection to a repository on every device, or removes the link.
+    pub fn link(&self, id: &str, repository: Option<&Repository>) -> Result<(), EditError> {
+        let vault = self.link_vault(id).filter(|v| v.writable).ok_or(EditError::ReadOnly)?;
+        edit::set_repository(&vault.dir, id, repository)
+    }
+
+    /// Whether [`Catalog::link`] works.
+    pub fn is_linkable(&self, id: &str) -> bool {
+        self.link_vault(id).is_some_and(|v| v.writable)
     }
 
     fn task(&self, place: &Place) -> Option<&Task> {
@@ -1687,6 +1747,43 @@ mod tests {
                 .map(|_| ())
         };
         assert_eq!((both(false), both(true)), (Err(ResolveError::OtherVault), Ok(())));
+    }
+
+    #[test]
+    fn links_a_project_in_the_vault_of_its_source() {
+        let (synced, xpipe) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::create_dir(synced.path().join(".git")).unwrap();
+        catalog_in(synced.path(), &[("Web", ssh("w", None))], "", Workspace::default());
+        let stores = [
+            ("local", json!({"type": "local"})),
+            ("cmd", json!({"type": "dockerCmd", "host": "local"})),
+            ("ctx", json!({"type": "dockerContext", "cmd": "cmd", "name": "default"})),
+        ];
+        catalog_in(xpipe.path(), &stores, "", Workspace::default());
+        let load = |own: bool| {
+            let vaults = vec![
+                Vault { own, ..vault(synced.path()) },
+                Vault { own: true, writable: false, ..vault(xpipe.path()) },
+            ];
+            let container = json!({"name": "db", "state": "running", "image": "x", "project": "shop", "stack": ""});
+            let live = serde_json::from_value(json!({ "containers": [container] })).unwrap();
+            let live = HashMap::from([("ctx".to_string(), live)]);
+            Catalog::new(Workspace::default(), vaults, "", HashMap::new(), live)
+        };
+        let (container, project) = ("ctx/container/db", "ctx/project/shop");
+        let repository = Repository::parse("https://github.com/me/shop").unwrap();
+        // A shared vault must not learn what is on this PC only.
+        assert!(matches!(load(false).link(project, Some(&repository)), Err(EditError::ReadOnly)));
+        assert!(load(false).is_linkable("Web"));
+        load(true).link(project, Some(&repository)).unwrap();
+        assert_eq!(load(true).repository(container), Some((&repository, Some("shop".into()))));
+        assert_eq!(load(false).repository(container), None);
+        let own = Repository::parse("git@gitlab.com:me/db.git").unwrap();
+        load(true).link(container, Some(&own)).unwrap();
+        assert_eq!(load(true).repository(container), Some((&own, None)));
+        load(true).link(container, None).unwrap();
+        load(true).link(project, None).unwrap();
+        assert_eq!(load(true).repository(container), None);
     }
 
     #[test]

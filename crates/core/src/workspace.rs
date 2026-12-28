@@ -37,6 +37,8 @@ pub struct Settings {
     pub language: Language,
     /// The name of one of [`crate::editors`]; `None` is the first.
     pub editor: Option<String>,
+    /// The WSL distribution where projects are cloned; `None` is Windows.
+    pub distribution: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +88,7 @@ impl Default for Settings {
             mica_alt: false,
             language: Language::default(),
             editor: None,
+            distribution: None,
         }
     }
 }
