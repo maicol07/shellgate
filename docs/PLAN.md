@@ -16,7 +16,7 @@ Design: https://claude.ai/artifact/CHQtkDohe5yqptW2eQrwfc
 | Tema | Scelta | Motivo | Costo |
 |---|---|---|---|
 | SSH | Eseguire l'`ssh` di sistema | Eredita `~/.ssh/config`, ProxyJump, agenti e chiavi FIDO | Errori da ricavare dal testo di stderr |
-| File su SSH | `russh-sftp` sopra stdin/stdout di `ssh -s host sftp` | Una sola autenticazione per sessione | Un processo per host aperto |
+| File su SSH | Gli stessi comandi POSIX dei container, in una sessione `sh` attraverso `ssh`, `docker exec`, `wsl` | Un solo modo per host, container, pod e `sudo`, dove SFTP manca. `russh-sftp` richiederebbe `tokio` e un secondo percorso | Restano esclusi gli account solo SFTP e i server SSH Windows |
 | File nei container | Comandi POSIX e `tar` via `exec` | SFTP nei container di solito non c'è | Le immagini distroless restano escluse |
 | Docker, Kubernetes, AWS | CLI già installate, con output JSON | Riusano contesti, SSO e profili esistenti | Dipendenza dalle CLI |
 | Terminale | Esterno, Windows Terminal | Scrivere un emulatore è un progetto a sé | Nessun terminale dentro la finestra |
@@ -24,6 +24,8 @@ Design: https://claude.ai/artifact/CHQtkDohe5yqptW2eQrwfc
 | Segreti | Quelli nuovi: riferimenti a 1Password (`op://`) o portachiavi di sistema (`keyring`). Quelli già cifrati nel vault si leggono e si conservano | Nessuno schema crittografico nuovo | I segreti nel portachiavi non si sincronizzano |
 | CLI, TUI, MCP | Un solo eseguibile `shellgate`, senza demone: legge gli stessi file dell'app | Funziona anche ad app chiusa | Serve un blocco sui file in scrittura |
 | UI | `gpui-winui` 0.1.0 (Apache 2.0) al posto di `gpui-kit` | Controlli WinUI 3 per GPUI, tema e Mica già pronti | Una sola versione pubblicata, creato il 3/12/2026; obbliga a `gpui-pre =0.3.16` invece di `gpui` 0.3.0 |
+| Crate o codice proprio | Un crate dove il problema è generale e già risolto: `rust-i18n`, `jiff`, `tempfile`, `tar`, `humansize`, `windows`. Le CLI già installate per SSH, Docker, Kubernetes e AWS | `russh`, `bollard`, `kube`, `aws-sdk-s3` dovrebbero rifare agenti, contesti e SSO che le CLI hanno già | Codice proprio per il quoting (`shlex` non copre `fish`) e per offrire file remoti a Windows (`virtual-file-transfer` 0.1.0 vuole l'elenco completo prima del rilascio e legge nel thread della finestra) |
+| Lingua | Interfaccia in inglese, con traduzione italiana in `locales/it.yml` | Il testo inglese è anche la chiave | CLI e messaggi del core solo in inglese |
 
 ## Modello
 
@@ -74,10 +76,10 @@ Scelte di Shellgate:
 
 | Funzione | Come | Limite |
 |---|---|---|
-| Browser file | SFTP su SSH; `tar` e comandi POSIX in pod e container | Distroless: solo copia con `docker cp` |
+| Browser file | Comandi POSIX e `tar` su SSH, WSL, container e pod; trascinamento e copia/incolla tra i riquadri e con gli altri programmi | Servono `sh` e gli strumenti di base: distroless esclusi. SSM escluso |
 | EC2 | CLI `aws`, SSH o SSM | `session-manager-plugin` da installare per SSM |
 | S3 | CLI `aws`: sfoglia, scarica, carica, elimina con conferma | Rinominare è copia più eliminazione |
-| EFS | Elenco dei file system da `aws efs`; i file si aprono da un'istanza o un pod che lo ha già montato | AWS non supporta EFS su Windows; nessun montaggio automatico |
+| EFS | I file system di rete già montati su un'istanza o in un pod si propongono nella casella del percorso | AWS non supporta EFS su Windows; nessun montaggio automatico, nessun elenco da `aws efs` |
 | Docker Compose e Swarm | CLI `docker` del server via SSH: container raggruppati per stack, servizi, nodi e task Swarm, log, riavvio, scala, aggiornamento | La shell in un task richiede l'accesso SSH al suo nodo; servizi e nodi si vedono solo da un manager |
 | CLI | `shellgate ls`, `open`, `exec`, `cp`, `tunnel`, `code`, con `--json` | |
 | TUI | `shellgate tui`, con `ratatui`: ricerca, stato, apertura | Nessun browser file all'inizio |
@@ -203,6 +205,14 @@ Due riquadri per SFTP, container, pod, S3 ed EFS; avanzamento, modifica nell'edi
 
 Verifica: un file cambiato in remoto non viene mai sovrascritto senza conferma. Un trasferimento interrotto non lascia un file parziale al posto dell'originale.
 
+Stato al 28/12/2026: scritta.
+- Provato in laboratorio (SSH su Debian e Alpine, container, WSL, S3 simulato): copie identiche in tutti i versi, file e cartelle; rifiuto se il file esiste o è cambiato; chiusura di Shellgate o del server a metà copia senza danni all'originale; `sudo` con proprietario e permessi conservati; modifica con invio automatico e conflitto.
+- Provato con Esplora file: trascinamento e copia/incolla nei due sensi, file e cartelle, 1,5 GB identici, annullamento, conferma in produzione.
+- Non provati: server, pod e AWS reali, montaggi EFS, varianti BSD, editor veri, programmi diversi da Esplora file.
+- Si scrive in un file temporaneo accanto all'originale, che lo sostituisce solo se è completo e se l'originale ha ancora la versione attesa.
+- I file remoti offerti ad altri programmi si copiano in `%TEMP%\shellgate` al rilascio o all'incolla, non prima. Occupano quindi il doppio dello spazio durante la copia.
+- Limiti: un programma che accetta solo percorsi non riceve file remoti; Shellgate non riceve file virtuali, come gli allegati trascinati da Outlook; il taglia non c'è. Se l'app si chiude durante una modifica, la copia resta in `%LOCALAPPDATA%\shellgate\edit`. ACL e attributi estesi non si conservano. In S3 niente cartelle né rinomina, e al massimo 5000 voci per elenco.
+
 ### 5. Repository, tunnel e script
 Collegamento a GitHub e GitLab, clone e apertura negli IDE su Windows e WSL, tunnel, ambienti shell e script, installer.
 
@@ -248,7 +258,7 @@ Approvate il 28/12/2026. Ognuna si completa nella fase indicata.
 | Vault XPipe con passphrase utente o ruoli | Se il formato diventa pubblico |
 | Agente SSH che custodisce chiavi | Se quelli esistenti non bastano |
 | Altri terminali ed editor preconfigurati | Basta un comando personalizzabile |
-| Plugin, temi, traduzioni | Non previsti |
+| Plugin, temi, altre lingue | Non previsti |
 
 ## Rischi
 

@@ -4,7 +4,7 @@ Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con 
 
 - `crates/core`: vault, percorsi, configurazione SSH, avvio dei processi. Nessun codice GPUI.
 - `crates/cli`: eseguibile `shellgate`.
-- `crates/app`: eseguibile `shellgate-app`, GPUI con `gpui-winui`. Testi in italiano; CLI e messaggi del core in inglese.
+- `crates/app`: eseguibile `shellgate-app`, GPUI con `gpui-winui`. Testi in inglese dentro `tr!`, con la traduzione in `locales/it.yml` (un test controlla che ci siano tutte); CLI e messaggi del core solo in inglese.
 
 ## Regole
 
@@ -17,6 +17,9 @@ Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con 
 - AWS, Kubernetes e Docker si interrogano solo su richiesta dell'utente o dopo che l'ha già fatto: possono chiedere un'approvazione.
 - Ciò che non è supportato va rifiutato con un `ResolveError`, mai ignorato.
 - Il quoting remoto passa solo da `quote.rs` e deve valere per shell POSIX e `fish`.
+- I file si scrivono solo con `copy_file` e `copy_dir`: file temporaneo, controllo della versione, poi rinomina. Mai direttamente sull'originale.
+- I nomi che arrivano da altri sistemi diventano una destinazione solo con `Files::place`, mai con `join`.
+- Le chiamate OLE di `exchange.rs` non si fanno dentro un `update` di GPUI: Windows può richiamare la finestra.
 - Windows Terminal avvia `shellgate --workspace <nome> exec <id>`, mai il comando vero.
 - `gpui-pre` resta alla versione esatta richiesta da `gpui-winui`.
 
