@@ -8,9 +8,10 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use shellgate_core::{
-    ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Expected, FileKind, Files, Item, KEYRING, Log,
-    Named, Outcome, Progress, Settings, Side, Stale, Why, Workspace, askpass, check, clone, copy_dir, copy_file,
-    forget_password, launch, open_in_terminal, refresh, steps, store_password, sync,
+    ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Expected, FileKind, Files, Item,
+    KEYRING, Location, Log, Named, Outcome, Progress, Project, RepoError, Repository, Settings, Side, Stale, Why,
+    Workspace, askpass, check, clone, compare, copy_dir, copy_file, forget_password, ides, launch, link_folder,
+    open_in_terminal, origins, refresh, steps, store_password, sync,
 };
 
 /// Opens shells on remote and nested systems.
@@ -105,6 +106,38 @@ enum Action {
         /// Confirm writing to a production system
         #[arg(long)]
         yes: bool,
+    },
+    /// Show the repository of a project and its clone on this PC, or link them
+    Repo {
+        /// Name, part of the name, or id
+        connection: String,
+        /// Address of the repository, on GitHub, GitLab or any server
+        url: Option<String>,
+        /// Use an existing clone, and link its `origin` if there is no link yet
+        #[arg(long, conflicts_with_all = ["url", "remove"])]
+        folder: Option<PathBuf>,
+        /// Remove the link. The clone stays
+        #[arg(long, conflicts_with = "url")]
+        remove: bool,
+    },
+    /// Clone the repository of a project, unless this PC already has a clone
+    Clone {
+        /// Name, part of the name, or id
+        connection: String,
+        /// Folder to clone into, also as `\\wsl.localhost\distribution\folder`
+        #[arg(long)]
+        into: Option<PathBuf>,
+        /// Then open it in this IDE
+        #[arg(long)]
+        ide: Option<String>,
+    },
+    /// Open the clone of a project in an IDE
+    Code {
+        /// Name, part of the name, or id
+        connection: String,
+        /// Name, or part of the name, instead of the last one used
+        #[arg(long)]
+        ide: Option<String>,
     },
     /// List the entries of the vault that probably lead nowhere, without deleting them
     Cleanup,
@@ -266,6 +299,32 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
                 copy_file(&source, &from, &target, &to, &expected, &progress)?;
             }
         }
+        Action::Repo { connection, url, folder, remove } => {
+            let id = catalog.find(&connection)?.id;
+            if let Some(url) = url {
+                catalog.link(&id, Some(&Repository::parse(&url).ok_or(RepoError::Address)?))?;
+            } else if let Some(folder) = folder {
+                println!("{}", link_folder(&catalog, &id, &std::path::absolute(folder)?)?.folder().display());
+            } else if remove {
+                catalog.link(&id, None)?;
+            } else {
+                show_project(&catalog, &id)?;
+            }
+        }
+        Action::Clone { connection, into, ide } => {
+            let project = project(&catalog, &connection)?;
+            let into = into.map(std::path::absolute).transpose()?;
+            let location = project.clone_here(into.as_deref())?;
+            println!("{}", location.folder().display());
+            if let Some(ide) = ide {
+                open_in_ide(&project, &location, Some(&ide))?;
+            }
+        }
+        Action::Code { connection, ide } => {
+            let project = project(&catalog, &connection)?;
+            let location = project.find()?.ok_or("this PC has no clone: use `shellgate clone`")?;
+            open_in_ide(&project, &location, ide.as_deref())?;
+        }
         Action::Cleanup => {
             catalog.listen()?;
             for Stale { item, why } in catalog.stale() {
@@ -288,6 +347,51 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn project(catalog: &Catalog, connection: &str) -> Result<Project, Box<dyn Error>> {
+    let distribution = Settings::load()?.distribution;
+    Ok(Project::of(catalog, &catalog.find(connection)?.id, distribution.as_deref())?)
+}
+
+fn show_project(catalog: &Catalog, id: &str) -> Result<(), Box<dyn Error>> {
+    let origins = origins(catalog, id)?;
+    let Some((repository, owner)) = catalog.repository(id) else {
+        println!("no repository is linked");
+        for origin in origins {
+            println!("  found: {}", origin.repository.url());
+        }
+        return Ok(());
+    };
+    let owner = owner.map(|o| format!("  (linked to {})", visible(&o))).unwrap_or_default();
+    println!("{}{owner}", repository.url());
+    let Some(clone) = Project::of(catalog, id, Settings::load()?.distribution.as_deref())?.find()? else {
+        println!("no clone on this PC");
+        return Ok(());
+    };
+    println!("clone: {}", clone.folder().display());
+    let running = origins.into_iter().find(|o| o.repository.is_same(repository) && o.revision.is_some());
+    if let Some(revision) = running.and_then(|o| o.revision) {
+        match compare(&clone, &revision)? {
+            Difference::Unknown => println!("running: {revision}, which the clone does not have"),
+            Difference::Commits { only_running: 0, only_local: 0 } => println!("running: the commit of the clone"),
+            Difference::Commits { only_running, only_local } => {
+                println!("running: {revision}, {only_running} commits ahead of the clone and {only_local} behind");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn open_in_ide(project: &Project, location: &Location, name: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let ides = ides();
+    let wanted = name.or(project.ide.as_deref()).unwrap_or_default().to_lowercase();
+    let Some(ide) = ides.iter().find(|i| i.name.to_lowercase().contains(&wanted)) else {
+        let known: Vec<&str> = ides.iter().map(|i| i.name).collect();
+        return Err(format!("no such IDE on this PC. There are: {}", known.join(", ")).into());
+    };
+    ide.open(location)?;
+    Ok(project.remember_ide(ide.name)?)
 }
 
 /// The files that an argument is about, the path, and whether the system is a production one.
