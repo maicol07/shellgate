@@ -1,0 +1,143 @@
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{
+    crypto::{KeyError, VaultKey},
+    paths::{self, PathsError},
+    store::Store,
+};
+
+const OLDEST_VERSION: u32 = 24;
+
+#[derive(Debug, thiserror::Error)]
+pub enum VaultError {
+    #[error("no XPipe vault in {}", .0.display())]
+    NotFound(PathBuf),
+    #[error("the vault was written by XPipe {0}: open it once with XPipe 24 or later to migrate it")]
+    TooOld(String),
+    #[error("cannot read {}: {source}", path.display())]
+    Read { path: PathBuf, source: std::io::Error },
+    #[error(transparent)]
+    Key(#[from] KeyError),
+    #[error(transparent)]
+    Paths(#[from] PathsError),
+}
+
+/// `chosen`, `SHELLGATE_VAULT`, or the vault of the local XPipe installation.
+pub fn vault_dir(chosen: Option<PathBuf>) -> Result<PathBuf, PathsError> {
+    match chosen.or_else(|| std::env::var_os("SHELLGATE_VAULT").map(PathBuf::from)) {
+        Some(dir) => Ok(dir),
+        None => Ok(paths::home()?.join(".xpipe").join("storage")),
+    }
+}
+
+/// A read-only view of an XPipe vault.
+pub struct Vault {
+    pub dir: PathBuf,
+    pub entries: HashMap<String, Entry>,
+    pub categories: HashMap<String, String>,
+    /// Entries that cannot be read: other roles, or damaged files.
+    pub unreadable: Vec<String>,
+    pub key: VaultKey,
+}
+
+pub struct Entry {
+    pub name: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub notes: Option<String>,
+    pub last_used: Option<String>,
+    pub type_name: String,
+    pub raw: Value,
+    pub store: Store,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryFile {
+    name: String,
+    category_uuid: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CategoryFile {
+    name: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct StateFile {
+    last_used: Option<String>,
+}
+
+impl Vault {
+    pub fn load(dir: &Path) -> Result<Self, VaultError> {
+        let version =
+            std::fs::read_to_string(dir.join("vaultversion")).map_err(|_| VaultError::NotFound(dir.to_path_buf()))?;
+        let major = version.trim().split('.').next().and_then(|v| v.parse::<u32>().ok());
+        if major.is_none_or(|v| v < OLDEST_VERSION) {
+            return Err(VaultError::TooOld(version.trim().to_string()));
+        }
+        let key = VaultKey::load(&dir.join("vaultkey"))?;
+        let mut vault = Vault {
+            dir: dir.to_path_buf(),
+            entries: HashMap::new(),
+            categories: HashMap::new(),
+            unreadable: Vec::new(),
+            key,
+        };
+        for (id, path) in children(&dir.join("categories"))? {
+            if let Some(category) = read::<CategoryFile>(&vault.key, &path.join("category.json")) {
+                vault.categories.insert(id, category.name);
+            }
+        }
+        for (id, path) in children(&dir.join("stores"))? {
+            match read_entry(&vault.key, &path) {
+                Some(entry) => drop(vault.entries.insert(id, entry)),
+                None => vault.unreadable.push(id),
+            }
+        }
+        Ok(vault)
+    }
+}
+
+fn children(dir: &Path) -> Result<Vec<(String, PathBuf)>, VaultError> {
+    let error = |source| VaultError::Read { path: dir.to_path_buf(), source };
+    let mut out = Vec::new();
+    for child in std::fs::read_dir(dir).map_err(error)? {
+        let path = child.map_err(error)?.path();
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|_| path.is_dir()) {
+            out.push((name.to_string(), path.clone()));
+        }
+    }
+    Ok(out)
+}
+
+fn read<T: for<'a> Deserialize<'a>>(key: &VaultKey, file: &Path) -> Option<T> {
+    let value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    serde_json::from_value(key.open(value)?).ok()
+}
+
+fn read_entry(key: &VaultKey, dir: &Path) -> Option<Entry> {
+    let file: EntryFile = read(key, &dir.join("entry.json"))?;
+    let raw: Value = read(key, &dir.join("store.json"))?;
+    let state: StateFile = read(key, &dir.join("state.json")).unwrap_or_default();
+    let notes = std::fs::read_to_string(dir.join("notes.md")).ok().filter(|n| !n.trim().is_empty());
+    Some(Entry {
+        name: file.name,
+        category: file.category_uuid,
+        tags: file.tags,
+        notes,
+        last_used: state.last_used,
+        type_name: raw.get("type")?.as_str()?.to_string(),
+        store: Store::deserialize(&raw).ok()?,
+        raw,
+    })
+}

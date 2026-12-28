@@ -1,0 +1,132 @@
+use crate::quote;
+
+/// One step into a nested system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hop {
+    /// `alias` is a host of the generated SSH configuration, jump hosts included.
+    Ssh {
+        alias: String,
+    },
+    Docker {
+        context: String,
+        container: String,
+    },
+    Wsl {
+        distribution: String,
+        user: Option<String>,
+    },
+}
+
+/// How to reach a system, and the shell to start there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Route {
+    pub hops: Vec<Hop>,
+    /// `None` starts the default shell of the last system.
+    pub shell: Option<Vec<String>>,
+    pub elevated: bool,
+}
+
+const DEFAULT_SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
+
+impl Route {
+    /// The local command that opens an interactive shell.
+    pub fn shell_command(&self) -> Vec<String> {
+        let shell = match (&self.shell, self.elevated) {
+            (Some(shell), true) => Some(prefixed(&["sudo"], shell)),
+            (None, true) => Some(strings(&["sudo", "-i"])),
+            (shell, false) => shell.clone(),
+        };
+        self.wrap(shell, true)
+    }
+
+    /// The local command that runs `command` in the last system.
+    pub fn run_command(&self, command: &[String], tty: bool) -> Vec<String> {
+        let command = if self.elevated { prefixed(&["sudo"], command) } else { command.to_vec() };
+        self.wrap(Some(command), tty)
+    }
+
+    fn wrap(&self, command: Option<Vec<String>>, tty: bool) -> Vec<String> {
+        self.hops
+            .iter()
+            .rev()
+            .fold(command, |inner, hop| Some(hop.wrap(inner, tty)))
+            .unwrap_or_else(|| strings(&["powershell.exe", "-NoLogo"]))
+    }
+}
+
+impl Hop {
+    /// Turns a command (or the default shell) into one that runs it a level deeper.
+    fn wrap(&self, inner: Option<Vec<String>>, tty: bool) -> Vec<String> {
+        match self {
+            Hop::Ssh { alias } => {
+                let mut out = strings(&["ssh", if tty { "-t" } else { "-T" }, alias]);
+                if let Some(inner) = inner {
+                    out.push("--".into());
+                    out.push(quote::join(&inner));
+                }
+                out
+            }
+            Hop::Docker { context, container } => {
+                let flags = if tty { "-it" } else { "-i" };
+                let out = strings(&["docker", "--context", context, "exec", flags, container]);
+                prefixed_owned(out, inner.unwrap_or_else(|| strings(&["sh", "-c", DEFAULT_SHELL])))
+            }
+            Hop::Wsl { distribution, user } => {
+                let mut out = strings(&["wsl.exe", "-d", distribution]);
+                if let Some(user) = user {
+                    out.extend(strings(&["-u", user]));
+                }
+                match inner {
+                    // A login shell sets PATH: distributions such as NixOS have none without it.
+                    Some(inner) => {
+                        out.extend(strings(&["--exec", "/bin/sh", "-lc"]));
+                        out.push(quote::join(&inner));
+                    }
+                    None => out.extend(strings(&["--cd", "~"])),
+                }
+                out
+            }
+        }
+    }
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+fn prefixed(prefix: &[&str], rest: &[String]) -> Vec<String> {
+    prefixed_owned(strings(prefix), rest.to_vec())
+}
+
+fn prefixed_owned(mut prefix: Vec<String>, rest: Vec<String>) -> Vec<String> {
+    prefix.extend(rest);
+    prefix
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ssh() -> Hop {
+        Hop::Ssh { alias: "web".into() }
+    }
+    fn docker() -> Hop {
+        Hop::Docker { context: "default".into(), container: "app".into() }
+    }
+
+    #[test]
+    fn nests_from_the_inside_out() {
+        let route = Route { hops: vec![ssh(), docker()], ..Default::default() };
+        assert_eq!(
+            route.run_command(&strings(&["echo", "it's"]), false),
+            strings(&["ssh", "-T", "web", "--", r"'docker' '--context' 'default' 'exec' '-i' 'app' 'echo' 'it'\''s'"]),
+        );
+    }
+
+    #[test]
+    fn default_shells() {
+        assert_eq!(Route { hops: vec![ssh()], ..Default::default() }.shell_command(), strings(&["ssh", "-t", "web"]));
+        let root = Route { hops: vec![ssh()], elevated: true, shell: None };
+        assert_eq!(root.shell_command(), strings(&["ssh", "-t", "web", "--", "'sudo' '-i'"]));
+    }
+}
