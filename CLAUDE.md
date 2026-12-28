@@ -14,6 +14,7 @@ Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con 
 - Processi che possono bloccarsi (rete, agenti) passano da `process::run`, con un tempo massimo.
 - Ogni valore del vault è input non fidato: passa da `ssh_config::is_safe`, o da un controllo più stretto, prima di arrivare a un comando o a un file di configurazione.
 - Un riferimento tra voci passa da `Catalog::refer`, che impedisce di usare quelle di un altro vault.
+- AWS, Kubernetes e Docker si interrogano solo su richiesta dell'utente o dopo che l'ha già fatto: possono chiedere un'approvazione.
 - Ciò che non è supportato va rifiutato con un `ResolveError`, mai ignorato.
 - Il quoting remoto passa solo da `quote.rs` e deve valere per shell POSIX e `fish`.
 - Windows Terminal avvia `shellgate --workspace <nome> exec <id>`, mai il comando vero.

@@ -189,6 +189,15 @@ Compose e Swarm dalla CLI Docker via SSH, EC2 con SSH e SSM, avvio e arresto, cl
 
 Verifica: le 156 istanze compaiono senza bloccare l'interfaccia; si apre una shell in un pod e in un task Swarm su un nodo diverso dal manager.
 
+Stato al 28/12/2026: scritta.
+- Provato in laboratorio (Swarm con due nodi, k3s, AWS simulato con 156 istanze): comandi eseguiti in un pod e in un task sul nodo worker, raggiunto attraverso il manager; avvio, arresto, riavvio, scala e aggiornamento dell'immagine; log di container, servizi, stack e pod; eliminazione di voci dalla pulizia.
+- Non provati: SSM (manca `session-manager-plugin`), AWS, cluster e Docker reali, `journald` su un sistema con systemd, il segnale di silenzio dopo 30 giorni.
+- Ciò che le fonti elencano e il vault non ha compare nell'elenco ma non si scrive nel vault. Le risposte restano in `%LOCALAPPDATA%\shellgate\live`.
+- Una fonte si interroga la prima volta solo su richiesta, perché può chiedere un'approvazione; poi ogni 5 minuti, finché risponde e la finestra è attiva.
+- Un nodo Swarm si associa a una connessione SSH per indirizzo, poi per nome.
+- Senza utente nel vault, per EC2 si usa quello previsto dall'immagine.
+- La pulizia propone soltanto: non seleziona nulla da sola e ignora un profilo AWS in cui nessuna istanza del vault esiste.
+
 ### 4. File
 Due riquadri per SFTP, container, pod, S3 ed EFS; avanzamento, modifica nell'editor locale, sudo.
 
