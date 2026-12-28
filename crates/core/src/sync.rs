@@ -1,0 +1,496 @@
+//! Two-way synchronization of a vault clone, through the user's own `git`.
+
+use std::{
+    collections::HashSet,
+    fs::File,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::Duration,
+};
+
+use serde_json::{Map, Value};
+
+use crate::{
+    crypto::is_encrypted,
+    json,
+    paths::{self, PathsError},
+    process, vault,
+};
+
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Long enough to unlock 1Password, short enough to notice that it never answers.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(90);
+const ATTEMPTS: u32 = 3;
+/// Leaves files changed on both sides to `merge`, which knows about fields.
+const ATTRIBUTES: &str = "*.json -merge\n";
+const MESSAGE: &str = "Update connections with Shellgate";
+
+#[derive(Debug, thiserror::Error)]
+pub enum SyncError {
+    #[error("cannot start git: {0}")]
+    Start(std::io::Error),
+    #[error("git {step} did not finish within {} s: is the SSH agent locked?", NETWORK_TIMEOUT.as_secs())]
+    Timeout { step: String },
+    #[error("git {step} failed: {message}")]
+    Git { step: String, message: String },
+    #[error("cannot lock the vault: {0}")]
+    Lock(std::io::Error),
+    #[error("this repository does not contain an XPipe vault")]
+    NotAVault,
+    #[error("the vault has format {0}, which this version cannot write")]
+    UnsupportedVersion(String),
+    #[error("{0} was changed on both sides and cannot be merged")]
+    Unmergeable(String),
+    #[error(transparent)]
+    Paths(#[from] PathsError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Local,
+    Remote,
+}
+
+/// A field with different new values on the two sides.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Conflict {
+    pub file: String,
+    /// Name of the connection.
+    pub name: String,
+    pub field: String,
+    pub local: Option<Value>,
+    pub remote: Option<Value>,
+}
+
+impl Conflict {
+    /// The two values as text, or `None` for encrypted ones.
+    pub fn shown(value: Option<&Value>) -> Option<String> {
+        match value {
+            None | Some(Value::Null) => Some(String::new()),
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(v) if v.to_string().contains("\"secrets\"") => None,
+            Some(v) => Some(v.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Synced { received: bool, sent: bool },
+    Conflicts(Vec<Conflict>),
+}
+
+/// Exclusive access to the files of a clone, across all Shellgate processes.
+pub struct Lock(#[expect(dead_code, reason = "closing the file releases the lock")] File);
+
+impl Lock {
+    pub fn acquire(dir: &Path) -> Result<Self, std::io::Error> {
+        let file =
+            File::options().create(true).write(true).truncate(false).open(dir.join(".git").join("shellgate.lock"))?;
+        file.lock()?;
+        Ok(Self(file))
+    }
+}
+
+struct Repo<'a>(&'a Path);
+
+impl Repo<'_> {
+    fn run(&self, args: &[&str], timeout: Duration) -> Result<process::Output, SyncError> {
+        let mut command = Command::new("git");
+        command.arg("-C").arg(self.0).args(args).env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+        let output = process::run(&mut command, timeout).map_err(SyncError::Start)?;
+        if output.status.is_none() {
+            return Err(SyncError::Timeout { step: args[0].into() });
+        }
+        Ok(output)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<String, SyncError> {
+        self.git_within(args, LOCAL_TIMEOUT)
+    }
+
+    fn git_within(&self, args: &[&str], timeout: Duration) -> Result<String, SyncError> {
+        let output = self.run(args, timeout)?;
+        if !output.success() {
+            return Err(SyncError::Git { step: args[0].into(), message: last_lines(&output.stderr) });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn test(&self, args: &[&str]) -> Result<bool, SyncError> {
+        Ok(self.run(args, LOCAL_TIMEOUT)?.success())
+    }
+
+    fn commit_local(&self) -> Result<(), SyncError> {
+        self.git(&["add", "-A", "--", "."])?;
+        if !self.test(&["diff", "--cached", "--quiet"])? {
+            self.git_within(&["commit", "-q", "-m", MESSAGE], NETWORK_TIMEOUT)?;
+        }
+        Ok(())
+    }
+
+    fn json(&self, stage: u8, path: &str) -> Result<Option<Value>, SyncError> {
+        let output = self.run(&["show", &format!(":{stage}:{path}")], LOCAL_TIMEOUT)?;
+        Ok(output.success().then(|| serde_json::from_slice(&output.stdout).ok()).flatten())
+    }
+
+    /// Joins the two histories. Changes nothing when it returns conflicts.
+    fn merge(&self, upstream: &str, choices: &[(Conflict, Side)]) -> Result<Vec<Conflict>, SyncError> {
+        let merged = self.run(&["merge", "--no-commit", "--no-ff", upstream], LOCAL_TIMEOUT)?;
+        let result = self.resolve(choices).and_then(|conflicts| {
+            if !conflicts.is_empty() {
+                return Ok(conflicts);
+            }
+            if !self.0.join(".git").join("MERGE_HEAD").exists() {
+                return Err(SyncError::Git { step: "merge".into(), message: last_lines(&merged.stderr) });
+            }
+            self.git_within(&["commit", "-q", "--no-edit"], NETWORK_TIMEOUT)?;
+            Ok(conflicts)
+        });
+        if !matches!(&result, Ok(c) if c.is_empty()) {
+            // Fails when the merge did not even start; the first error matters more.
+            self.run(&["merge", "--abort"], LOCAL_TIMEOUT)?;
+        }
+        result
+    }
+
+    fn resolve(&self, choices: &[(Conflict, Side)]) -> Result<Vec<Conflict>, SyncError> {
+        let mut conflicts = Vec::new();
+        for (path, stages) in unmerged(&self.git(&["ls-files", "-u", "-z"])?) {
+            match (stages[1], stages[2]) {
+                // Deleted on one side, changed on the other: nobody loses a change.
+                (true, false) => self.restore("HEAD", &path)?,
+                (false, true) => self.restore("MERGE_HEAD", &path)?,
+                _ if path == "README.md" => {
+                    self.git(&["checkout", "--theirs", "--", &path])?;
+                    self.git(&["add", "--", &path])?;
+                }
+                _ if path.ends_with(".json") => conflicts.extend(self.resolve_json(&path, choices)?),
+                _ if path.ends_with("notes.md") => {
+                    conflicts.extend(self.resolve_text(&path, choices)?);
+                }
+                _ => return Err(SyncError::Unmergeable(path)),
+            }
+        }
+        Ok(conflicts)
+    }
+
+    /// Brings back the whole entry: XPipe deletes folders that miss a file.
+    fn restore(&self, side: &str, path: &str) -> Result<(), SyncError> {
+        let folder = path.rsplit_once('/').map_or(path, |(folder, _)| folder);
+        self.git(&["checkout", side, "--", folder]).map(drop)
+    }
+
+    fn resolve_json(&self, path: &str, choices: &[(Conflict, Side)]) -> Result<Vec<Conflict>, SyncError> {
+        let (base, local, remote) = (self.json(1, path)?, self.json(2, path)?, self.json(3, path)?);
+        let (Some(local), Some(remote)) = (local, remote) else {
+            return Err(SyncError::Unmergeable(path.into()));
+        };
+        let mut merge = Merge { file: path, name: self.name_of(path), choices, conflicts: Vec::new() };
+        let merged = merge.value("", base.as_ref(), Some(&local), Some(&remote));
+        if merge.conflicts.is_empty() {
+            self.write(path, &json::to_string(&merged.expect("both sides have a value")))?;
+        }
+        Ok(merge.conflicts)
+    }
+
+    fn resolve_text(&self, path: &str, choices: &[(Conflict, Side)]) -> Result<Option<Conflict>, SyncError> {
+        let side = |stage: u8| self.git(&["show", &format!(":{stage}:{path}")]).map(|t| Some(Value::String(t)));
+        let conflict = Conflict {
+            file: path.into(),
+            name: self.name_of(path),
+            field: "notes".into(),
+            local: side(2)?,
+            remote: side(3)?,
+        };
+        let Some(chosen) = choice(&conflict, choices) else { return Ok(Some(conflict)) };
+        self.write(path, chosen.and_then(Value::as_str).unwrap_or_default())?;
+        Ok(None)
+    }
+
+    fn write(&self, path: &str, text: &str) -> Result<(), SyncError> {
+        paths::write_atomic(&self.0.join(path), text)?;
+        self.git(&["add", "--", path]).map(drop)
+    }
+
+    fn name_of(&self, path: &str) -> String {
+        let entry = path.rsplit_once('/').map(|(folder, _)| format!("HEAD:{folder}/entry.json"));
+        entry
+            .and_then(|e| serde_json::from_str::<Value>(&self.git(&["show", &e]).ok()?).ok())
+            .and_then(|v| v.get("name")?.as_str().map(String::from))
+            .unwrap_or_else(|| path.into())
+    }
+}
+
+struct Merge<'a> {
+    file: &'a str,
+    name: String,
+    choices: &'a [(Conflict, Side)],
+    conflicts: Vec<Conflict>,
+}
+
+impl Merge<'_> {
+    fn value(
+        &mut self,
+        field: &str,
+        base: Option<&Value>,
+        local: Option<&Value>,
+        remote: Option<&Value>,
+    ) -> Option<Value> {
+        if local == remote || remote == base {
+            return local.cloned();
+        }
+        if local == base {
+            return remote.cloned();
+        }
+        if let (Some(Value::Object(l)), Some(Value::Object(r))) = (local, remote)
+            && l.get("type") == r.get("type")
+            && !local.into_iter().chain(remote).any(is_encrypted)
+        {
+            let mut out = Map::new();
+            for key in l.keys().chain(r.keys().filter(|k| !l.contains_key(*k))) {
+                let path = if field.is_empty() { key.clone() } else { format!("{field}.{key}") };
+                if let Some(value) = self.value(&path, base.and_then(|b| b.get(key)), l.get(key), r.get(key)) {
+                    out.insert(key.clone(), value);
+                }
+            }
+            return Some(Value::Object(out));
+        }
+        let conflict = Conflict {
+            file: self.file.into(),
+            name: self.name.clone(),
+            field: field.into(),
+            local: local.cloned(),
+            remote: remote.cloned(),
+        };
+        match choice(&conflict, self.choices) {
+            Some(value) => value.cloned(),
+            None => {
+                self.conflicts.push(conflict);
+                None
+            }
+        }
+    }
+}
+
+/// What the user chose. A choice counts only for the values the user saw.
+fn choice<'a>(conflict: &'a Conflict, choices: &[(Conflict, Side)]) -> Option<Option<&'a Value>> {
+    let (_, side) = choices.iter().find(|(c, _)| c == conflict)?;
+    Some(match side {
+        Side::Local => conflict.local.as_ref(),
+        Side::Remote => conflict.remote.as_ref(),
+    })
+}
+
+/// Paths in conflict, with the stages each one has: base, local, remote.
+fn unmerged(listing: &str) -> Vec<(String, [bool; 3])> {
+    let mut out: Vec<(String, [bool; 3])> = Vec::new();
+    for line in listing.split('\0') {
+        let Some((info, path)) = line.split_once('\t') else { continue };
+        let Some(stage @ 1..=3) = info.rsplit(' ').next().and_then(|s| s.parse::<usize>().ok()) else { continue };
+        match out.iter_mut().find(|(p, _)| p == path) {
+            Some((_, stages)) => stages[stage - 1] = true,
+            None => {
+                let mut stages = [false; 3];
+                stages[stage - 1] = true;
+                out.push((path.into(), stages));
+            }
+        }
+    }
+    out
+}
+
+fn last_lines(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(3)..].join(" ")
+}
+
+/// Clones a vault repository. A folder that already exists is kept as it is.
+pub fn clone(remote: &str, dir: &Path) -> Result<(), SyncError> {
+    if dir.join(".git").is_dir() {
+        return Ok(());
+    }
+    let parent = dir.parent().unwrap_or(dir);
+    std::fs::create_dir_all(parent).map_err(|source| PathsError::Write { path: parent.into(), source })?;
+    let target = dir.to_string_lossy();
+    // A repository can contain symbolic links to files outside of it.
+    let args = ["clone", "-q", "-c", "core.symlinks=false", "--", remote, &target];
+    let cloned = Repo(parent).git_within(&args, NETWORK_TIMEOUT);
+    if cloned.is_ok() && vault::version(dir).is_none() {
+        // The clone is ours and was made a moment ago.
+        std::fs::remove_dir_all(dir).map_err(|source| PathsError::Write { path: dir.into(), source })?;
+        return Err(SyncError::NotAVault);
+    }
+    cloned.map(drop)
+}
+
+/// Ids of the entries that a repository synchronizes; none if it is not one.
+pub fn tracked_entries(dir: &Path) -> HashSet<String> {
+    let files = Repo(dir).git(&["ls-files", "-z", "--", "stores/*/entry.json"]).unwrap_or_default();
+    files.split('\0').filter_map(|f| f.split('/').nth(1)).map(String::from).collect()
+}
+
+/// The address of the first remote of a repository, if it has one.
+pub fn remote_url(dir: &Path) -> Option<String> {
+    let remotes = Repo(dir).git(&["remote"]).ok()?;
+    Some(Repo(dir).git(&["remote", "get-url", remotes.lines().next()?]).ok()?.trim().to_string())
+}
+
+/// Sends and receives the changes of a clone.
+///
+/// Fields changed on one side only are merged. For the others it returns
+/// [`Outcome::Conflicts`]: call it again with the user's choices.
+pub fn sync(dir: &Path, choices: &[(Conflict, Side)]) -> Result<Outcome, SyncError> {
+    let repo = Repo(dir);
+    let locked = || Lock::acquire(dir).map_err(SyncError::Lock);
+    let branch = repo.git(&["symbolic-ref", "--short", "HEAD"])?.trim().to_string();
+    let upstream = format!("origin/{branch}");
+    let mut received = false;
+    for attempt in 1.. {
+        repo.git_within(&["fetch", "-q", "origin"], NETWORK_TIMEOUT)?;
+        {
+            let _lock = locked()?;
+            let attributes: PathBuf = dir.join(".git").join("info").join("attributes");
+            paths::write_atomic(&attributes, ATTRIBUTES)?;
+            if repo.run(&["merge-base", "--is-ancestor", "HEAD", &upstream], LOCAL_TIMEOUT)?.success()
+                && repo.git(&["status", "--porcelain"])?.is_empty()
+            {
+                received |= !repo.test(&["diff", "--quiet", "HEAD", &upstream])?;
+                repo.git(&["merge", "-q", "--ff-only", &upstream])?;
+                return Ok(Outcome::Synced { received, sent: false });
+            }
+            let version = repo.git(&["show", &format!("{upstream}:vaultversion")])?;
+            if !vault::is_writable(&version) {
+                return Err(SyncError::UnsupportedVersion(version.trim().into()));
+            }
+            repo.commit_local()?;
+            if !repo.test(&["merge-base", "--is-ancestor", &upstream, "HEAD"])? {
+                let conflicts = repo.merge(&upstream, choices)?;
+                if !conflicts.is_empty() {
+                    return Ok(Outcome::Conflicts(conflicts));
+                }
+                received = true;
+            }
+        }
+        let output = repo.run(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")], NETWORK_TIMEOUT)?;
+        if output.success() {
+            return Ok(Outcome::Synced { received, sent: true });
+        }
+        // Someone else pushed in the meantime: fetch and merge again.
+        if attempt >= ATTEMPTS || !output.stderr.contains("[rejected]") {
+            return Err(SyncError::Git { step: "push".into(), message: last_lines(&output.stderr) });
+        }
+        thread::sleep(Duration::from_secs(1) * attempt);
+    }
+    unreachable!("the loop only ends by returning")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct Lab {
+        _root: tempfile::TempDir,
+        a: PathBuf,
+        b: PathBuf,
+    }
+
+    fn write(dir: &Path, path: &str, value: &Value) {
+        paths::write_atomic(&dir.join(path), &json::to_string(value)).unwrap();
+    }
+
+    fn read(dir: &Path, path: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(dir.join(path)).unwrap()).unwrap()
+    }
+
+    fn entry(name: &str) -> Value {
+        json!({"uuid": "x", "name": name, "color": null, "future": {"kept": 1}, "tags": []})
+    }
+
+    /// Two PCs that share a vault with the entries `x` and `y`.
+    fn lab() -> Lab {
+        let root = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| Repo(root.path()).git(args).unwrap();
+        git(&["init", "-q", "--bare", "-b", "master", "remote.git"]);
+        let remote = root.path().join("remote.git").to_string_lossy().into_owned();
+        let (seed, a, b) = (root.path().join("seed"), root.path().join("a"), root.path().join("b"));
+        assert!(matches!(clone(&remote, &seed), Err(SyncError::NotAVault)));
+        git(&["clone", "-q", &remote, "seed"]);
+        write(&seed, "stores/x/entry.json", &entry("x"));
+        write(
+            &seed,
+            "stores/x/store.json",
+            &json!({"type": "ssh", "host": "old", "port": 22, "key": {"secrets": [1]}}),
+        );
+        write(&seed, "stores/y/entry.json", &entry("y"));
+        write(&seed, "stores/y/store.json", &json!({"type": "local"}));
+        std::fs::write(seed.join("vaultversion"), "25.4").unwrap();
+        std::fs::write(seed.join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
+        identify(&seed);
+        Repo(&seed).commit_local().unwrap();
+        Repo(&seed).git(&["push", "-q", "origin", "HEAD:refs/heads/master"]).unwrap();
+        for dir in [&a, &b] {
+            clone(&remote, dir).unwrap();
+            identify(dir);
+        }
+        Lab { _root: root, a, b }
+    }
+
+    fn identify(dir: &Path) {
+        for (key, value) in [("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+            Repo(dir).git(&["config", key, value]).unwrap();
+        }
+    }
+
+    #[test]
+    fn merges_fields_and_asks_about_the_rest() {
+        let Lab { a, b, _root } = lab();
+        assert_eq!(sync(&a, &[]).unwrap(), Outcome::Synced { received: false, sent: false });
+        let store = "stores/x/store.json";
+        write(&a, store, &json!({"type": "ssh", "host": "a", "port": 1, "key": {"secrets": [1]}}));
+        write(&b, store, &json!({"type": "ssh", "host": "b", "port": 22, "key": {"secrets": [2]}, "new": true}));
+        assert_eq!(sync(&a, &[]).unwrap(), Outcome::Synced { received: false, sent: true });
+        let Outcome::Conflicts(conflicts) = sync(&b, &[]).unwrap() else { panic!("the host has two new values") };
+        assert_eq!(conflicts.iter().map(|c| (c.name.as_str(), c.field.as_str())).collect::<Vec<_>>(), [("x", "host")]);
+        assert_eq!(read(&b, store)["host"], "b", "nothing changes until the user chooses");
+
+        // A newer value invalidates the choice made for the old one.
+        let choices = [(conflicts[0].clone(), Side::Remote)];
+        write(&a, store, &json!({"type": "ssh", "host": "a2", "port": 1, "key": {"secrets": [1]}}));
+        sync(&a, &[]).unwrap();
+        let Outcome::Conflicts(newer) = sync(&b, &choices).unwrap() else { panic!("the remote value changed") };
+        let done = sync(&b, &[(newer[0].clone(), Side::Remote)]).unwrap();
+        assert_eq!(done, Outcome::Synced { received: true, sent: true });
+        let merged = json!({"type": "ssh", "host": "a2", "port": 1, "key": {"secrets": [2]}, "new": true});
+        assert_eq!(read(&b, store), merged);
+        assert_eq!(sync(&a, &[]).unwrap(), Outcome::Synced { received: true, sent: false });
+        assert_eq!(read(&a, store), merged);
+    }
+
+    #[test]
+    fn a_change_survives_a_deletion() {
+        let Lab { a, b, _root } = lab();
+        std::fs::remove_dir_all(a.join("stores/x")).unwrap();
+        std::fs::remove_dir_all(a.join("stores/y")).unwrap();
+        sync(&a, &[]).unwrap();
+        write(&b, "stores/x/entry.json", &entry("renamed"));
+        assert_eq!(sync(&b, &[]).unwrap(), Outcome::Synced { received: true, sent: true });
+        sync(&a, &[]).unwrap();
+        for dir in [&a, &b] {
+            assert_eq!(read(dir, "stores/x/entry.json")["name"], "renamed");
+            assert!(dir.join("stores/x/store.json").exists() && !dir.join("stores/y").exists());
+        }
+    }
+
+    #[test]
+    fn does_not_write_an_unknown_format() {
+        let Lab { a, b, _root } = lab();
+        std::fs::write(a.join("vaultversion"), "26.0").unwrap();
+        Repo(&a).commit_local().unwrap();
+        Repo(&a).git(&["push", "-q"]).unwrap();
+        write(&b, "stores/x/entry.json", &entry("renamed"));
+        assert!(matches!(sync(&b, &[]), Err(SyncError::UnsupportedVersion(_))));
+    }
+}

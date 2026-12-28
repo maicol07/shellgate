@@ -13,6 +13,8 @@ use crate::{
 };
 
 const OLDEST_VERSION: u32 = 24;
+/// The newest format checked against XPipe itself.
+const NEWEST_WRITABLE: u32 = 25;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -34,6 +36,19 @@ pub fn vault_dir(chosen: Option<PathBuf>) -> Result<PathBuf, PathsError> {
         Some(dir) => Ok(dir),
         None => Ok(paths::home()?.join(".xpipe").join("storage")),
     }
+}
+
+/// The XPipe version that wrote the vault.
+pub fn version(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join("vaultversion")).ok()
+}
+
+fn major(version: &str) -> Option<u32> {
+    version.trim().split('.').next()?.parse().ok()
+}
+
+pub fn is_writable(version: &str) -> bool {
+    major(version).is_some_and(|v| (OLDEST_VERSION..=NEWEST_WRITABLE).contains(&v))
 }
 
 /// A read-only view of an XPipe vault.
