@@ -1,12 +1,14 @@
 use std::{
     collections::HashSet,
+    path::PathBuf,
     rc::Rc,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, Hsla, IntoElement, MouseButton, ParentElement, Render,
-    SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AsyncApp, Context, Hsla, IntoElement, MouseButton, ParentElement, Render, SharedString, Styled,
+    WeakEntity, Window, div, prelude::*, px, relative,
 };
 use gpui_winui::{
     AutoSuggestBox, Button, Expander, FontIcon, InfoBar, InfoBarSeverity, KeyboardAccelerator, ListView,
@@ -14,28 +16,48 @@ use gpui_winui::{
     TitleBarContentAlignment, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
-    theme::keys,
+    theme::{Color, keys},
 };
-use shellgate_core::{Catalog, Item, Kind, Workspace, open_in_terminal};
+use shellgate_core::{
+    Catalog, Conflict, Item, Kind, Outcome, Settings, Side, Workspace, open_in_terminal, remote_url, sync,
+};
 
-use crate::text;
+use crate::{details::Diagnosis, form::Form, settings::NewVault, text};
 
 const KINDS: [Kind; 7] =
     [Kind::Server, Kind::Container, Kind::Kubernetes, Kind::Aws, Kind::Shell, Kind::Local, Kind::Other];
 const ALL: &str = "all";
-const ROW_HEIGHT: f32 = 52.0;
+const SETTINGS: &str = "settings";
+const ROW_HEIGHT: f32 = 48.0;
 const RECENT: usize = 3;
 
+/// A question to answer before a synchronization can end.
+pub struct Question {
+    pub vault: PathBuf,
+    pub conflict: Conflict,
+    pub side: Side,
+}
+
 pub struct Hub {
+    pub settings: Settings,
+    pub catalog: Option<Arc<Catalog>>,
+    /// Addresses of the repositories of the active workspace.
+    pub remotes: Vec<String>,
     items: Rc<Vec<Item>>,
-    unreadable: usize,
     loading: bool,
-    error: Option<String>,
+    pub syncing: bool,
+    pub questions: Vec<Question>,
+    pub error: Option<String>,
     section: Option<Kind>,
+    in_settings: bool,
+    pub new_vault: NewVault,
+    pub form: Option<Form>,
+    pub diagnosis: Option<Diagnosis>,
+    pub deleting: Option<Item>,
     query: SharedString,
     /// Groups whose state differs from the default of their kind.
     toggled: HashSet<(Kind, String)>,
-    selected: Option<String>,
+    pub selected: Option<String>,
     pane_open: bool,
 }
 
@@ -47,36 +69,58 @@ struct Group {
 
 impl Hub {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let (settings, error) = match Settings::load() {
+            Ok(settings) => (settings, None),
+            Err(error) => (Settings::default(), Some(error.to_string())),
+        };
         let mut hub = Self {
+            settings,
+            catalog: None,
+            remotes: Vec::new(),
             items: Rc::default(),
-            unreadable: 0,
             loading: false,
-            error: None,
+            syncing: false,
+            questions: Vec::new(),
+            error,
             section: None,
+            in_settings: false,
+            new_vault: NewVault::default(),
+            form: None,
+            diagnosis: None,
+            deleting: None,
             query: "".into(),
             toggled: HashSet::new(),
             selected: None,
             pane_open: true,
         };
-        hub.reload(cx);
+        if hub.error.is_none() {
+            hub.reload(cx);
+            hub.sync(cx);
+        }
         hub
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
-        self.error = None;
         let load = cx.background_spawn(async {
-            let catalog =
-                Catalog::load(&Workspace::choose(None, None).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            Ok::<_, String>((catalog.items(), catalog.unreadable()))
+            let workspace = Workspace::choose(None, None).map_err(|e| e.to_string())?;
+            let remotes = workspace.vaults.iter().filter_map(|v| remote_url(v)).collect::<Vec<_>>();
+            let catalog = Catalog::load(&workspace).map_err(|e| e.to_string())?;
+            Ok::<_, String>((catalog.items(), Arc::new(catalog), remotes))
         });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
             let loaded = load.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.loading = false;
                 match loaded {
-                    Ok((items, unreadable)) => (hub.items, hub.unreadable) = (Rc::new(items), unreadable),
-                    Err(error) => hub.error = Some(error),
+                    Ok((items, catalog, remotes)) => {
+                        (hub.items, hub.catalog, hub.remotes) = (Rc::new(items), Some(catalog), remotes);
+                    }
+                    Err(error) => {
+                        // Never show the connections of another workspace.
+                        (hub.items, hub.catalog) = (Rc::default(), None);
+                        hub.error = Some(error);
+                    }
                 }
                 cx.notify();
             });
@@ -85,16 +129,94 @@ impl Hub {
         cx.notify();
     }
 
-    fn open(&mut self, item: &Item, cx: &mut Context<Self>) {
-        self.selected = Some(item.id.clone());
-        self.error = match &item.blocked {
-            Some(reason) => Some(text::blocked(reason)),
-            None => Workspace::choose(None, None)
-                .map_err(|e| e.to_string())
-                .and_then(|workspace| open_in_terminal(&workspace, item).map_err(|e| e.to_string()))
-                .err(),
+    /// Sends and receives the changes of all the vaults, with the answers given so far.
+    pub fn sync(&mut self, cx: &mut Context<Self>) {
+        let vaults = match std::env::var_os("SHELLGATE_VAULT") {
+            Some(_) => Vec::new(),
+            None => self.settings.active().vaults.clone(),
+        };
+        if vaults.is_empty() || self.syncing {
+            return;
+        }
+        self.syncing = true;
+        let answers: Vec<(PathBuf, (Conflict, Side))> =
+            self.questions.drain(..).map(|q| (q.vault, (q.conflict, q.side))).collect();
+        let work = cx.background_spawn(async move {
+            let mut questions = Vec::new();
+            let mut error = None;
+            for vault in vaults {
+                let choices: Vec<_> = answers.iter().filter(|(v, _)| *v == vault).map(|(_, c)| c.clone()).collect();
+                match sync(&vault, &choices) {
+                    Ok(Outcome::Synced { .. }) => {}
+                    Ok(Outcome::Conflicts(conflicts)) => {
+                        questions.extend(conflicts.into_iter().map(|conflict| Question {
+                            vault: vault.clone(),
+                            conflict,
+                            side: Side::Local,
+                        }))
+                    }
+                    Err(e) => error = Some(text::sync_error(&e)),
+                }
+            }
+            (questions, error)
+        });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let (questions, error) = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.syncing = false;
+                hub.questions = questions;
+                hub.error = error.or(hub.error.take());
+                hub.reload(cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Runs a change of the vault in the background, then shows and sends it.
+    pub fn change<E: ToString + Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&Catalog) -> Result<Option<String>, E> + Send + 'static,
+        explain: fn(&E) -> String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(catalog) = self.catalog.clone() else { return };
+        let work = cx.background_spawn(async move { work(&catalog) });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                match result {
+                    Ok(selected) => {
+                        (hub.form, hub.error, hub.selected) = (None, None, selected);
+                        hub.reload(cx);
+                        hub.sync(cx);
+                    }
+                    Err(error) => hub.error = Some(explain(&error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open(&mut self, item: &Item, cx: &mut Context<Self>) {
+        self.select(Some(item.id.clone()));
+        self.error = match (&item.blocked, &self.catalog) {
+            (Some(reason), _) => Some(text::blocked(reason)),
+            (None, Some(catalog)) => open_in_terminal(catalog.workspace(), item).map_err(|e| e.to_string()).err(),
+            (None, None) => None,
         };
         cx.notify();
+    }
+
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    fn select(&mut self, id: Option<String>) {
+        if self.selected != id {
+            (self.selected, self.form, self.diagnosis) = (id, None, None);
+        }
     }
 
     fn visible(&self) -> impl Iterator<Item = &Item> {
@@ -173,7 +295,6 @@ impl Hub {
         let (select, pane) = (cx.entity(), cx.entity());
         NavigationView::new("navigation")
             .back_button_visible(NavigationViewBackButtonVisible::Collapsed)
-            .settings_visible(false)
             .pane_toggle_button_visible(false)
             .open_pane_length(260.0)
             .pane_open(self.pane_open)
@@ -184,12 +305,20 @@ impl Hub {
                 })
             })
             .menu_items(menu)
-            .selected(Some(self.section.map_or(ALL.to_string(), |k| format!("{k:?}"))))
+            // The one of the library is always in English.
+            .settings_visible(false)
+            .footer_menu_items([NavigationViewItem::new(SETTINGS, "Impostazioni").icon(glyphs::SETTINGS)])
+            .selected(Some(if self.in_settings {
+                SETTINGS.to_string()
+            } else {
+                self.section.map_or(ALL.to_string(), |k| format!("{k:?}"))
+            }))
             .on_selection_changed(move |event, _, cx| {
                 let kind = KINDS.into_iter().find(|k| format!("{k:?}") == event.selected_key.as_ref());
                 select.update(cx, |hub, cx| {
                     hub.section = kind;
-                    hub.selected = None;
+                    hub.in_settings = event.selected_key.as_ref() == SETTINGS;
+                    hub.select(None);
                     hub.toggled.clear();
                     cx.notify();
                 })
@@ -202,42 +331,42 @@ impl Hub {
         let count = groups.len();
         let recent = self.recent();
         let title = self.section.map_or("Connessioni", text::kind);
-        let mut page = div().w_full().flex().flex_col().gap(px(8.0)).p(px(24.0)).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pb(px(8.0))
-                .child(div().text_size(px(28.0)).child(title))
-                .child(
-                    Button::new("reload")
-                        .subtle()
-                        .accessibility_label("Ricarica il vault")
-                        .content(FontIcon::new(glyphs::REFRESH).font_size(16.0).into_any_element())
-                        .on_click(cx.listener(|hub, _, _, cx| hub.reload(cx))),
-                ),
-        );
-        if let Some(error) = &self.error {
-            let hub = cx.entity();
-            page = page.child(
-                InfoBar::new("error")
-                    .severity(InfoBarSeverity::Error)
-                    .title("Operazione non riuscita")
-                    .message(error.clone())
-                    .open(true)
-                    .on_close(move |_, cx| {
-                        hub.update(cx, |hub, cx| {
-                            hub.error = None;
-                            cx.notify();
-                        })
-                    }),
-            );
+        let has_vaults = !self.settings.active().vaults.is_empty();
+        let mut actions = div().flex().items_center().gap(px(4.0));
+        if self.syncing {
+            actions = actions
+                .child(ProgressRing::new("syncing").size(px(16.0)))
+                .child(div().px(px(4.0)).text_color(colors.secondary).child("Sincronizzazione"));
         }
-        if self.unreadable > 0 {
+        if has_vaults {
+            actions = actions.child(icon_button("new", glyphs::ADD, "Nuova connessione SSH").on_click(cx.listener(
+                |hub, _, _, cx| {
+                    hub.select(None);
+                    hub.form = hub.catalog.as_ref().and_then(|c| Form::new(c));
+                    cx.notify();
+                },
+            )));
+        }
+        let (glyph, label) =
+            if has_vaults { (glyphs::SYNC, "Sincronizza") } else { (glyphs::REFRESH, "Ricarica il vault") };
+        actions = actions.child(icon_button("reload", glyph, label).disabled(self.syncing).on_click(cx.listener(
+            |hub, _, _, cx| {
+                hub.error = None;
+                hub.reload(cx);
+                hub.sync(cx);
+            },
+        )));
+        let mut page = page(title, Some(actions));
+        // The form shows its own errors.
+        if self.form.is_none() {
+            page = page.children(self.error_bar(cx));
+        }
+        let unreadable = self.catalog.as_ref().map_or(0, |c| c.unreadable());
+        if unreadable > 0 {
             page = page.child(
                 InfoBar::new("unreadable")
                     .severity(InfoBarSeverity::Warning)
-                    .title(format!("{} voci non leggibili", self.unreadable))
+                    .title(format!("{unreadable} voci non leggibili"))
                     .message("Appartengono a un altro utente o ruolo del vault, oppure sono danneggiate.")
                     .closable(false)
                     .open(true),
@@ -259,6 +388,23 @@ impl Hub {
                 page.child(div().text_color(colors.secondary).child("Nessuna connessione corrisponde alla ricerca."));
         }
         page.children(groups.into_iter().map(|g| self.group(g, count, colors, cx))).into_any_element()
+    }
+
+    pub fn error_bar(&self, cx: &mut Context<Self>) -> Option<InfoBar> {
+        let hub = cx.entity();
+        self.error.as_ref().map(|error| {
+            InfoBar::new("error")
+                .severity(InfoBarSeverity::Error)
+                .title("Operazione non riuscita")
+                .message(error.clone())
+                .open(true)
+                .on_close(move |_, cx| {
+                    hub.update(cx, |hub, cx| {
+                        hub.error = None;
+                        cx.notify();
+                    })
+                })
+        })
     }
 
     fn recent(&self) -> Vec<Item> {
@@ -346,7 +492,7 @@ impl Hub {
         .on_selection_changed(move |event, _, cx| {
             let id = event.selected.first().map(|i| chosen[*i].id.clone());
             hub.update(cx, |hub, cx| {
-                hub.selected = id;
+                hub.select(id);
                 cx.notify();
             })
         })
@@ -361,69 +507,21 @@ impl Hub {
             }))
             .child(list)
     }
-
-    fn details(&self, item: Item, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut pane = div()
-            .w(px(320.0))
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(colors.stroke)
-            .p(px(24.0))
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(two_lines(item.name.clone(), text::kind(item.kind).to_string(), colors).text_size(px(20.0)));
-        if let Some(reason) = &item.blocked {
-            pane = pane.child(
-                InfoBar::new("blocked")
-                    .severity(InfoBarSeverity::Informational)
-                    .message(text::blocked(reason))
-                    .closable(false)
-                    .open(true),
-            );
-        }
-        let command = format!("shellgate exec {}", item.id);
-        pane = pane.child(gates(&item, colors)).children(field("Indirizzo", &item.detail, colors)).children(field(
-            "Tag",
-            &item.tags.join(", "),
-            colors,
-        ));
-        pane = pane
-            .children(field("Ultimo uso", &used(&item), colors))
-            .children(item.notes.as_ref().and_then(|n| field("Note", n, colors)));
-        let blocked = item.blocked.is_some();
-        let open = Button::new("open")
-            .accent()
-            .stretch(true)
-            .disabled(blocked)
-            .content("Apri terminale")
-            .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, cx)));
-        let copy = Button::new("copy")
-            .stretch(true)
-            .disabled(blocked)
-            .content("Copia comando")
-            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
-        // A stretched button also fills its parent's height, so each one gets its own.
-        pane.child(div().flex_none().child(open)).child(div().flex_none().child(copy))
-    }
 }
 
 impl Render for Hub {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
-        let selected = self.selected.as_ref().and_then(|id| self.items.iter().find(|i| &i.id == id)).cloned();
+        let (id, page) = match self.in_settings {
+            true => ("settings", self.settings_page(colors, cx).into_any_element()),
+            false => ("list", self.list(colors, cx)),
+        };
         let content = div()
             .size_full()
             .flex()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .child(ScrollViewer::new("list").size_full().child(self.list(colors, cx))),
-            )
-            .children(selected.map(|item| self.details(item, colors, cx)))
+            .child(div().flex_1().min_w(px(0.0)).h_full().child(ScrollViewer::new(id).size_full().child(page)))
+            .children(self.side_pane(colors, cx))
+            .children(self.dialogs(colors, cx))
             .into_any_element();
         div()
             .size_full()
@@ -437,10 +535,13 @@ impl Render for Hub {
 }
 
 #[derive(Clone, Copy)]
-struct Colors {
-    primary: Hsla,
-    secondary: Hsla,
-    stroke: Hsla,
+pub struct Colors {
+    pub primary: Hsla,
+    pub secondary: Hsla,
+    pub stroke: Hsla,
+    pub card: Hsla,
+    pub success: Color,
+    pub critical: Color,
 }
 
 impl Colors {
@@ -450,6 +551,9 @@ impl Colors {
             primary: hsla(theme.color(keys::TEXT_FILL_COLOR_PRIMARY)),
             secondary: hsla(theme.color(keys::TEXT_FILL_COLOR_SECONDARY)),
             stroke: hsla(theme.color(keys::CARD_STROKE_COLOR_DEFAULT)),
+            card: hsla(theme.color(keys::CARD_BACKGROUND_FILL_COLOR_DEFAULT)),
+            success: theme.color(keys::SYSTEM_FILL_COLOR_SUCCESS),
+            critical: theme.color(keys::SYSTEM_FILL_COLOR_CRITICAL),
         }
     }
 }
@@ -460,13 +564,14 @@ fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> Any
     let detail = if item.detail.is_empty() { item.path.join(" › ") } else { item.detail.clone() };
     let mut row = div()
         .w_full()
-        .h(px(ROW_HEIGHT - 4.0))
+        .h(px(ROW_HEIGHT))
         .flex()
         .items_center()
         .gap(px(12.0))
         .child(FontIcon::new(glyph(item.kind)).font_size(16.0))
         .child(two_lines(item.name.clone(), detail, colors))
         .child(div().flex_1())
+        .children(item.production.then(|| production(colors)))
         .children(item.tags.iter().map(|t| div().text_size(px(12.0)).text_color(colors.secondary).child(t.clone())))
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             if event.click_count == 2 {
@@ -486,38 +591,45 @@ fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> Any
     row.into_any_element()
 }
 
-/// The systems crossed on the way, in order.
-fn gates(item: &Item, colors: Colors) -> impl IntoElement + use<> {
-    let last = item.path.len() - 1;
-    div().flex().flex_col().children(
-        std::iter::once("Questo PC".to_string()).chain(item.path.iter().cloned()).enumerate().map(move |(i, name)| {
-            div()
-                .flex()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .w(px(12.0))
-                        .child(div().size(px(10.0)).mt(px(5.0)).rounded_full().border_2().border_color(colors.primary))
-                        .children((i <= last).then(|| div().w(px(1.0)).h(px(18.0)).bg(colors.secondary))),
-                )
-                .child(div().min_w(px(0.0)).truncate().child(name))
-        }),
+pub fn page(title: &'static str, actions: Option<gpui::Div>) -> gpui::Div {
+    div().w_full().flex().flex_col().gap(px(8.0)).p(px(24.0)).child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pb(px(8.0))
+            .child(div().text_size(px(28.0)).child(title))
+            .children(actions),
     )
 }
 
-fn two_lines(first: String, second: String, colors: Colors) -> gpui::Div {
+pub fn icon_button(id: &'static str, glyph: Glyph, label: &'static str) -> Button {
+    Button::new(id).subtle().accessibility_label(label).content(FontIcon::new(glyph).font_size(16.0).into_any_element())
+}
+
+pub fn production(colors: Colors) -> gpui::Div {
+    div()
+        .flex_none()
+        .px(px(8.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(hsla(colors.critical))
+        .text_color(hsla(colors.critical))
+        .text_size(px(12.0))
+        .child("Produzione")
+}
+
+pub fn two_lines(first: String, second: String, colors: Colors) -> gpui::Div {
     div()
         .flex()
         .flex_col()
         .min_w(px(0.0))
+        .line_height(relative(1.4))
         .child(div().truncate().child(first))
         .child(div().truncate().text_size(px(12.0)).text_color(colors.secondary).child(second))
 }
 
-fn field(label: &'static str, value: &str, colors: Colors) -> Option<gpui::Div> {
+pub fn field(label: &'static str, value: &str, colors: Colors) -> Option<gpui::Div> {
     (!value.is_empty()).then(|| {
         div()
             .flex()
@@ -527,7 +639,7 @@ fn field(label: &'static str, value: &str, colors: Colors) -> Option<gpui::Div> 
     })
 }
 
-fn used(item: &Item) -> String {
+pub fn used(item: &Item) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     item.last_used.map(|t| text::ago(now.saturating_sub(t))).unwrap_or_default()
 }
