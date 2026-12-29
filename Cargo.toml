@@ -12,13 +12,13 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
-# Version 0.1.0 with animated children in `NavigationView`. All of them, or there would be two of each type.
+# Version 0.1.0 with sliding items in `NavigationView` and `TitleBar::height`. All of them, or there would be two of each type.
 [patch.crates-io]
-gpui-winui = { git = "https://github.com/maicol07/gpui-winui", rev = "f319c87da097e8e013b6ff3d4d8143d4a71b8f16" }
-gpui-winui-controls = { git = "https://github.com/maicol07/gpui-winui", rev = "f319c87da097e8e013b6ff3d4d8143d4a71b8f16" }
-gpui-winui-core = { git = "https://github.com/maicol07/gpui-winui", rev = "f319c87da097e8e013b6ff3d4d8143d4a71b8f16" }
-gpui-winui-icons = { git = "https://github.com/maicol07/gpui-winui", rev = "f319c87da097e8e013b6ff3d4d8143d4a71b8f16" }
-gpui-winui-theme = { git = "https://github.com/maicol07/gpui-winui", rev = "f319c87da097e8e013b6ff3d4d8143d4a71b8f16" }
+gpui-winui = { git = "https://github.com/maicol07/gpui-winui", rev = "17568e9409c47deeff9c93919de8a64480781c39" }
+gpui-winui-controls = { git = "https://github.com/maicol07/gpui-winui", rev = "17568e9409c47deeff9c93919de8a64480781c39" }
+gpui-winui-core = { git = "https://github.com/maicol07/gpui-winui", rev = "17568e9409c47deeff9c93919de8a64480781c39" }
+gpui-winui-icons = { git = "https://github.com/maicol07/gpui-winui", rev = "17568e9409c47deeff9c93919de8a64480781c39" }
+gpui-winui-theme = { git = "https://github.com/maicol07/gpui-winui", rev = "17568e9409c47deeff9c93919de8a64480781c39" }
 
 # Unoptimized GPUI is too slow to judge motion.
 [profile.dev.package."*"]
