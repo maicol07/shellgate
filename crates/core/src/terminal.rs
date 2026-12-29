@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    askpass,
+    askpass, bridge,
     catalog::{Catalog, Item, ResolveError},
     hop::{Hop, Route},
     paths::PathsError,
@@ -83,6 +83,12 @@ fn local(catalog: &Catalog, argv: Vec<String>) -> Result<Command, TerminalError>
     if program != "ssh" {
         let mut command = Command::new(program);
         command.args(arguments);
+        // As another user, the socket would not be readable.
+        if let ("wsl.exe", [_, distribution, option, ..]) = (program.as_str(), arguments)
+            && option != "-u"
+        {
+            bridge::prepare(&mut command, distribution);
+        }
         return Ok(command);
     }
     let mut command = Command::new(system_ssh().unwrap_or_else(|| program.clone()));

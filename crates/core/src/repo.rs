@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    bridge,
     catalog::{Catalog, Item, Kind},
     edit::EditError,
     files::{Files, FilesError},
@@ -260,6 +261,9 @@ fn command(distribution: Option<&str>, argv: &[&str], tty: bool) -> Command {
     let argv = Route { hops: hop.into_iter().collect(), ..Default::default() }.run_command(&argv, tty);
     let mut command = Command::new(&argv[0]);
     command.args(&argv[1..]).env("WSL_UTF8", "1");
+    if let Some(distribution) = distribution {
+        bridge::prepare(&mut command, distribution);
+    }
     command
 }
 

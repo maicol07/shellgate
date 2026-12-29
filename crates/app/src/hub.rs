@@ -93,6 +93,8 @@ pub struct Hub {
     pub ides: Vec<Ide>,
     /// The WSL distributions of this PC.
     pub distributions: Vec<String>,
+    /// Whether the agent of a distribution is being changed.
+    pub bridging: bool,
     /// The sources asked since the program started, by id.
     pub live: HashMap<String, Source>,
     pub confirming: Option<Request>,
@@ -146,6 +148,7 @@ impl Hub {
             running: None,
             ides: ides(),
             distributions: Vec::new(),
+            bridging: false,
             live: HashMap::new(),
             confirming: None,
             acting: None,

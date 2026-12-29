@@ -39,6 +39,8 @@ pub struct Settings {
     pub editor: Option<String>,
     /// The WSL distribution where projects are cloned; `None` is Windows.
     pub distribution: Option<String>,
+    /// The socket of the SSH agent in each WSL distribution that has it. See [`crate::bridge_agent`].
+    pub bridges: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +91,7 @@ impl Default for Settings {
             language: Language::default(),
             editor: None,
             distribution: None,
+            bridges: BTreeMap::new(),
         }
     }
 }

@@ -6,7 +6,9 @@ use gpui::{
     App, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_winui::{Button, ComboBox, SystemBackdrop, TextBox, ToggleSwitch, WinUiRoot};
-use shellgate_core::{Language, Settings, Workspace, clone, editors, remote_url, running_agents, xpipe_dir};
+use shellgate_core::{
+    Language, Settings, Workspace, bridge_agent, clone, editors, remote_url, running_agents, unbridge_agent, xpipe_dir,
+};
 
 use crate::{
     hub::{Colors, Hub, page, two_lines},
@@ -130,6 +132,7 @@ impl Hub {
             .child(section(tr!("SSH agent")))
             .child(card(two_lines(tr!("Agent of the workspace"), agents_found(&agents), colors), agent, colors))
             .children(identities)
+            .children(self.bridges(colors, cx))
             .child(section(tr!("Files")))
             .child(card(two_lines(tr!("Editor"), tr!("For the files of other systems"), colors), editor, colors))
             .child(section(tr!("Projects")))
@@ -145,6 +148,52 @@ impl Hub {
                 colors,
             ))
             .child(card(two_lines("Mica Alt", tr!("Stronger window tint"), colors), mica, colors))
+    }
+
+    /// A switch for each WSL distribution that can use the agent of Windows.
+    fn bridges(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<gpui::Div> {
+        let row = |distribution: &String| {
+            let (hub, chosen) = (cx.entity(), distribution.clone());
+            let on = self.settings.bridges.get(distribution);
+            let label = tr!("Agent in %{name}", name = distribution);
+            let detail = match on {
+                Some(socket) => tr!("In the shells of Shellgate. Elsewhere: SSH_AUTH_SOCK=%{socket}", socket = socket),
+                None => tr!("WSL uses the agent of Windows, through a systemd service"),
+            };
+            let switch = ToggleSwitch::new(SharedString::from(format!("bridge/{distribution}")))
+                .accessibility_label(label.clone())
+                .is_on(on.is_some())
+                .on_content(tr!("On"))
+                .off_content(tr!("Off"))
+                .disabled(self.bridging)
+                .on_change(move |on, _, cx| hub.update(cx, |hub, cx| hub.bridge(chosen.clone(), on, cx)));
+            card(two_lines(label, detail, colors), switch, colors)
+        };
+        self.distributions.iter().map(row).collect()
+    }
+
+    fn bridge(&mut self, distribution: String, on: bool, cx: &mut Context<Self>) {
+        self.bridging = true;
+        let work = cx.background_spawn(async move {
+            let done = match on {
+                true => bridge_agent(&distribution).map(drop),
+                false => unbridge_agent(&distribution),
+            };
+            (done, Settings::load())
+        });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let (done, settings) = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.bridging = false;
+                if let Ok(settings) = settings {
+                    hub.settings.bridges = settings.bridges;
+                }
+                hub.error = done.err().map(|e| text::bridge_error(&e));
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn new_vault(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {

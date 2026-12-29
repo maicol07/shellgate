@@ -2,8 +2,8 @@
 
 use gpui::SharedString;
 use shellgate_core::{
-    Action, AskError, Difference, EditError, Failure, FilesError, IconError, Kind, LiveError, Reason, RepoError,
-    ResolveError, SyncError, TunnelError,
+    Action, AskError, BridgeError, Difference, EditError, Failure, FilesError, IconError, Kind, LiveError, Reason,
+    RepoError, ResolveError, SyncError, TunnelError,
 };
 
 pub fn kind(kind: Kind) -> SharedString {
@@ -177,6 +177,16 @@ pub fn icon_error(error: &IconError) -> SharedString {
         IconError::Timeout => tr!("No answer in time."),
         IconError::Edit(error) => edit_error(error),
         IconError::Failed(_) => error.to_string().into(),
+    }
+}
+
+pub fn bridge_error(error: &BridgeError) -> SharedString {
+    match error {
+        BridgeError::NoSystemd(name) => {
+            tr!("%{name} does not use systemd, which has to listen for the agent.", name = name)
+        }
+        BridgeError::Timeout => tr!("No answer in time."),
+        _ => error.to_string().into(),
     }
 }
 

@@ -1,6 +1,7 @@
 //! Vault access, connection paths and process launching. No UI code.
 
 mod askpass;
+mod bridge;
 mod catalog;
 mod cleanup;
 mod crypto;
@@ -29,6 +30,7 @@ mod vault;
 mod workspace;
 
 pub use askpass::{Answer, AskpassError, VARIABLE as ASKPASS_VARIABLE, answer as askpass};
+pub use bridge::{BridgeError, bridge_agent, relay_agent, unbridge_agent};
 pub use catalog::{Catalog, Item, Kind, LookupError, Named, ResolveError, State};
 pub use cleanup::{Stale, Why};
 pub use diagnose::{Failure, Reason, Step, check, steps};

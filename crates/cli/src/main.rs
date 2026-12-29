@@ -13,9 +13,9 @@ use clap::{Parser, Subcommand};
 use shellgate_core::{
     ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
     Item, KEYRING, Location, Log, Named, Outcome, Progress, Project, Reply, RepoError, Repository, Settings, Side,
-    Stale, Tunnel, Why, Workspace, ask_all, askpass, check, clone, compare, copy_dir, copy_file, declared_ports,
-    forget_password, ides, launch, link_folder, open_in_terminal, origins, page, refresh, repository_icon, run_here,
-    site_icon, steps, store_password, sync, visible, web_page,
+    Stale, Tunnel, Why, Workspace, ask_all, askpass, bridge_agent, check, clone, compare, copy_dir, copy_file,
+    declared_ports, forget_password, ides, launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent,
+    repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
 /// Opens shells on remote and nested systems.
@@ -150,6 +150,16 @@ enum Action {
         #[arg(long, conflicts_with = "site")]
         clear: bool,
     },
+    /// Use the SSH agent of Windows inside WSL. Without a distribution, list those that have it
+    WslAgent {
+        distribution: Option<String>,
+        /// Go back to how it was. Without a distribution, in all of them
+        #[arg(long)]
+        remove: bool,
+    },
+    /// What WSL starts for each request
+    #[command(hide = true)]
+    AgentRelay,
     /// List the files of a directory
     Dir {
         /// `connection:/path`, or a path of this PC
@@ -304,6 +314,11 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
+    match cli.command {
+        Action::AgentRelay => return Ok(relay_agent().map(|()| ExitCode::SUCCESS)?),
+        Action::WslAgent { distribution, remove } => return wsl_agent(distribution, remove),
+        _ => {}
+    }
     if let Action::Workspace { action } = cli.command {
         return workspaces(action).map(|()| ExitCode::SUCCESS);
     }
@@ -458,7 +473,9 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             }
         }
         Action::Password { identity, op, clear } => set_password(&catalog, &identity, op, clear)?,
-        Action::Workspace { .. } | Action::Sync { .. } => unreachable!("handled before the vault is read"),
+        Action::Workspace { .. } | Action::Sync { .. } | Action::WslAgent { .. } | Action::AgentRelay => {
+            unreachable!("handled before the vault is read")
+        }
         Action::SshConfig => {
             let file = catalog.export_hosts()?;
             println!(
@@ -494,6 +511,23 @@ fn tunnel(catalog: &Catalog, id: &str, port: u16, local: Option<u16>, browse: bo
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
     Err("the connection ended".into())
+}
+
+fn wsl_agent(distribution: Option<String>, remove: bool) -> Result<ExitCode, Box<dyn Error>> {
+    let bridges = Settings::load()?.bridges;
+    match (distribution, remove) {
+        (Some(distribution), false) => {
+            let socket = bridge_agent(&distribution)?;
+            println!(
+                "The shells that Shellgate opens in {distribution} use the agent of Windows. For the others, add this \
+                 to the profile of the shell:\n\nexport SSH_AUTH_SOCK={socket}"
+            );
+        }
+        (Some(distribution), true) => unbridge_agent(&distribution)?,
+        (None, true) => bridges.keys().try_for_each(|d| unbridge_agent(d))?,
+        (None, false) => bridges.iter().for_each(|(d, socket)| println!("{d}  {socket}")),
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn each(catalog: &Catalog, names: &[String], yes: bool, line: &str) -> Result<ExitCode, Box<dyn Error>> {
