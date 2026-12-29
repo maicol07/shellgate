@@ -3,15 +3,19 @@ use std::{
     io::{BufRead, BufReader, IsTerminal, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use clap::{Parser, Subcommand};
 use shellgate_core::{
     ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
-    Item, KEYRING, Location, Log, Named, Outcome, Progress, Project, RepoError, Repository, Settings, Side, Stale,
-    Tunnel, Why, Workspace, askpass, check, clone, compare, copy_dir, copy_file, declared_ports, forget_password, ides,
-    launch, link_folder, open_in_terminal, origins, page, refresh, run_here, steps, store_password, sync, visible,
+    Item, KEYRING, Location, Log, Named, Outcome, Progress, Project, Reply, RepoError, Repository, Settings, Side,
+    Stale, Tunnel, Why, Workspace, ask_all, askpass, check, clone, compare, copy_dir, copy_file, declared_ports,
+    forget_password, ides, launch, link_folder, open_in_terminal, origins, page, refresh, repository_icon, run_here,
+    site_icon, steps, store_password, sync, visible, web_page,
 };
 
 /// Opens shells on remote and nested systems.
@@ -118,6 +122,33 @@ enum Action {
         /// Wait for Enter at the end
         #[arg(long)]
         wait: bool,
+    },
+    /// Run a line of shell on several connections at once, and show the answers one after the other
+    Each {
+        /// Names, parts of the names, or ids
+        #[arg(required = true)]
+        connections: Vec<String>,
+        /// Confirm on production systems
+        #[arg(long)]
+        yes: bool,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Open the terminal, the IDE and the saved ports of a connection together, until Ctrl+C
+    Env {
+        /// Name, part of the name, or id
+        connection: String,
+    },
+    /// Choose the icon of a connection
+    Icon {
+        /// Name, part of the name, or id
+        connection: String,
+        /// A site that has the icon, instead of the linked repository
+        #[arg(long)]
+        site: Option<String>,
+        /// Go back to the usual icon
+        #[arg(long, conflicts_with = "site")]
+        clear: bool,
     },
     /// List the files of a directory
     Dir {
@@ -342,6 +373,19 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
                 println!("{}  {} ({})", script.id, visible(&script.name), visible(shell));
             }
         }
+        Action::Each { connections, yes, command } => return each(&catalog, &connections, yes, &command.join(" ")),
+        Action::Env { connection } => environment(&workspace, &catalog, &catalog.find(&connection)?)?,
+        Action::Icon { connection, site, clear } => {
+            let id = catalog.find(&connection)?.id;
+            match (site, catalog.repository(&id)) {
+                _ if clear => catalog.set_icon(&id, None)?,
+                (Some(site), _) => catalog.set_icon(&id, Some(&site_icon(&site)?))?,
+                (None, Some((repository, _))) => {
+                    catalog.set_icon(&catalog.repository_owner(&id), Some(&repository_icon(repository)?))?;
+                }
+                (None, None) => return Err("it has no repository: add --site".into()),
+            }
+        }
         Action::Dir { path, sudo } => {
             let (files, path, _) = place(&Arc::new(catalog), &path, sudo)?;
             let listing = files.list(&path)?;
@@ -450,6 +494,60 @@ fn tunnel(catalog: &Catalog, id: &str, port: u16, local: Option<u16>, browse: bo
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
     Err("the connection ended".into())
+}
+
+fn each(catalog: &Catalog, names: &[String], yes: bool, line: &str) -> Result<ExitCode, Box<dyn Error>> {
+    let items = names.iter().map(|n| catalog.find(n)).collect::<Result<Vec<_>, _>>()?;
+    let production: Vec<&str> = items.iter().filter(|i| i.production).map(|i| i.name.as_str()).collect();
+    if !yes && !production.is_empty() {
+        return Err(format!("production systems: {}. Add --yes to confirm", production.join(", ")).into());
+    }
+    let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+    let failed = AtomicBool::new(false);
+    ask_all(catalog, &ids, line, |index, reply| {
+        let (end, text) = match reply {
+            Ok(Reply { code: Some(0), text }) => (String::new(), text),
+            Ok(Reply { code, text }) => (code.map_or("  [stopped]".into(), |c| format!("  [code {c}]")), text),
+            Err(error) => ("  [failed]".into(), error.to_string()),
+        };
+        if !end.is_empty() {
+            failed.store(true, Ordering::Relaxed);
+        }
+        // Only one call, so that the answers do not mix.
+        println!("── {}{end}\n{}\n", visible(&items[index].name), visible(text.trim_end()));
+    });
+    Ok(if failed.into_inner() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+fn environment(workspace: &Workspace, catalog: &Catalog, item: &Item) -> Result<(), Box<dyn Error>> {
+    catalog.route(&item.id)?;
+    open_in_terminal(workspace, item, &Entrance::default())?;
+    if catalog.repository(&item.id).is_some() {
+        let project = project(catalog, &item.id)?;
+        match project.find()? {
+            Some(clone) => open_in_ide(&project, &clone, None)?,
+            None => println!("this PC has no clone of the repository"),
+        }
+    }
+    let mut tunnels = Vec::new();
+    for port in catalog.ports(&item.id) {
+        match Tunnel::open(catalog, &item.id, port.number, None) {
+            Ok(tunnel) => {
+                println!("port {} on localhost:{}", port.number, tunnel.local);
+                if let Some(page) = web_page(port.number, tunnel.local) {
+                    std::process::Command::new("explorer.exe").arg(page).spawn()?;
+                }
+                tunnels.push(tunnel);
+            }
+            Err(error) => println!("port {}: {}", port.number, visible(&error.to_string())),
+        }
+    }
+    tunnels.retain(|t| !t.is_direct());
+    while !tunnels.is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        tunnels.retain_mut(|t| t.is_open());
+    }
+    Ok(())
 }
 
 /// Runs a script here, and gives its exit code.

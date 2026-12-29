@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::{
     crypto::{KeyError, VaultKey},
+    icon,
     paths::PathsError,
     repo::{self, Repository},
     store::Store,
@@ -61,6 +62,8 @@ pub struct Vault {
     pub repositories: BTreeMap<String, Repository>,
     /// See [`tunnel::saved`].
     pub ports: BTreeMap<String, BTreeSet<u16>>,
+    /// See [`icon::load`].
+    pub icons: BTreeMap<String, Option<icon::Png>>,
 }
 
 pub struct Entry {
@@ -116,6 +119,7 @@ impl Vault {
             key,
             repositories: repo::links(dir),
             ports: tunnel::saved(dir),
+            icons: icon::load(dir),
         };
         for (id, path) in children(&dir.join("categories"))? {
             if let Some(category) = read::<CategoryFile>(&vault.key, &path.join("category.json")) {

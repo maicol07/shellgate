@@ -21,6 +21,11 @@ pub struct Script {
 }
 
 impl Script {
+    /// What the user has just typed.
+    pub(crate) fn line(text: &str) -> Self {
+        Self { id: String::new(), name: String::new(), text: text.into(), shell: None }
+    }
+
     /// Changes with the text or the shell, so that an approval is only for what the user has seen.
     pub fn digest(&self) -> String {
         let content = format!("{}\0{}", self.shell.as_deref().unwrap_or_default(), self.text);

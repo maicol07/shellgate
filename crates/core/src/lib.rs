@@ -8,9 +8,11 @@ mod diagnose;
 mod edit;
 mod files;
 mod hop;
+mod icon;
 mod ide;
 mod json;
 mod live;
+mod many;
 mod operate;
 mod password;
 mod paths;
@@ -36,8 +38,10 @@ pub use files::{
     pick,
 };
 pub use hop::{Hop, Route};
+pub use icon::{IconError, Png, repository_icon, site_icon};
 pub use ide::{Ide, ides};
 pub use live::{LiveError, refresh};
+pub use many::{AskError, Reply, ask_all};
 pub use operate::{Action, LOG_LINES, Log};
 pub use password::{KEYRING, PasswordError, forget as forget_password, store as store_password};
 pub use paths::PathsError;
@@ -48,6 +52,6 @@ pub use repo::{
 pub use script::{Entrance, Script, visible};
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, remote_url, sync};
 pub use terminal::{TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal};
-pub use tunnel::{Port, Tunnel, TunnelError, declared_ports, page};
+pub use tunnel::{Port, Tunnel, TunnelError, declared_ports, page, web_page};
 pub use vault::{Vault, VaultError};
 pub use workspace::{Language, Settings, Workspace, WorkspaceError, running_agents, xpipe_dir};

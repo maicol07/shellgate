@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::{Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::Path,
     process::{Child, Stdio},
@@ -184,6 +185,20 @@ impl Tunnel {
 pub fn page(port: u16, local: u16) -> String {
     let scheme = if port % 1000 == 443 { "https" } else { "http" };
     format!("{scheme}://localhost:{local}")
+}
+
+/// The address to open in a browser, if a site answers at the port `local` of this PC.
+pub fn web_page(port: u16, local: u16) -> Option<String> {
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, local)), TOUCH).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    stream.write_all(b"HEAD / HTTP/1.0\r\nHost: localhost\r\n\r\n").ok()?;
+    let mut start = [0; 5];
+    stream.read_exact(&mut start).ok()?;
+    // The first byte is how TLS refuses a request that is not encrypted.
+    match start {
+        [0x15, ..] => Some(format!("https://localhost:{local}")),
+        _ => (&start == b"HTTP/").then(|| page(port, local)),
+    }
 }
 
 #[cfg(windows)]
@@ -445,6 +460,25 @@ mod tests {
         assert!(command.ends_with("port-forward --address 127.0.0.1 pod/p 8080:80"), "{command}");
         assert_eq!(listening_port("x\r\nForwarding from 127.0.0.1:4321 -> 80\r\n"), Some(4321));
         assert_eq!(listening_port("Forwarding from 127.0.0.1:43"), None);
+    }
+
+    #[test]
+    fn tells_sites_from_other_services() {
+        let answer = |bytes: &'static [u8]| {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let local = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let mut stream = listener.accept().unwrap().0;
+                let _ = stream.read(&mut [0; 64]);
+                stream.write_all(bytes).unwrap();
+            });
+            let page = web_page(80, local).map(|p| p.replace(&local.to_string(), "N"));
+            server.join().unwrap();
+            page
+        };
+        assert_eq!(answer(b"HTTP/1.0 200 OK\r\n").as_deref(), Some("http://localhost:N"));
+        assert_eq!(answer(b"\x15\x03\x01\x00\x02\x02\x46").as_deref(), Some("https://localhost:N"));
+        assert_eq!((answer(b"SSH-2.0-x\r\n"), answer(b"")), (None, None));
     }
 
     #[test]

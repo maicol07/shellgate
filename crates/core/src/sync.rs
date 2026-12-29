@@ -70,7 +70,8 @@ impl Conflict {
             None | Some(Value::Null) => Some(String::new()),
             Some(Value::String(s)) => Some(s.clone()),
             Some(v) if v.to_string().contains("\"secrets\"") => None,
-            Some(v) => Some(v.to_string()),
+            // Such as the image of an icon.
+            Some(v) => Some(v.to_string().chars().take(200).collect()),
         }
     }
 }

@@ -102,7 +102,7 @@ impl Place {
     }
 
     /// An id for what is not in the vault.
-    fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         let source = self.source();
         match self {
             Self::Instance { instance, .. } => format!("{source}/instance/{instance}"),
@@ -557,8 +557,14 @@ impl Catalog {
         if let Some(repository) = linked(id) {
             return Some((repository, None));
         }
+        let owner = self.owner(id)?;
+        Some((linked(&owner.id())?, Some(self.place_name(&owner))))
+    }
+
+    /// The Compose project of a container, or the service of a task.
+    pub(crate) fn owner(&self, id: &str) -> Option<Place> {
         let place = self.place(id)?;
-        let owner = match &place {
+        Some(match &place {
             Place::Container { source, .. } => {
                 let project = &self.container(&place)?.project;
                 Place::Project { source: source.clone(), name: project.clone() }
@@ -569,8 +575,7 @@ impl Catalog {
                 Place::Service { source: source.clone(), name: service.name.clone() }
             }
             _ => return None,
-        };
-        Some((linked(&owner.id())?, Some(self.place_name(&owner))))
+        })
     }
 
     /// Links a connection to a repository on every device, or removes the link.
