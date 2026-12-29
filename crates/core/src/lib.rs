@@ -28,6 +28,7 @@ mod ssh_config;
 mod store;
 mod sync;
 mod terminal;
+mod tree;
 mod tunnel;
 mod vault;
 mod workspace;
@@ -58,6 +59,7 @@ pub use repo::{
 pub use script::{Entrance, Script, visible};
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, remote_url, sync};
 pub use terminal::{TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal};
+pub use tree::{Branch, Spot, tree};
 pub use tunnel::{Port, Tunnel, TunnelError, declared_ports, page, web_page};
 pub use vault::{Vault, VaultError};
 pub use workspace::{Language, Settings, Workspace, WorkspaceError, running_agents, xpipe_dir};

@@ -868,6 +868,7 @@ mod tests {
                 group: "Default".into(),
                 detail: "u@h".into(),
                 path: vec![name.into()],
+                place: Vec::new(),
                 tags: vec!["prod".into()],
                 notes: Some("one\ntwo".into()),
                 last_used: Some(1),

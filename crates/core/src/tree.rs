@@ -1,0 +1,56 @@
+//! The connections arranged by where they are.
+
+use crate::{Item, Kind};
+
+/// A level above a connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    /// That of its [`Item`], if it has one.
+    pub id: String,
+    pub name: String,
+    /// `None` for a category of the vault.
+    pub kind: Option<Kind>,
+}
+
+#[derive(Debug)]
+pub struct Branch<'a> {
+    pub spot: Spot,
+    /// `None` if it only holds others, such as a cluster.
+    pub item: Option<&'a Item>,
+    /// How many of the wanted connections are below it.
+    pub count: usize,
+    pub children: Vec<Branch<'a>>,
+}
+
+/// The categories with the wanted connections, and what is above each of them.
+pub fn tree<'a>(items: &'a [Item], is_wanted: impl Fn(&Item) -> bool) -> Vec<Branch<'a>> {
+    let mut roots = Vec::new();
+    for item in items.iter().filter(|i| is_wanted(i)) {
+        let mut level = &mut roots;
+        for spot in &item.place {
+            let branch = enter(level, spot, items);
+            branch.count += 1;
+            level = &mut branch.children;
+        }
+        enter(level, &Spot { id: item.id.clone(), name: item.name.clone(), kind: Some(item.kind) }, items);
+    }
+    sort(&mut roots);
+    roots
+}
+
+fn enter<'a, 'b>(level: &'b mut Vec<Branch<'a>>, spot: &Spot, items: &'a [Item]) -> &'b mut Branch<'a> {
+    let at = level.iter().position(|b| b.spot.id == spot.id).unwrap_or_else(|| {
+        let item = items.iter().find(|i| i.id == spot.id);
+        level.push(Branch { spot: spot.clone(), item, count: 0, children: Vec::new() });
+        level.len() - 1
+    });
+    &mut level[at]
+}
+
+fn sort(level: &mut [Branch]) {
+    // The stacks of a system before its other containers.
+    level.sort_by_cached_key(|b| {
+        (b.spot.kind == Some(Kind::Container), b.spot.kind, b.spot.name.to_lowercase(), b.spot.id.clone())
+    });
+    level.iter_mut().for_each(|b| sort(&mut b.children));
+}

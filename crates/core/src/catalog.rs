@@ -19,6 +19,7 @@ use crate::{
     ssh_config::{self, Host},
     store::{Identity, Login, Store},
     sync,
+    tree::Spot,
     vault::{Entry, Vault, VaultError},
     workspace::Workspace,
 };
@@ -136,6 +137,9 @@ pub struct Item {
     pub detail: String,
     /// The systems crossed to get there, this one included.
     pub path: Vec<String>,
+    /// Where [`crate::tree`] puts it, from the category down.
+    #[serde(skip)]
+    pub place: Vec<Spot>,
     pub tags: Vec<String>,
     pub notes: Option<String>,
     /// Seconds since the Unix epoch.
@@ -1100,6 +1104,7 @@ impl Catalog {
             group: "~/.ssh/config".into(),
             detail: String::new(),
             path: vec![host.into()],
+            place: vec![category("~/.ssh/config")],
             tags: Vec::new(),
             notes: None,
             last_used: self.recent.get(&id).copied(),
@@ -1131,6 +1136,7 @@ impl Catalog {
             group: String::new(),
             detail: String::new(),
             path,
+            place: Vec::new(),
             tags: Vec::new(),
             notes: None,
             last_used: self.recent.get(id).copied(),
@@ -1155,13 +1161,16 @@ impl Catalog {
             Place::Pod { .. } => &["k8sCluster"],
             _ => &["ssh", "sshConfigHost", "wsl", "local"],
         };
-        let mut above = std::iter::once(source).chain(self.parents(source, false));
+        let above: Vec<&Entry> = std::iter::once(source).chain(self.parents(source, false)).collect();
+        item.place = self.spots(&above, source);
+        let mut above = above.into_iter();
         item.group = above.find(|e| names.contains(&e.type_name.as_str())).map(|e| e.name.clone()).unwrap_or_default();
         item.source = self.origin(place.source()).is_ok().then(|| place.source().into());
         item.actions = self.actions(place);
         item.logs = item.source.is_some() && !matches!(place, Place::Bucket { .. });
         let state = |running: bool, text: &str| Some(State { running, text: text.into() });
         let mut stack = "";
+        let mut service = None;
         // The vault has things that a later answer no longer lists.
         let gone = self.live.contains_key(place.source()).then(|| State { running: false, text: "missing".into() });
         item.state = match place {
@@ -1203,7 +1212,8 @@ impl Catalog {
             Place::Task { source, .. } => self.task(place).and_then(|t| {
                 item.detail.clone_from(&t.node);
                 let mut services = self.live.get(source).into_iter().flat_map(|s| &s.services);
-                stack = services.find(|s| s.owns(t)).map_or("", |s| &s.stack);
+                service = services.find(|s| s.owns(t));
+                stack = service.map_or("", |s| &s.stack);
                 // The rest is the time, relative to the refresh.
                 state(t.is_running(), t.state.split(' ').next().unwrap_or_default())
             }),
@@ -1212,6 +1222,41 @@ impl Catalog {
         if !stack.is_empty() {
             item.group = format!("{} · {stack}", item.group);
         }
+        let inside = |place: Place, name: &str| Spot { id: place.id(), name: name.into(), kind: Some(Kind::Service) };
+        let source = || place.source().to_string();
+        if !stack.is_empty() && !matches!(place, Place::Project { .. }) {
+            item.place.push(inside(Place::Project { source: source(), name: stack.into() }, stack));
+        }
+        if let Some(service) = service {
+            item.place.push(inside(Place::Service { source: source(), name: service.name.clone() }, &service.name));
+        }
+    }
+
+    /// The systems an entry is in, below the category of the outermost one.
+    /// `above` goes from the nearest to the farthest.
+    fn spots(&self, above: &[&Entry], entry: &Entry) -> Vec<Spot> {
+        // Servers are never below one another, and it does not matter where the
+        // tools that talk to a cluster or to AWS run.
+        const OUTERMOST: [&str; 6] = ["ssh", "sshConfigHost", "wsl", "local", "k8sCluster", "awsProfile"];
+        let kind = |e: &Entry| match e.type_name.as_str() {
+            "k8sCluster" => Some(Kind::Kubernetes),
+            "awsProfile" => Some(Kind::Aws),
+            other => kind_of(other),
+        };
+        let end = above.iter().position(|e| OUTERMOST.contains(&e.type_name.as_str())).map_or(above.len(), |i| i + 1);
+        let mut systems = above[..end].iter().filter_map(|e| Some((e, kind(e)?)));
+        let mut spots: Vec<Spot> = systems
+            .clone()
+            .map(|(e, kind)| Spot { id: e.id.clone(), name: e.name.clone(), kind: Some(kind) })
+            .collect();
+        let outermost = systems.next_back().map_or(entry, |(e, _)| e);
+        spots.push(category(self.category(outermost).map_or("", |c| c)));
+        spots.reverse();
+        spots
+    }
+
+    fn category(&self, entry: &Entry) -> Option<&String> {
+        self.vaults.iter().find_map(|v| v.categories.get(&entry.category))
     }
 
     fn has_files(&self, id: &str) -> bool {
@@ -1250,16 +1295,7 @@ impl Catalog {
     }
 
     fn item(&self, id: &str, entry: &Entry) -> Option<Item> {
-        let kind = match entry.type_name.as_str() {
-            "ssh" | "sshConfigHost" => Kind::Server,
-            "docker" | "podman" | "lxd" | "incusContainer" => Kind::Container,
-            "k8sPod" => Kind::Kubernetes,
-            "awsEc2Instance" | "awsS3Bucket" => Kind::Aws,
-            "local" | "wsl" => Kind::Local,
-            "shellEnvironment" => Kind::Shell,
-            "rdpSimple" | "vncDirect" => Kind::Other,
-            _ => return None,
-        };
+        let kind = kind_of(&entry.type_name)?;
         let parents = self.parents(entry, true);
         let nearest =
             |types: &[&str]| parents.iter().find(|p| types.contains(&p.type_name.as_str())).map(|p| p.name.clone());
@@ -1267,7 +1303,7 @@ impl Catalog {
             Kind::Container => nearest(&["ssh", "sshConfigHost", "wsl", "local"]),
             Kind::Aws => nearest(&["awsProfile"]),
             Kind::Shell => parents.first().map(|p| p.name.clone()),
-            _ => self.vaults.iter().find_map(|v| v.categories.get(&entry.category)).cloned(),
+            _ => self.category(entry).cloned(),
         };
         let detail = match &entry.store {
             Store::Ssh { host, port, identity, .. } => {
@@ -1285,6 +1321,7 @@ impl Catalog {
             Store::Wsl { distribution, .. } => distribution.clone(),
             _ => String::new(),
         };
+        let inside = if matches!(kind, Kind::Server | Kind::Local) { &[][..] } else { &self.parents(entry, false) };
         let mut path = self.path(entry);
         path.pop_if(|last| *last == entry.name);
         path.push(entry.name.clone());
@@ -1296,6 +1333,7 @@ impl Catalog {
             group: group.unwrap_or_default(),
             detail,
             path,
+            place: self.spots(inside, entry),
             tags: entry.tags.clone(),
             notes: entry.notes.clone(),
             last_used: self.recent.get(id).copied().max(used),
@@ -1341,6 +1379,23 @@ impl Catalog {
 struct Key {
     file: Option<String>,
     passphrase: Option<Password>,
+}
+
+fn kind_of(type_name: &str) -> Option<Kind> {
+    Some(match type_name {
+        "ssh" | "sshConfigHost" => Kind::Server,
+        "docker" | "podman" | "lxd" | "incusContainer" => Kind::Container,
+        "k8sPod" => Kind::Kubernetes,
+        "awsEc2Instance" | "awsS3Bucket" => Kind::Aws,
+        "local" | "wsl" => Kind::Local,
+        "shellEnvironment" => Kind::Shell,
+        "rdpSimple" | "vncDirect" => Kind::Other,
+        _ => return None,
+    })
+}
+
+fn category(name: &str) -> Spot {
+    Spot { id: format!("category/{name}"), name: name.into(), kind: None }
 }
 
 fn without_digest(image: &str) -> String {
@@ -1676,6 +1731,16 @@ mod tests {
         let shown = |name: &str| c.find(name).unwrap();
         assert_eq!(shown("old").state.unwrap().text, "missing");
         assert_eq!((shown("cache").group.as_str(), shown("db").editable), ("Manager · shop", true));
+        let place = |name: &str| shown(name).place.into_iter().map(|s| s.name).collect::<Vec<_>>();
+        assert_eq!(place("cache"), ["Default", "Manager", "shop"]);
+        assert_eq!(place("web.2"), ["Default", "Manager", "web"]);
+        assert_eq!(place("Manager"), ["Default"]);
+        let items = c.items();
+        let trees = crate::tree(&items, |i| i.kind == Kind::Container);
+        let manager = trees[0].children.iter().find(|b| b.spot.name == "Manager").unwrap();
+        assert!(manager.item.is_some_and(|i| i.name == "Manager"), "above a wanted one, though not wanted itself");
+        let shop = manager.children.iter().find(|b| b.spot.name == "shop").unwrap();
+        assert_eq!((shop.item.map(|i| i.kind), shop.count, shop.children.len()), (Some(Kind::Service), 2, 2));
         assert_eq!(shown("ctx/service/web").actions, [Action::Restart, Action::Update, Action::Scale(3)]);
         assert_eq!(shown("ctx/project/shop").blocked, Some(ResolveError::NoShell));
         assert!(c.find("i-4").is_err() && c.find("web.1.t1").is_err(), "terminated, and listed as a task");
