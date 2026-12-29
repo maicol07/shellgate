@@ -2,8 +2,8 @@
 
 use ratatui::{crossterm::event::KeyEvent, layout::Rect, style::Stylize};
 use shellgate_core::{
-    KEYRING, Named, Settings, Workspace, bridge_agent, clone, editors, remote_url, running_agents, unbridge_agent,
-    visible, xpipe_dir,
+    KEYRING, Mapped, Named, Settings, Workspace, bridge_agent, clone, create_team, editors, remote_url, running_agents,
+    unbridge_agent, visible, xpipe_dir,
 };
 
 use super::{
@@ -45,7 +45,7 @@ impl App {
         }
     }
 
-    fn configure_workspace(&mut self, change: impl FnOnce(&mut Workspace)) {
+    pub fn configure_workspace(&mut self, change: impl FnOnce(&mut Workspace)) {
         let name = self.workspace.name.clone();
         self.configure(|settings| {
             if let Some(workspace) = settings.workspaces.iter_mut().find(|w| w.name == name) {
@@ -114,6 +114,23 @@ impl App {
         });
     }
 
+    fn new_team(&mut self) {
+        let hint = "It must not contain a vault yet";
+        let fields = vec![Field::text("Name of the team", "", ""), Field::text("Git repository", "", hint)];
+        self.form("Create a team", "Create", fields, |app, form| {
+            let (name, remote) = (form.fields[0].value().trim().to_string(), form.fields[1].value().trim().to_string());
+            if name.is_empty() || remote.is_empty() {
+                return app.end_form(form.id, Err("Both the name and the repository are needed.".into()));
+            }
+            let work = move || {
+                let dir = Settings::load().map_err(|e| e.to_string())?.clone_dir(&remote).map_err(|e| e.to_string())?;
+                create_team(&name, &remote, &dir).map_err(|e| super::sentence(&e.to_string()))?;
+                Ok(dir)
+            };
+            app.submit(form, work, |app, dir| app.configure_workspace(|w| w.vaults.push(dir)));
+        });
+    }
+
     fn setting_rows(&self) -> Vec<Row> {
         let mut rows = vec![Row::note("WORKSPACE", "")];
         rows.push(Row::new("Workspace", &self.workspace.name, App::choose_workspace));
@@ -127,6 +144,19 @@ impl App {
             false => Row::note("Vault", remotes.join(", ")),
         });
         rows.push(Row::new("Add a vault…", "", App::new_vault));
+        rows.extend([Row::note("", ""), Row::note("TEAMS", "")]);
+        if let Some(catalog) = &self.catalog {
+            rows.extend(catalog.teams().into_iter().map(|t| Row::note(t.name, "")));
+            for (identity, mapped) in catalog.team_identities() {
+                let shown = match mapped {
+                    None => "to choose".into(),
+                    Some(Mapped::User(user)) => format!("the user {user}"),
+                    Some(Mapped::Identity(id)) => catalog.name(id),
+                };
+                rows.push(Row::new(identity.name.clone(), shown, move |app| app.choose_identity(&identity)));
+            }
+        }
+        rows.push(Row::new("Create a team…", "to join one, add its vault", App::new_team));
         rows.extend([Row::note("", ""), Row::note("SSH AGENT", "")]);
         let agent = self.workspace.agent.clone();
         let shown = agent.as_deref().unwrap_or("OpenSSH default").to_string();

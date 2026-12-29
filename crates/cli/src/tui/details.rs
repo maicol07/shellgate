@@ -1,11 +1,11 @@
 //! A connection: its details, and everything that can be done with it.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use ratatui::{layout::Rect, style::Stylize};
 use shellgate_core::{
-    Action, Draft, Entrance, Failure, IconError, Item, Kind, LoginDraft, Named, Png, Script, SshDraft, Step, check,
-    open_in_terminal, page, repository_icon, site_icon, steps, visible,
+    Action, Draft, Entrance, Failure, IconError, Item, Kind, LoginDraft, Mapped, Named, Png, Script, SshDraft, Step,
+    check, open_in_terminal, page, repository_icon, site_icon, steps, visible,
 };
 
 use super::{
@@ -15,6 +15,7 @@ use super::{
     log::LogView,
     ui::{ACCENT, BAD, Command, DIM, FAINT, Flow, GOOD, TEXT, Ui},
 };
+use crate::preview;
 
 const ALL: &str = "All actions";
 const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "sh"];
@@ -94,6 +95,12 @@ impl App {
         if catalog.is_some_and(|c| c.is_linkable(&item.id)) {
             add(&["i"], "Icon in the app…", App::choose_icon);
         }
+        if catalog.is_some_and(|c| c.missing_identity(&item.id).is_some()) {
+            add(&["w"], "Choose the identity…", App::choose_missing);
+        }
+        if catalog.is_some_and(|c| !c.teams().is_empty() && c.is_shareable(&item.id)) {
+            add(&["h"], "Share with a team…", App::share);
+        }
         let label = if self.agents.contains(&item.id) { "Hide from AI agents" } else { "Show to AI agents" };
         add(&["m"], label, App::switch_agents);
         if item.editable {
@@ -106,6 +113,80 @@ impl App {
         });
         commands.extend(actions);
         commands
+    }
+
+    fn choose_missing(&mut self, item: &Item) {
+        if let Some(identity) = self.catalog.as_ref().and_then(|c| c.missing_identity(&item.id)) {
+            self.choose_identity(&identity);
+        }
+    }
+
+    /// What an identity of a team is on this PC.
+    pub fn choose_identity(&mut self, identity: &Named) {
+        let identity = identity.clone();
+        self.menu(format!("On this PC, “{}” is", identity.name), move |app| {
+            let present = app.workspace.identities.get(&identity.id);
+            let id = identity.id.clone();
+            let title = format!("User for “{}”", identity.name);
+            let user = if let Some(Mapped::User(user)) = present { user.clone() } else { String::new() };
+            let ask = {
+                let (id, user) = (id.clone(), user.clone());
+                move |app: &mut App| {
+                    let id = id.clone();
+                    let field = Field::text("User", &user, "With the keys of the SSH agent");
+                    app.form(&title, "Save", vec![field], move |app, form| {
+                        let user = form.fields[0].value().trim().to_string();
+                        if user.is_empty() {
+                            return app.end_form(form.id, Err("The name of the user is needed.".into()));
+                        }
+                        app.end_form(form.id, Ok(()));
+                        app.configure_workspace(|w| drop(w.identities.insert(id.clone(), Mapped::User(user))));
+                    });
+                }
+            };
+            let mut rows =
+                vec![Row::new("Only a user name…", &user, ask).chosen(matches!(present, Some(Mapped::User(_))))];
+            let known = app.catalog.as_ref().map(|c| c.personal_logins()).unwrap_or_default();
+            rows.extend(known.into_iter().map(|own| {
+                let (id, mapped) = (id.clone(), Mapped::Identity(own.id));
+                let is_present = present == Some(&mapped);
+                let choose = move |app: &mut App| {
+                    app.configure_workspace(|w| drop(w.identities.insert(id.clone(), mapped.clone())));
+                };
+                Row::new(own.name, "its user name and key, not its password", choose).chosen(is_present)
+            }));
+            rows
+        });
+    }
+
+    fn share(&mut self, item: &Item) {
+        let teams = self.catalog.as_ref().map(|c| c.teams()).unwrap_or_default();
+        if let [team] = &teams[..] {
+            return self.confirm_share(item, team);
+        }
+        let item = item.clone();
+        self.menu(format!("Share “{}” with", item.name), move |_| {
+            let row = |team: &Named| {
+                let (item, chosen) = (item.clone(), team.clone());
+                Row::new(&team.name, "", move |app| app.confirm_share(&item, &chosen))
+            };
+            teams.iter().map(row).collect()
+        });
+    }
+
+    fn confirm_share(&mut self, item: &Item, team: &Named) {
+        let Some(catalog) = self.catalog.clone() else { return };
+        let publication = match catalog.publication(&item.id, &team.id) {
+            Ok(publication) => Arc::new(publication),
+            Err(error) => return self.fail(error),
+        };
+        let about = "Everyone who can read the repository of the team will see only this:";
+        let text = format!("{about}\n\n{}", preview(&publication));
+        self.ask(format!("Share “{}” with “{}”?", item.name, team.name), &text, "Share", move |app| {
+            let shared = publication.clone();
+            app.configure_workspace(|w| w.map(&publication));
+            app.change("Sharing", move |_| shared.publish(), |app, ()| app.say("Shared"));
+        });
     }
 
     fn switch_agents(&mut self, item: &Item) {
@@ -393,8 +474,8 @@ impl App {
 
     fn connection_form(&mut self, id: Option<String>, draft: Draft) {
         let Some(catalog) = self.catalog.clone() else { return };
-        let mut identities = catalog.identities();
-        let mut gateways = catalog.gateways();
+        let mut identities = catalog.identities_for(id.as_deref());
+        let mut gateways = catalog.gateways_for(id.as_deref());
         gateways.retain(|g| Some(&g.id) != id.as_ref());
         if let Some(ssh) = &draft.ssh {
             // What this PC does not know stays as it is, unless the user chooses something else.

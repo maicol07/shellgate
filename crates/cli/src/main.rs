@@ -15,10 +15,11 @@ use std::{
 use clap::{Parser, Subcommand};
 use shellgate_core::{
     ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
-    Item, KEYRING, Location, Log, Named, Outcome, Permission, Progress, Project, Record, Reply, RepoError, Repository,
-    Settings, Side, Stale, Tunnel, Why, Workspace, ask_all, askpass, bridge_agent, check, clone, compare, copy_dir,
-    copy_file, declared_ports, forget_password, ides, launch, link_folder, open_in_terminal, origins, page, refresh,
-    relay_agent, repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
+    Item, KEYRING, Location, Log, Mapped, Named, Outcome, Permission, Progress, Project, Publication, Record, Reply,
+    RepoError, Repository, Settings, Side, Stale, Tunnel, Why, Workspace, ask_all, askpass, bridge_agent, check, clone,
+    compare, copy_dir, copy_file, create_team, declared_ports, forget_password, ides, launch, link_folder,
+    open_in_terminal, origins, page, refresh, relay_agent, repository_icon, run_here, site_icon, steps, store_password,
+    sync, unbridge_agent, visible, web_page,
 };
 
 /// Opens shells on remote and nested systems. Without a command, it starts the interface for this terminal.
@@ -240,6 +241,12 @@ enum Action {
         #[command(subcommand)]
         action: Option<WorkspaceAction>,
     },
+    /// List the teams and the identities they ask for, or share connections with a team.
+    /// To join one: shellgate workspace add
+    Team {
+        #[command(subcommand)]
+        action: Option<TeamAction>,
+    },
     /// Choose where the password of an identity comes from on this PC
     Password {
         /// Name of the identity, or of a connection with its own login
@@ -315,6 +322,41 @@ enum WorkspaceAction {
     Use { name: String },
 }
 
+#[derive(Subcommand)]
+enum TeamAction {
+    /// Make the vault of a team in an empty git repository, and add it to the workspace
+    Create {
+        name: String,
+        /// Address of the repository: who can read it sees the names and the addresses of what is shared
+        remote: String,
+    },
+    /// Show what the team would see of an SSH connection, and share it with --yes
+    Share {
+        /// Name, part of the name, or id
+        connection: String,
+        /// Name of the team, when there are several
+        #[arg(long)]
+        team: Option<String>,
+        /// Share it, after reading the preview
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Say what an identity of a team is on this PC
+    #[command(group = clap::ArgGroup::new("what").required(true))]
+    Identity {
+        name: String,
+        /// Your identity, or connection, with the user name and the key to use
+        #[arg(long = "as", value_name = "IDENTITY", group = "what")]
+        own: Option<String>,
+        /// Only a user name, with the keys of the SSH agent
+        #[arg(long, group = "what")]
+        user: Option<String>,
+        /// Forget the choice
+        #[arg(long, group = "what")]
+        clear: bool,
+    },
+}
+
 fn main() -> ExitCode {
     let result = match (std::env::var(ASKPASS_VARIABLE), std::env::args().nth(1)) {
         (Ok(request), Some(prompt)) => answer_ssh(&request, &prompt),
@@ -342,6 +384,9 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
     let workspace = Workspace::choose(cli.vault, cli.workspace.as_deref())?;
     if let Action::Sync { prefer } = command {
         return sync_all(&workspace, prefer);
+    }
+    if let Action::Team { action: Some(TeamAction::Create { name, remote }) } = &command {
+        return new_team(&workspace, name, remote).map(|()| ExitCode::SUCCESS);
     }
     if let Action::Tui = command {
         if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -385,6 +430,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             workspace.allow_agents(&catalog.find(&connection)?.id, !remove)?;
         }
         Action::Agents { connection: None, .. } => list_agents(&workspace, &catalog)?,
+        Action::Team { action } => team(&catalog, action)?,
         Action::Check { connection } => return check_steps(&catalog, &catalog.find(&connection)?),
         Action::Refresh { source } => return refresh_all(&catalog, &source.unwrap_or_default().to_lowercase()),
         Action::Logs { connection, filter, unit } => {
@@ -849,6 +895,110 @@ fn workspaces(action: Option<WorkspaceAction>) -> Result<(), Box<dyn Error>> {
     Ok(settings.save()?)
 }
 
+/// Changes the workspace as it is now on the disk.
+fn change_workspace(name: &str, change: impl FnOnce(&mut Workspace)) -> Result<(), Box<dyn Error>> {
+    let mut settings = Settings::load()?;
+    let workspace = settings.workspaces.iter_mut().find(|w| w.name == name);
+    change(workspace.ok_or("this needs a workspace, not a vault given with --vault")?);
+    Ok(settings.save()?)
+}
+
+fn new_team(workspace: &Workspace, name: &str, remote: &str) -> Result<(), Box<dyn Error>> {
+    let dir = Settings::load()?.clone_dir(remote)?;
+    // Before the repository changes.
+    change_workspace(&workspace.name, |_| ())?;
+    create_team(name, remote, &dir)?;
+    change_workspace(&workspace.name, |w| w.vaults.push(dir))
+}
+
+/// The one called `name`, by id or by name.
+fn pick<'a>(named: &'a [Named], name: &str) -> Result<&'a Named, String> {
+    let lower = name.to_lowercase();
+    // A name of a team is followed by the one of the team, which can be left out.
+    let is_it = |n: &&Named| {
+        let known = n.name.to_lowercase();
+        n.id == name || known == lower || known.strip_prefix(&lower).is_some_and(|rest| rest.starts_with(" ("))
+    };
+    let found: Vec<&Named> = named.iter().filter(is_it).collect();
+    match found[..] {
+        [one] => Ok(one),
+        _ => Err(format!("{} of them are called \"{name}\". There are: {}", found.len(), names(named))),
+    }
+}
+
+fn names(named: &[Named]) -> String {
+    named.iter().map(|n| visible(&n.name)).collect::<Vec<_>>().join(", ")
+}
+
+/// What the team will see.
+fn preview(publication: &Publication) -> String {
+    let mut lines = Vec::new();
+    for part in &publication.parts {
+        let state = if part.is_new { "new" } else { "already shared: it will be updated" };
+        lines.push(format!("{} ({state})", visible(&part.draft.name)));
+        lines.extend(part.lines().into_iter().map(|(label, value)| format!("  {label}: {}", visible(&value))));
+        if !part.left_out.is_empty() {
+            lines.push(format!("  Left out: {}", part.left_out.join(", ")));
+        }
+    }
+    lines.join("\n")
+}
+
+fn team(catalog: &Catalog, action: Option<TeamAction>) -> Result<(), Box<dyn Error>> {
+    let name = &catalog.workspace().name;
+    let teams = catalog.teams();
+    match action {
+        None if teams.is_empty() => println!("no teams: see shellgate team create, or shellgate workspace add"),
+        None => {
+            println!("teams: {}", names(&teams));
+            for (identity, mapped) in catalog.team_identities() {
+                let shown = match mapped {
+                    None => "to choose".into(),
+                    Some(Mapped::User(user)) => format!("the user {user}"),
+                    Some(Mapped::Identity(id)) => catalog.name(id),
+                };
+                println!("  {}: {}", visible(&identity.name), visible(&shown));
+            }
+        }
+        Some(TeamAction::Create { .. }) => unreachable!("it does not need the catalog"),
+        Some(TeamAction::Share { connection, team, yes }) => {
+            let team = match (&team, teams.as_slice()) {
+                (Some(name), _) => pick(&teams, name)?,
+                (None, [only]) => only,
+                (None, []) => return Err("this workspace has no team".into()),
+                (None, _) => return Err(format!("choose one with --team: {}", names(&teams)).into()),
+            };
+            let publication = catalog.publication(&catalog.find(&connection)?.id, &team.id)?;
+            println!("{}", preview(&publication));
+            if !yes {
+                return Err(format!(
+                    "nothing was shared: read the text above and add --yes to share it with {}",
+                    team.name
+                )
+                .into());
+            }
+            change_workspace(name, |w| w.map(&publication))?;
+            publication.publish()?;
+            println!("shared: shellgate sync sends it");
+        }
+        Some(TeamAction::Identity { name: identity, own, user, .. }) => {
+            let known: Vec<Named> = catalog.team_identities().into_iter().map(|(named, _)| named).collect();
+            let id = pick(&known, &identity)?.id.clone();
+            let mapped = match (own, user) {
+                (Some(own), _) => Some(Mapped::Identity(pick(&catalog.personal_logins(), &own)?.id.clone())),
+                (None, user) => user.map(Mapped::User),
+            };
+            change_workspace(name, |w| {
+                drop(match mapped {
+                    Some(mapped) => w.identities.insert(id, mapped),
+                    None => w.identities.remove(&id),
+                })
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// Where the password of an identity comes from.
 enum PasswordFrom {
     Keyring(String),
@@ -861,11 +1011,7 @@ enum PasswordFrom {
 fn choose_password(catalog: &Catalog, name: &str, op: Option<String>, clear: bool) -> Result<(), Box<dyn Error>> {
     let mut named: Vec<Named> = catalog.identities();
     named.extend(catalog.gateways());
-    let lower = name.to_lowercase();
-    let found: Vec<&Named> = named.iter().filter(|n| n.id == name || n.name.to_lowercase() == lower).collect();
-    let [identity] = found[..] else {
-        return Err(format!("{} identities are called \"{name}\"", found.len()).into());
-    };
+    let identity = pick(&named, name)?;
     let from = match op {
         _ if clear => PasswordFrom::Nowhere,
         Some(reference) => PasswordFrom::OnePassword(reference),
