@@ -20,6 +20,8 @@ Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con 
 - I file si scrivono solo con `copy_file` e `copy_dir`: file temporaneo, controllo della versione, poi rinomina. Mai direttamente sull'originale.
 - I nomi che arrivano da altri sistemi diventano una destinazione solo con `Files::place`, mai con `join`.
 - Un indirizzo di repository passa da `Repository::parse`: solo HTTP e SSH, mai password. Altre forme possono eseguire programmi.
+- Uno script del vault parte solo dopo che l'utente ne ha visto il testo, ripulito da `visible`; l'approvazione vale per quel testo (`Script::digest`), non per la voce.
+- Un tunnel ascolta solo su `127.0.0.1` e non deve sopravvivere al programma.
 - Le chiamate OLE di `exchange.rs` non si fanno dentro un `update` di GPUI: Windows può richiamare la finestra.
 - Windows Terminal avvia `shellgate --workspace <nome> exec <id>`, mai il comando vero.
 - `gpui-pre` resta alla versione esatta richiesta da `gpui-winui`.
