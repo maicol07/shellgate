@@ -9,7 +9,7 @@ use ratatui::{
     text::Span,
 };
 use ratatui_textarea::TextArea;
-use shellgate_core::{Item, Kind};
+use shellgate_core::{Branch, Item, Kind, tree};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -23,24 +23,31 @@ use super::{
 const KINDS: [Kind; 8] =
     [Kind::Server, Kind::Container, Kind::Service, Kind::Kubernetes, Kind::Aws, Kind::Shell, Kind::Local, Kind::Other];
 const RECENT: usize = 3;
+/// Of each level of the list.
+const INDENT: u16 = 2;
 /// Below this width the details go under the list.
 const WIDE: u16 = 100;
 /// Below this height there is no room for them.
 const TALL: u16 = 26;
 
-/// A line of the list. `None` as the kind is for the recent ones.
+/// A line of the list.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Place {
-    Group(Option<Kind>, String),
-    Item(Option<Kind>, String),
+    RecentTitle,
+    Recent(String),
+    /// By the id of its [`shellgate_core::Spot`].
+    Branch(String),
 }
 
 struct Line<'a> {
     place: Place,
-    /// `None` for the title of a group.
+    name: String,
+    /// `None` for a category, and for what only holds others.
     item: Option<&'a Item>,
+    depth: u16,
     count: usize,
-    is_open: bool,
+    /// `None` if there is nothing below.
+    is_open: Option<bool>,
 }
 
 fn search_field() -> TextArea<'static> {
@@ -51,8 +58,9 @@ pub struct Home {
     query: TextArea<'static>,
     searching: bool,
     section: Option<Kind>,
-    /// Groups whose state differs from the default of their kind.
-    toggled: HashSet<(Option<Kind>, String)>,
+    /// The branches whose state is not the usual one, by id.
+    toggled: HashSet<String>,
+    recent_closed: bool,
     chosen: Option<Place>,
     cursor: Cursor,
     /// Of the details.
@@ -68,6 +76,7 @@ impl Default for Home {
             searching: false,
             section: None,
             toggled: HashSet::new(),
+            recent_closed: false,
             chosen: None,
             cursor: Cursor::default(),
             scroll: Cell::new(0),
@@ -86,23 +95,44 @@ impl Home {
         if let Some(item) = self.wanted.take().and_then(|id| items.iter().find(|i| i.id == id)) {
             self.show(item);
         } else if self.chosen.is_none() {
-            // The first connection, not the title of its group.
+            // The first connection, not the title above it.
             self.cursor.at = 1;
         }
     }
 
     fn show(&mut self, item: &Item) {
         (self.section, self.query) = (None, search_field());
-        let group = (Some(item.kind), item.group.clone());
-        if !is_open_by_default(Some(item.kind), 2) {
-            self.toggled.insert(group);
+        for spot in &item.place {
+            // The categories are open unless they were closed, the systems the opposite.
+            match spot.kind {
+                None => self.toggled.remove(&spot.id),
+                Some(_) => self.toggled.insert(spot.id.clone()),
+            };
         }
-        self.chosen = Some(Place::Item(Some(item.kind), item.id.clone()));
+        self.chosen = Some(Place::Branch(item.id.clone()));
     }
-}
 
-fn is_open_by_default(kind: Option<Kind>, count: usize) -> bool {
-    count == 1 || matches!(kind, None | Some(Kind::Server | Kind::Local))
+    fn query(&self) -> String {
+        self.query.lines()[0].trim().to_lowercase()
+    }
+
+    fn is_open(&self, branch: &Branch) -> bool {
+        // What is searched must be seen.
+        let usual = branch.spot.kind.is_none() || self.section.is_some() || !self.query().is_empty();
+        usual != self.toggled.contains(&branch.spot.id)
+    }
+
+    fn add<'a>(&self, branches: Vec<Branch<'a>>, depth: u16, lines: &mut Vec<Line<'a>>) {
+        for branch in branches {
+            let is_open = (!branch.children.is_empty()).then(|| self.is_open(&branch));
+            let name = if branch.spot.name.is_empty() { "No category".into() } else { branch.spot.name };
+            let place = Place::Branch(branch.spot.id);
+            lines.push(Line { place, name, item: branch.item, depth, count: branch.count, is_open });
+            if is_open == Some(true) {
+                self.add(branch.children, depth + 1, lines);
+            }
+        }
+    }
 }
 
 pub fn kind_name(kind: Kind) -> &'static str {
@@ -128,44 +158,41 @@ pub fn dot(item: &Item) -> Span<'static> {
     }
 }
 
+/// Whether what is below a line is shown.
+fn mark(is_open: Option<bool>) -> Span<'static> {
+    match is_open {
+        Some(true) => "▾ ".fg(FAINT),
+        Some(false) => "▸ ".fg(FAINT),
+        None => "  ".into(),
+    }
+}
+
 impl App {
-    fn lines<'a>(&'a self) -> Vec<Line<'a>> {
-        let query = self.home.query.lines()[0].trim().to_lowercase();
-        let found: Vec<&Item> = self
-            .items
-            .iter()
-            .filter(|i| {
-                let texts = [&i.name, &i.group, &i.detail].into_iter().chain(&i.tags).chain(&i.notes);
-                self.home.section.is_none_or(|s| s == i.kind)
-                    && texts.into_iter().any(|t| t.to_lowercase().contains(&query))
-            })
-            .collect();
+    fn lines(&self) -> Vec<Line<'_>> {
+        let query = self.home.query();
         let mut lines = Vec::new();
-        let mut add = |kind: Option<Kind>, name: &str, items: &[&'a Item]| {
-            let default = !query.is_empty() || is_open_by_default(kind, items.len());
-            let is_open = default != self.home.toggled.contains(&(kind, name.into()));
-            let place = Place::Group(kind, name.into());
-            lines.push(Line { place, item: None, count: items.len(), is_open });
-            if is_open {
-                lines.extend(items.iter().map(|i| {
-                    let place = Place::Item(kind, i.id.clone());
-                    Line { place, item: Some(*i), count: 0, is_open: false }
-                }));
-            }
-        };
         if query.is_empty() && self.home.section.is_none() {
             let mut recent: Vec<&Item> = self.items.iter().filter(|i| i.last_used.is_some()).collect();
             recent.sort_by_key(|i| std::cmp::Reverse(i.last_used));
             recent.truncate(RECENT);
             if !recent.is_empty() {
-                add(None, "Recent", &recent);
+                let (count, is_open) = (recent.len(), Some(!self.home.recent_closed));
+                let (place, name) = (Place::RecentTitle, "Recent".into());
+                lines.push(Line { place, name, item: None, depth: 0, count, is_open });
+            }
+            if !self.home.recent_closed {
+                lines.extend(recent.into_iter().map(|i| {
+                    let (place, name) = (Place::Recent(i.id.clone()), i.name.clone());
+                    Line { place, name, item: Some(i), depth: 1, count: 0, is_open: None }
+                }));
             }
         }
-        let mut found = found;
-        found.sort_by_key(|i| KINDS.iter().position(|k| *k == i.kind));
-        for group in found.chunk_by(|a, b| a.kind == b.kind && a.group == b.group) {
-            add(Some(group[0].kind), &group[0].group, group);
-        }
+        let branches = tree(&self.items, |i| {
+            let texts = [&i.name, &i.group, &i.detail].into_iter().chain(&i.tags).chain(&i.notes);
+            self.home.section.is_none_or(|s| s == i.kind)
+                && texts.into_iter().any(|t| t.to_lowercase().contains(&query))
+        });
+        self.home.add(branches, 0, &mut lines);
         lines
     }
 
@@ -190,7 +217,7 @@ impl App {
     fn choose_line(&mut self, at: usize) {
         let place = self.lines().get(at).map(|l| l.place.clone());
         let id = |place: &Option<Place>| match place {
-            Some(Place::Item(_, id)) => Some(id.clone()),
+            Some(Place::Recent(id) | Place::Branch(id)) => Some(id.clone()),
             _ => None,
         };
         if id(&place) != id(&self.home.chosen) {
@@ -200,24 +227,35 @@ impl App {
         self.load_project();
     }
 
-    /// Opens a connection, or opens and closes a group.
+    /// Opens a connection, or shows and hides what is below a title.
     fn open_line(&mut self) {
         let lines = self.lines();
-        let at = self.position(&lines);
-        match lines.get(at) {
-            Some(Line { item: Some(item), .. }) => {
-                let item = (*item).clone();
+        let line = lines.get(self.position(&lines));
+        // A stack has no shell, but it has containers.
+        let is_title = line.is_some_and(|l| l.is_open.is_some() && l.item.is_none_or(|i| i.blocked.is_some()));
+        match line.and_then(|l| l.item).filter(|_| !is_title) {
+            Some(item) => {
+                let item = item.clone();
                 self.open_here(&item, &Default::default());
             }
-            Some(Line { place: Place::Group(kind, name), .. }) => {
-                let group = (*kind, name.clone());
-                if !self.home.toggled.remove(&group) {
-                    self.home.toggled.insert(group);
-                }
-                self.choose_line(at);
-            }
-            _ => {}
+            None => self.unfold_line(),
         }
+    }
+
+    /// Shows or hides what is below a line.
+    fn unfold_line(&mut self) {
+        let lines = self.lines();
+        let at = self.position(&lines);
+        match lines.get(at).filter(|l| l.is_open.is_some()).map(|l| l.place.clone()) {
+            Some(Place::RecentTitle) => self.home.recent_closed ^= true,
+            Some(Place::Branch(id)) => {
+                if !self.home.toggled.remove(&id) {
+                    self.home.toggled.insert(id);
+                }
+            }
+            _ => return,
+        }
+        self.choose_line(at);
     }
 
     fn turn_section(&mut self, by: isize) {
@@ -228,9 +266,15 @@ impl App {
 
     fn choose_section(&mut self, section: Option<Kind>) {
         (self.home.section, self.home.chosen) = (section, None);
-        // The title of a group that is closed, or the first connection of one that is open.
-        let first = self.lines().iter().position(|l| l.item.is_some()).filter(|i| *i == 1).unwrap_or(0);
+        self.home.toggled.clear();
+        let first = self.first_found();
         self.choose_line(first);
+    }
+
+    /// The first connection that is not there only for what it holds.
+    fn first_found(&self) -> usize {
+        let is_found = |l: &Line| l.item.is_some_and(|i| self.home.section.is_none_or(|s| s == i.kind));
+        self.lines().iter().position(is_found).unwrap_or(0)
     }
 
     fn sections(&self) -> Vec<Option<Kind>> {
@@ -254,8 +298,7 @@ impl App {
                     if self.home.query.input(key) {
                         self.home.toggled.clear();
                         self.home.chosen = None;
-                        // The first one found, under the title of its group.
-                        self.choose_line(1);
+                        self.choose_line(self.first_found());
                     }
                 }
             }
@@ -274,8 +317,17 @@ impl App {
 
     pub fn home_commands(&self) -> Vec<Command> {
         let mut commands = Vec::new();
-        match self.chosen_item() {
-            Some(item) => commands = self.item_commands(item),
+        let lines = self.lines();
+        let line = lines.get(self.position(&lines));
+        match line.and_then(|l| l.item) {
+            Some(item) => {
+                commands = self.item_commands(item);
+                if line.is_some_and(|l| l.is_open.is_some()) {
+                    let keys: &[&str] = if item.blocked.is_some() { &["Enter", "z"] } else { &["z"] };
+                    let at = usize::from(item.blocked.is_none());
+                    commands.insert(at, Command::new(keys, "Open or close", App::unfold_line));
+                }
+            }
             None => commands.push(Command::new(&["Enter"], "Open or close", App::open_line)),
         }
         let at = usize::from(!commands.is_empty());
@@ -372,21 +424,13 @@ impl App {
         for (i, y) in window.clone().zip(area.y..) {
             let place = Rect { y, height: 1, width: area.width.saturating_sub(1), ..area };
             match &lines[i] {
-                Line { item: Some(item), .. } => self.draw_item(item, ui, place),
-                Line { place: Place::Group(kind, name), count, is_open, .. } => {
-                    let mark = if *is_open { "▾" } else { "▸" };
-                    let mut spans = vec![format!("{mark} ").fg(FAINT)];
-                    match kind.filter(|k| self.home.section != Some(*k) || name.is_empty()) {
-                        Some(kind) if name.is_empty() => spans.push(kind_name(kind).fg(DIM).bold()),
-                        Some(kind) => {
-                            spans.extend([format!("{} · ", kind_name(kind)).fg(FAINT), name.clone().fg(DIM).bold()]);
-                        }
-                        None => spans.push(name.clone().fg(DIM).bold()),
-                    }
-                    spans.push(format!("  {count}").fg(FAINT));
-                    ui.put(place, spans);
+                line @ Line { item: Some(item), .. } => self.draw_item(line, item, ui, place),
+                Line { name, count, is_open, depth, .. } => {
+                    let name = name.clone().bold();
+                    let name = if *depth == 0 { name.fg(ACCENT) } else { name.fg(DIM) };
+                    let spans = vec![mark(*is_open), name, format!("  {count}").fg(FAINT)];
+                    ui.put(Rect { x: place.x + 1 + INDENT * depth, ..place }.intersection(place), spans);
                 }
-                Line { .. } => {}
             }
             if i == at {
                 ui.fill(place, SELECTED);
@@ -399,6 +443,7 @@ impl App {
                 app.choose_line(i);
             };
             let is_item = lines[i].item.is_some();
+            let fold = place.x + 1 + INDENT * lines[i].depth;
             ui.hits.push(Hit {
                 area: place,
                 click: act(move |app| {
@@ -415,11 +460,18 @@ impl App {
                     })
                 }),
             });
+            if is_item && lines[i].is_open.is_some() {
+                let unfold = act(move |app| {
+                    choose(app);
+                    app.unfold_line();
+                });
+                ui.hit(Rect { x: fold, width: 2, ..place }.intersection(place), unfold);
+            }
         }
         ui.scrollbar(area, window.start, lines.len());
     }
 
-    fn draw_item(&self, item: &Item, ui: &mut Ui, area: Rect) {
+    fn draw_item(&self, line: &Line, item: &Item, ui: &mut Ui, area: Rect) {
         let mut right = Vec::new();
         if self.ports.has(&item.id) {
             right.push(" ⇄".fg(GOOD));
@@ -430,14 +482,20 @@ impl App {
         if item.production {
             right.push(" PROD".fg(BAD).bold());
         }
+        // The state of a stack already says how many.
+        if line.count > 0 && item.state.is_none() {
+            right.push(format!(" {}", line.count).fg(DIM));
+        }
         let right = ratatui::text::Line::from(right);
         let end = (right.width() as u16).min(area.width / 2);
-        let mark = if self.many.has(&item.id) { "✓".fg(ACCENT) } else { " ".into() };
+        let many = if self.many.has(&item.id) { "✓".fg(ACCENT) } else { " ".into() };
         let name = (area.width / 2).max(10);
-        ui.put(Rect { width: 4, ..area }, vec!["  ".into(), mark]);
-        ui.put(Rect { x: area.x + 3, width: 2, ..area }, dot(item));
+        let start = 1 + INDENT * line.depth;
+        ui.put(Rect { x: area.x + start, width: 2, ..area }.intersection(area), mark(line.is_open));
+        ui.put(Rect { x: area.x + start + 2, width: 2, ..area }.intersection(area), vec![dot(item), many]);
         let color = if item.blocked.is_some() { FAINT } else { TEXT };
-        ui.put(Rect { x: area.x + 5, width: name.saturating_sub(5), ..area }, item.name.clone().fg(color));
+        let text = Rect { x: area.x + start + 5, width: name.saturating_sub(start + 5), ..area };
+        ui.put(text.intersection(area), item.name.clone().fg(color));
         let rest = Rect { x: area.x + name + 1, width: area.width.saturating_sub(name + 1 + end), ..area };
         ui.put(rest, item.detail.clone().fg(FAINT));
         ui.put(Rect { x: area.right().saturating_sub(end), width: end, ..area }, right);
