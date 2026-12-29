@@ -218,10 +218,13 @@ Collegamento a GitHub e GitLab, clone e apertura negli IDE su Windows e WSL, tun
 - Tunnel: SSH, container (porta pubblicata o indirizzo interno, dall'host che ha Docker), pod e istanze via Systems Manager; ascoltano solo su `127.0.0.1` e finiscono con il programma, anche se si blocca. Le porte salvate stanno in `shellgate/ports.json`; i servizi di XPipe si leggono soltanto. Provati SSH, container su questo PC e su un host SSH, WSL; non provati pod e Systems Manager.
 - Shell: root (`sudo`, o `--user 0` nei container), bash, zsh, fish o sh all'apertura. Gli ambienti shell con comandi iniziali, script o utente restano rifiutati: il formato non è pubblico.
 - Script: si eseguono quelli del vault eseguibili o di avvio, dopo averne letto il testo. Da riga di comando serve sempre `--yes`. Non si modificano da qui.
+- Più sistemi: la stessa riga di `sh` (PowerShell su questo PC) su 8 sistemi per volta, con due minuti di tempo; senza terminale né domande, quindi `sudo` funziona solo se non chiede la password.
+- "Apri ambiente": terminale, ultimo IDE usato se c'è un clone, porte salvate; si apre nel browser solo ciò che risponde come un sito.
+- Icone: dal repository (GitHub, GitLab) o da un sito, porta aperta compresa; si scelgono a mano. L'immagine, ridotta a 64 px, sta in `shellgate/icons.json`: gli altri dispositivi non contattano nessuno. Un progetto GitLab privato non dà l'icona, perché la richiesta è senza accesso.
 
 Verifica: lo stesso servizio si clona e si apre da JetBrains, VS Code e OpenIDEA, su Windows e su NixOS. Poi una settimana di lavoro senza aprire XPipe.
 
-Stato al 29/12/2026: scritte la prima parte (repository, cloni, IDE) e la seconda (tunnel, scelta della shell, script). Mancano comando su più host, "Apri ambiente", icone, installer, ponte dell'agente verso WSL.
+Stato al 29/12/2026: scritti repository, cloni e IDE; tunnel, scelta della shell e script; comando su più sistemi, "Apri ambiente" e icone. Mancano installer e ponte dell'agente verso WSL.
 - Il collegamento sta nel vault, in `shellgate/repositories.json` (id della connessione, indirizzo), e si sincronizza. Un container eredita quello del suo progetto Compose, un task quello del suo servizio.
 - Dove sono i cloni, il sistema scelto per ogni connessione e l'ultimo IDE stanno in `%APPDATA%\shellgate\clones.json`, solo su questo PC. Il sistema predefinito (Windows o una distribuzione WSL) è nelle impostazioni.
 - Un clone esistente si collega scegliendo la cartella, anche `\\wsl.localhost\…`; altrimenti viene cercato nelle cartelle dei progetti della home, confrontando i remote. Si clona solo se non c'è.
