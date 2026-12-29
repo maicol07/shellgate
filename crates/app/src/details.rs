@@ -50,13 +50,13 @@ impl Hub {
             .gap(px(4.0))
             .child(div().pr(px(8.0)).child(picture(&self.icons, &item, 36.0, colors)))
             .child(title.flex_1().text_size(px(20.0)))
-            .children(self.edit_buttons(&item, cx))
+            .child(self.edit_buttons(&item, cx))
             .child(icon_button("close-pane", glyphs::CANCEL, tr!("Close the details")).on_click(close));
         let mut pane = div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(header);
         if item.production {
             pane = pane.child(div().flex().child(production(colors)));
         }
-        pane = pane.children(live::state(&item, colors)).children(self.blocked_bar(&item));
+        pane = pane.children(live::state(&item, colors)).children(self.blocked_bar(&item, cx));
         pane = pane.child(self.path(&item, colors, cx));
         let tab = |id, icon, label, part, cx: &mut Context<Self>| {
             let item = item.clone();
@@ -91,7 +91,7 @@ impl Hub {
         pane.child(folds.children(facts).children(project).children(ports).child(tools)).into_any_element()
     }
 
-    pub fn edit_buttons(&self, item: &Item, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub fn edit_buttons(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
         let (id, deleting) = (item.id.clone(), item.clone());
         let edit = cx.listener(move |hub, _, _, cx| {
             hub.pane.keep();
@@ -102,22 +102,22 @@ impl Hub {
             hub.deleting = Some(deleting.clone());
             cx.notify();
         });
-        item.editable.then(|| {
-            div()
-                .flex_none()
-                .flex()
-                .child(icon_button("edit", glyphs::EDIT, tr!("Edit")).on_click(edit))
-                .child(icon_button("delete", glyphs::DELETE, tr!("Delete")).on_click(delete))
-        })
+        let edit = icon_button("edit", glyphs::EDIT, tr!("Edit")).on_click(edit);
+        let delete = icon_button("delete", glyphs::DELETE, tr!("Delete")).on_click(delete);
+        let own = [edit, delete].into_iter().filter(|_| item.editable);
+        div().flex_none().flex().children(self.share_button(item, cx)).children(own)
     }
 
-    pub fn blocked_bar(&self, item: &Item) -> Option<InfoBar> {
+    /// Why a connection cannot be opened, and what to do when it is a choice of the user.
+    pub fn blocked_bar(&self, item: &Item, cx: &mut Context<Self>) -> Option<gpui::Div> {
         item.blocked.as_ref().map(|reason| {
-            InfoBar::new("blocked")
+            let bar = InfoBar::new("blocked")
                 .severity(InfoBarSeverity::Informational)
                 .message(text::blocked(reason))
                 .closable(false)
-                .open(true)
+                .open(true);
+            let choose = self.identity_button(item, cx).map(|b| div().flex().child(b));
+            div().w_full().flex().flex_col().gap(px(8.0)).child(bar).children(choose)
         })
     }
 
@@ -206,7 +206,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 8] {
+    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 10] {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
@@ -260,6 +260,8 @@ impl Hub {
             self.confirm_action(cx),
             self.confirm_cleanup(cx),
             self.files_dialog(cx),
+            self.share_dialog(colors, cx),
+            self.identity_dialog(colors, cx),
         ]
     }
 

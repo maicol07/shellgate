@@ -30,13 +30,14 @@ impl Form {
     }
 
     fn with(catalog: &Catalog, id: Option<String>, draft: Draft) -> Self {
-        let mut gateways = catalog.gateways();
+        let mut gateways = catalog.gateways_for(id.as_deref());
         gateways.retain(|g| Some(&g.id) != id.as_ref());
         let user = match draft.ssh.as_ref().map(|s| &s.login) {
             Some(LoginDraft::User(user)) => user.clone(),
             _ => String::new(),
         };
-        Self { tags: draft.tags.join(", "), identities: catalog.identities(), gateways, user, id, draft }
+        let identities = catalog.identities_for(id.as_deref());
+        Self { tags: draft.tags.join(", "), identities, gateways, user, id, draft }
     }
 
     fn finished(&self) -> Draft {

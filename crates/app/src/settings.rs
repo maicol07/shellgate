@@ -26,19 +26,21 @@ const LANGUAGES: [(Language, &str); 2] = [(Language::English, "English"), (Langu
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Workspaces,
+    Teams,
     Ssh,
     Projects,
     Agents,
     Appearance,
 }
 
-const SECTIONS: [Section; 5] =
-    [Section::Workspaces, Section::Ssh, Section::Projects, Section::Agents, Section::Appearance];
+const SECTIONS: [Section; 6] =
+    [Section::Workspaces, Section::Teams, Section::Ssh, Section::Projects, Section::Agents, Section::Appearance];
 
 impl Section {
     fn title(self) -> SharedString {
         match self {
             Self::Workspaces => tr!("Workspaces and vaults"),
+            Self::Teams => tr!("Teams"),
             Self::Ssh => tr!("SSH agent"),
             Self::Projects => tr!("Files and projects"),
             Self::Agents => tr!("AI agents"),
@@ -49,6 +51,7 @@ impl Section {
     fn detail(self) -> SharedString {
         match self {
             Self::Workspaces => tr!("The active workspace, and new vaults"),
+            Self::Teams => tr!("What their identities are on this PC, and new teams"),
             Self::Ssh => tr!("Who keeps the keys, for each identity and in WSL"),
             Self::Projects => tr!("The editor, and where new clones go"),
             Self::Agents => tr!("How to connect them, and what they did"),
@@ -59,6 +62,7 @@ impl Section {
     fn glyph(self) -> Glyph {
         match self {
             Self::Workspaces => glyphs::LIBRARY,
+            Self::Teams => glyphs::PEOPLE,
             Self::Ssh => glyphs::PERMISSIONS,
             Self::Projects => glyphs::FOLDER,
             Self::Agents => glyphs::ROBOT,
@@ -77,7 +81,7 @@ pub struct NewVault {
 
 impl Hub {
     /// Saves a change of the settings, and shows the connections again.
-    fn configure(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+    pub fn configure(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         change(&mut self.settings);
         match self.settings.save() {
             Ok(()) => self.reload(cx),
@@ -113,6 +117,7 @@ impl Hub {
         };
         let cards = match section {
             Section::Workspaces => self.workspace_settings(colors, cx),
+            Section::Teams => self.team_settings(colors, cx),
             Section::Ssh => self.ssh_settings(colors, cx),
             Section::Projects => self.project_settings(colors, cx),
             Section::Agents => self.agents_settings(colors),

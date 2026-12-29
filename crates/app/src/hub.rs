@@ -38,6 +38,7 @@ use crate::{
     project::ProjectView,
     settings::{NewVault, Section},
     tabs::Tab,
+    team::Teams,
     text,
 };
 
@@ -81,6 +82,7 @@ pub struct Hub {
     /// The open section of the settings.
     pub configuring: Option<Section>,
     pub new_vault: NewVault,
+    pub teams: Teams,
     pub form: Option<Form>,
     pub diagnosis: Option<Diagnosis>,
     pub deleting: Option<Item>,
@@ -145,6 +147,7 @@ impl Hub {
             page: Page::List,
             configuring: None,
             new_vault: NewVault::default(),
+            teams: Teams::default(),
             form: None,
             diagnosis: None,
             deleting: None,
@@ -359,7 +362,9 @@ impl Hub {
         let categories = tree(&self.items, |_| true);
         let label = |name: SharedString, count| format!("{name}  {count}");
         let all = NavigationViewItem::new(LIST, label(tr!("All connections"), self.items.len())).icon(glyphs::HOME);
-        let menu = std::iter::once(all.into()).chain(categories.iter().map(category_item)).collect::<Vec<_>>();
+        let catalog = self.catalog.as_deref();
+        let categories = categories.iter().map(|b| category_item(catalog, b));
+        let menu = std::iter::once(all.into()).chain(categories).collect::<Vec<_>>();
         let (select, pane) = (cx.entity(), cx.entity());
         NavigationView::new("navigation")
             .back_button_visible(NavigationViewBackButtonVisible::Collapsed)
@@ -733,11 +738,13 @@ impl Colors {
 }
 
 /// A category in the menu, with those in it.
-fn category_item(branch: &Branch) -> NavigationViewMenuItem {
+fn category_item(catalog: Option<&Catalog>, branch: &Branch) -> NavigationViewMenuItem {
     let name = if branch.spot.name.is_empty() { tr!("No group") } else { branch.spot.name.clone().into() };
-    let inside: Vec<_> = branch.children.iter().filter(|b| b.spot.kind.is_none()).map(category_item).collect();
+    let inside = branch.children.iter().filter(|b| b.spot.kind.is_none());
+    let inside: Vec<_> = inside.map(|b| category_item(catalog, b)).collect();
+    let is_shared = catalog.is_some_and(|c| c.is_of_team(&branch.spot.id));
     NavigationViewItem::new(branch.spot.id.clone(), format!("{name}  {}", branch.count))
-        .icon(glyphs::FOLDER)
+        .icon(if is_shared { glyphs::PEOPLE } else { glyphs::FOLDER })
         .expanded(true)
         .children(inside)
         .into()

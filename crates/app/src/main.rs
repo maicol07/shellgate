@@ -25,6 +25,7 @@ mod project;
 mod scripts;
 mod settings;
 mod tabs;
+mod team;
 mod text;
 
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};

@@ -238,14 +238,14 @@ impl Hub {
             .children(item.production.then(|| production(colors)))
             .child(div().flex_1())
             .children(refresh)
-            .children(self.edit_buttons(item, cx))
+            .child(self.edit_buttons(item, cx))
             .children(self.environment_button(item, cx))
             .children(self.scripts_button(item, cx))
             .child(self.terminal_button(item, cx))
     }
 
     fn overview(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> Div {
-        let blocked = self.blocked_bar(item);
+        let blocked = self.blocked_bar(item, cx);
         let path = div()
             .flex()
             .flex_col()
