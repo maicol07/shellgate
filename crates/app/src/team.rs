@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px};
+use gpui::{
+    AnyElement, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px,
+};
 use gpui_winui::{
     Button, ComboBox, ContentDialog, ContentDialogButton, ContentDialogResult, ScrollViewer, TextBox, icons::glyphs,
     paint::hsla,
@@ -11,7 +13,7 @@ use shellgate_core::{Item, Mapped, Named, Publication, create_team};
 
 use crate::{
     hub::{Colors, Hub, IconButton, icon_button, two_lines},
-    settings::card,
+    settings::{expander, row},
     text,
 };
 
@@ -208,8 +210,8 @@ impl Hub {
             })
     }
 
-    pub fn team_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let mut cards = Vec::new();
+    pub fn team_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut identities = Vec::new();
         if let Some(catalog) = &self.catalog {
             for (identity, mapped) in catalog.team_identities() {
                 let detail = match mapped {
@@ -217,16 +219,21 @@ impl Hub {
                     Some(Mapped::User(user)) => tr!("The user %{name}", name = user),
                     Some(Mapped::Identity(id)) => catalog.name(id).into(),
                 };
-                let label = two_lines(identity.name.clone(), detail, colors);
-                let id = format!("identity/{}", identity.id).into();
-                cards.push(card(label, self.choose_button(id, identity, cx), colors));
+                let (name, id) = (identity.name.clone(), format!("identity/{}", identity.id).into());
+                identities.push(row(name, detail, self.choose_button(id, identity, cx), colors));
             }
+        }
+        let mut cards = Vec::new();
+        if !identities.is_empty() {
+            let detail = tr!("What they are on this PC");
+            let title = tr!("Identities of the teams");
+            cards.push(expander("team-identities", glyphs::CONTACT, title, detail, identities, colors));
         }
         cards.push(self.new_team(colors, cx));
         cards
     }
 
-    fn new_team(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
+    fn new_team(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let Teams { name, remote, creating, .. } = &self.teams;
         let edit = |id: &'static str, value: &str, cx: &mut Context<Self>, set: fn(&mut Teams, String)| {
             let hub = cx.entity();
@@ -245,19 +252,14 @@ impl Hub {
             .on_click(cx.listener(|hub, _, _, cx| hub.create_team(cx)));
         let about = tr!("In a git repository without a vault. Then share the connections one at a time: \
                      no key and no password goes in it. To join a team, add its repository as a vault.");
-        div()
+        let form = div()
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .p(px(16.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(colors.stroke)
-            .bg(colors.card)
-            .child(two_lines(tr!("Create a team"), about, colors))
             .child(edit("team-name", name, cx, |t, text| t.name = text).header(tr!("Name")))
             .child(edit("team-remote", remote, cx, |t, text| t.remote = text).header(tr!("Git repository")))
-            .child(div().flex().child(create))
+            .child(div().flex().child(create));
+        expander("new-team", glyphs::PEOPLE, tr!("Create a team"), about, vec![form], colors)
     }
 
     fn create_team(&mut self, cx: &mut Context<Self>) {

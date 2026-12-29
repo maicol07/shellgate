@@ -36,7 +36,7 @@ use crate::{
     motion::{Pane, Wheel, clip, enter},
     ports::Ports,
     project::ProjectView,
-    settings::{NewVault, Section},
+    settings::NewVault,
     tabs::Tab,
     team::Teams,
     text,
@@ -79,8 +79,6 @@ pub struct Hub {
     pub error: Option<SharedString>,
     section: Option<Kind>,
     pub page: Page,
-    /// The open section of the settings.
-    pub configuring: Option<Section>,
     pub new_vault: NewVault,
     pub teams: Teams,
     pub form: Option<Form>,
@@ -146,7 +144,6 @@ impl Hub {
             error,
             section: None,
             page: Page::List,
-            configuring: None,
             new_vault: NewVault::default(),
             teams: Teams::default(),
             form: None,
@@ -402,7 +399,6 @@ impl Hub {
                             Page::List
                         }
                     };
-                    hub.configuring = None;
                     if hub.page == Page::Cleanup {
                         hub.search_stale(cx);
                     }
@@ -661,9 +657,7 @@ impl Render for Hub {
             |id: &'static str, page: AnyElement| ScrollViewer::new(id).size_full().child(page).into_any_element();
         let (shown, page) = match (self.tab_page(colors, window, cx), self.page) {
             (Some(page), _) => ("tab".into(), page),
-            (None, Page::Settings) => {
-                (format!("settings/{:?}", self.configuring), scroll("settings", self.settings_page(colors, cx)))
-            }
+            (None, Page::Settings) => ("settings".into(), scroll("settings", self.settings_page(colors, cx))),
             (None, Page::Cleanup) => {
                 ("cleanup".into(), scroll("cleanup", self.cleanup_page(colors, cx).into_any_element()))
             }

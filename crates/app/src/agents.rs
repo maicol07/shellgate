@@ -7,14 +7,14 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, IntoElement, ParentElement, Render, SharedString,
-    Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
+    AnyElement, App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, IntoElement, ParentElement, Render,
+    SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
 };
-use gpui_winui::{Button, ScrollViewer, TitleBar, ToggleSwitch, WinUiRoot, paint::hsla};
+use gpui_winui::{Button, ScrollViewer, TitleBar, ToggleSwitch, WinUiRoot, icons::glyphs, paint::hsla};
 use shellgate_core::{Approval, Item, Permission, Record, Request, Settings, Workspace, visible};
 
 use crate::{
-    hub::{Colors, Hub, now, two_lines},
+    hub::{Colors, Hub, now},
     motion::{self, Wheel},
     settings, text,
 };
@@ -65,14 +65,14 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn agents_settings(&self, colors: Colors) -> Vec<gpui::Div> {
+    pub fn agents_settings(&self, colors: Colors) -> Vec<AnyElement> {
         let copy = Button::new("agents-setup")
             .content(tr!("Copy command"))
             .on_click(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(SETUP.into())));
         let count = tr!("Connections enabled: %{count}", count = self.agents.allowed.len());
         let setup = tr!("%{count}. To add Shellgate to Claude Code: %{command}", count = count, command = SETUP);
-        let mut cards = vec![settings::card(two_lines(tr!("MCP server"), setup, colors), copy, colors)];
-        cards.extend(self.agents.records.iter().map(|record| {
+        let mut cards = vec![settings::card(glyphs::ROBOT, tr!("MCP server"), setup, copy, colors)];
+        let records = self.agents.records.iter().map(|record| {
             let detail = visible(&record.detail).replace('\n', " ");
             let title = format!("{}: {} {detail}", record.connection, record.tool);
             let when = format!("{}, {}", text::ago(now().saturating_sub(record.time)), record.client);
@@ -82,8 +82,13 @@ impl Hub {
                 Permission::Refused => tr!("Refused"),
                 Permission::Production => tr!("Blocked: production"),
             };
-            settings::card(two_lines(title, when, colors), outcome, colors)
-        }));
+            settings::row(title, when, outcome, colors)
+        });
+        let records: Vec<_> = records.collect();
+        if !records.is_empty() {
+            let (title, detail) = (tr!("What they did"), tr!("The last requests, also those that were refused"));
+            cards.push(settings::expander("records", glyphs::HISTORY, title, detail, records, colors));
+        }
         cards
     }
 }
