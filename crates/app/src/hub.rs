@@ -7,13 +7,13 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Hsla, Image, IntoElement, ParentElement, Render, SharedString, Styled,
-    WeakEntity, Window, div, prelude::*, px, relative,
+    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Point, Render,
+    SharedString, Styled, WeakEntity, Window, div, prelude::*, px, relative, size,
 };
 use gpui_winui::{
     AutoSuggestBox, Button, Expander, FontIcon, HorizontalAlignment, InfoBar, InfoBarSeverity, KeyboardAccelerator,
     NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewMenuItem, ProgressRing,
-    ScrollViewer, ToggleButton, active_theme,
+    ScrollViewer, ToggleButton, ToolTip, ToolTipExt, ToolTipPlacement, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::{Color, ThemeVariant, keys},
@@ -436,7 +436,11 @@ impl Hub {
                     Button::new("refresh")
                         .content(tr!("Refresh"))
                         .disabled(refreshing)
-                        .on_click(cx.listener(move |hub, _, _, cx| hub.refresh(asked.clone(), cx))),
+                        .on_click(cx.listener(move |hub, _, _, cx| hub.refresh(asked.clone(), cx)))
+                        .tool_tip(
+                            "refresh-tip",
+                            ToolTip::new(tr!("Ask again which systems there are and their state")),
+                        ),
                 );
         }
         if has_vaults {
@@ -448,8 +452,11 @@ impl Hub {
                 },
             )));
         }
-        let (glyph, label) =
-            if has_vaults { (glyphs::SYNC, tr!("Sync")) } else { (glyphs::REFRESH, tr!("Reload the vault")) };
+        let (glyph, label) = if has_vaults {
+            (glyphs::SYNC, tr!("Sync the vaults: send and receive the changes"))
+        } else {
+            (glyphs::REFRESH, tr!("Reload the vault"))
+        };
         actions = actions.child(icon_button("reload", glyph, label).disabled(self.syncing).on_click(cx.listener(
             |hub, _, _, cx| {
                 hub.error = None;
@@ -762,8 +769,39 @@ pub fn page(title: SharedString, actions: Option<gpui::Div>) -> gpui::Div {
     )
 }
 
-pub fn icon_button(id: &'static str, glyph: Glyph, label: SharedString) -> Button {
-    Button::new(id).subtle().accessibility_label(label).content(FontIcon::new(glyph).font_size(16.0).into_any_element())
+/// A button with only an icon, which its tooltip explains.
+#[derive(IntoElement)]
+pub struct IconButton {
+    id: &'static str,
+    label: SharedString,
+    button: Button,
+}
+
+pub fn icon_button(id: &'static str, glyph: Glyph, label: SharedString) -> IconButton {
+    let icon = FontIcon::new(glyph).font_size(16.0).into_any_element();
+    let button = Button::new(id).subtle().accessibility_label(label.clone()).content(icon);
+    IconButton { id, label, button }
+}
+
+impl IconButton {
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.button = self.button.disabled(disabled);
+        self
+    }
+
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.button = self.button.on_click(handler);
+        self
+    }
+}
+
+impl RenderOnce for IconButton {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Below the button and not at the pointer, where it would cover the icon.
+        let button = Bounds::new(Point::default(), size(px(40.0), px(36.0)));
+        let tip = ToolTip::new(self.label).placement(ToolTipPlacement::Bottom).placement_rect(button);
+        self.button.tool_tip((self.id, 1usize), tip)
+    }
 }
 
 pub fn production(colors: Colors) -> gpui::Div {

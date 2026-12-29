@@ -51,7 +51,7 @@ impl Hub {
             .child(div().pr(px(8.0)).child(picture(&self.icons, &item, 36.0, colors)))
             .child(title.flex_1().text_size(px(20.0)))
             .child(self.edit_buttons(&item, cx))
-            .child(icon_button("close-pane", glyphs::CANCEL, tr!("Close the details")).on_click(close));
+            .child(icon_button("close-pane", glyphs::CLOSE_PANE, tr!("Close the details")).on_click(close));
         let mut pane = div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(header);
         if item.production {
             pane = pane.child(div().flex().child(production(colors)));

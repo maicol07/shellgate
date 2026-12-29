@@ -10,7 +10,7 @@ use gpui_winui::{
 use shellgate_core::{Item, Mapped, Named, Publication, create_team};
 
 use crate::{
-    hub::{Colors, Hub, icon_button, two_lines},
+    hub::{Colors, Hub, IconButton, icon_button, two_lines},
     settings::card,
     text,
 };
@@ -52,7 +52,7 @@ impl Choosing {
 }
 
 impl Hub {
-    pub fn share_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<Button> {
+    pub fn share_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<IconButton> {
         let catalog = self.catalog.as_ref().filter(|c| c.is_shareable(&item.id) && !c.teams().is_empty())?;
         let (teams, item) = (catalog.teams(), item.clone());
         Some(icon_button("share", glyphs::SHARE, tr!("Share with a team")).on_click(cx.listener(

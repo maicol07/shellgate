@@ -1001,7 +1001,15 @@ impl Hub {
                 },
             ))
         };
-        div().flex_none().flex().flex_wrap().gap(px(8.0)).children([copy, clip, paste, edit, rename, last])
+        div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(copy)
+            .child(clip)
+            .child(paste)
+            .children([edit, rename, last])
     }
 
     pub fn files_dialog(&self, cx: &mut Context<Self>) -> ContentDialog {
