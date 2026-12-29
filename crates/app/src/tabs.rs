@@ -154,7 +154,6 @@ impl Hub {
         let room = f32::from(window.viewport_size().width) - 400.0;
         let width = (TAB_WIDTH * count as f32 + 24.0).min(room);
         let theme = active_theme(cx);
-        let height = theme.double(keys::TITLE_BAR_EXPANDED_HEIGHT) as f32;
         // The tabs draw their own part of the line. The rest reaches the edges of the window, which cut it.
         let line = hsla(theme.color(keys::TAB_VIEW_BORDER_BRUSH));
         let line = || div().absolute().bottom_0().h(px(1.0)).bg(line);
@@ -174,24 +173,23 @@ impl Hub {
             .child(TitleBar::interactive(menu))
             .child(img(LOGO.clone()).size(px(16.0)).flex_none())
             .child(div().text_size(px(12.0)).child("Shellgate"));
-        let bar = TitleBar::new("title-bar")
+        TitleBar::new("title-bar")
+            // By default it is taller than the tabs.
+            .height(STRIP)
             .window_title_bar(true)
             .content_alignment(TitleBarContentAlignment::Stretch)
             .content_is_drag_region(true)
             .content(
                 div()
                     .w_full()
-                    .h(px(height))
+                    .h(px(STRIP))
                     .flex()
-                    .items_start()
                     .child(name)
                     .child(TitleBar::interactive(
                         div().flex_none().w(px(width)).h(px(STRIP)).overflow_hidden().child(tabs),
                     ))
                     .child(div().relative().flex_1().h(px(STRIP)).child(line().left_0().right(px(-400.0)))),
-            );
-        // The library makes it taller than the tabs, with an empty space above them.
-        div().flex_none().h(px(STRIP)).overflow_hidden().child(bar)
+            )
     }
 
     /// The system of the tab that is shown.
