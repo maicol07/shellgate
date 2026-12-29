@@ -1,41 +1,42 @@
 # Shellgate
 
-Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con i vault XPipe v24+. Il piano, con le fasi e le decisioni, è in `docs/PLAN.md`.
+Desktop hub to open shells and files on nested remote systems, compatible with XPipe v24+ vaults. The plan, with its phases and decisions, is in `docs/PLAN.md`.
 
-- `crates/core`: vault, percorsi, configurazione SSH, avvio dei processi. Nessun codice GPUI.
-- `crates/cli`: eseguibile `shellgate`: CLI, `tui/` (ratatui) e `mcp.rs` (rmcp).
-- `crates/app`: eseguibile `shellgate-app`, GPUI con `gpui-winui`. Testi in inglese dentro `tr!`, con la traduzione in `locales/it.yml` (un test controlla che ci siano tutte); CLI e messaggi del core solo in inglese.
+- `crates/core`: vault, paths, SSH configuration, process launching. No GPUI code.
+- `crates/cli`: the `shellgate` executable: CLI, `tui/` (ratatui) and `mcp.rs` (rmcp).
+- `crates/app`: the `shellgate-app` executable, GPUI with `gpui-winui`. Texts are in English inside `tr!`, translated in `locales/it.yml` (a test checks that none is missing); the CLI and core messages are only in English.
 
-## Regole
+## Rules
 
-- Mai scrivere in `~/.xpipe`: si modifica solo il clone git del workspace, sotto `%LOCALAPPDATA%\shellgate\vaults`.
-- Il JSON del vault si scrive solo con `json::to_string`, partendo dal file letto: XPipe e Shellgate devono produrre gli stessi byte.
-- Nuove versioni del formato: provarle con XPipe, poi alzare `NEWEST_WRITABLE` in `vault.rs`.
-- Processi che possono bloccarsi (rete, agenti) passano da `process::run`, con un tempo massimo.
-- Ogni valore del vault è input non fidato: passa da `ssh_config::is_safe`, o da un controllo più stretto, prima di arrivare a un comando o a un file di configurazione.
-- Un riferimento tra voci passa da `Catalog::refer`, che impedisce di usare quelle di un altro vault.
-- AWS, Kubernetes e Docker si interrogano solo su richiesta dell'utente o dopo che l'ha già fatto: possono chiedere un'approvazione.
-- Ciò che non è supportato va rifiutato con un `ResolveError`, mai ignorato.
-- Il quoting remoto passa solo da `quote.rs` e deve valere per shell POSIX e `fish`.
-- I file si scrivono solo con `copy_file` e `copy_dir`: file temporaneo, controllo della versione, poi rinomina. Mai direttamente sull'originale.
-- I nomi che arrivano da altri sistemi diventano una destinazione solo con `Files::place`, mai con `join`.
-- Un indirizzo di repository passa da `Repository::parse`: solo HTTP e SSH, mai password. Altre forme possono eseguire programmi.
-- Uno script del vault parte solo dopo che l'utente ne ha visto il testo, ripulito da `visible`; l'approvazione vale per quel testo (`Script::digest`), non per la voce.
-- Un tunnel ascolta solo su `127.0.0.1` e non deve sopravvivere al programma.
-- Un'icona si scarica solo su scelta dell'utente; nel vault va l'immagine, mai un indirizzo da contattare. Quelle del vault passano da `icon::load`, che ne limita le dimensioni.
-- Le chiamate OLE di `exchange.rs` non si fanno dentro un `update` di GPUI: Windows può richiamare la finestra.
-- MCP: un agente vede solo le connessioni di `Workspace::agent_connections`; delle altre non deve sapere nemmeno che esistono. Liste e log sono liberi, tutto il resto passa da `Call::ask` (finestra `shellgate-app --approve`, valida per il digest della richiesta); in produzione niente modifiche. Ogni azione va nel registro prima di partire.
-- TUI: tasti, pulsanti, barra in basso, aiuto e menu nascono dallo stesso `Command`; i lavori lenti passano da `App::work`; il testo di altri sistemi passa da `visible`.
-- Windows Terminal avvia `shellgate --workspace <nome> exec <id>`, mai il comando vero.
-- `gpui-pre` resta alla versione esatta richiesta da `gpui-winui`.
+- Never write in `~/.xpipe`: only the workspace's git clone is changed, under `%LOCALAPPDATA%\shellgate\vaults`.
+- Vault JSON is written only with `json::to_string`, starting from the file that was read: XPipe and Shellgate must produce the same bytes.
+- New versions of the format: try them with XPipe, then raise `NEWEST_WRITABLE` in `vault.rs`.
+- Processes that can hang (network, agents) go through `process::run`, with a time limit.
+- Every vault value is untrusted input: it goes through `ssh_config::is_safe`, or a stricter check, before it reaches a command or a configuration file.
+- A reference between entries goes through `Catalog::refer`, which prevents the use of those of another vault.
+- AWS, Kubernetes and Docker are queried only when the user asks, or has asked before: they may request an approval.
+- What is not supported is refused with a `ResolveError`, never ignored.
+- Remote quoting goes only through `quote.rs`, and must hold for POSIX shells and `fish`.
+- Files are written only with `copy_file` and `copy_dir`: temporary file, version check, then rename. Never straight onto the original.
+- Names that come from other systems become a destination only through `Files::place`, never through `join`.
+- A repository address goes through `Repository::parse`: only HTTP and SSH, never passwords. Other forms can run programs.
+- A vault script starts only after the user has seen its text, cleaned by `visible`; the approval is for that text (`Script::digest`), not for the entry.
+- A tunnel listens only on `127.0.0.1` and must not outlive the program.
+- An icon is downloaded only when the user picks it; the image goes in the vault, never an address to contact. Those in the vault go through `icon::load`, which limits their size.
+- The OLE calls in `exchange.rs` are never made inside a GPUI `update`: Windows may call the window back.
+- MCP: an agent sees only the connections in `Workspace::agent_connections`; it must not even know that the others exist. Lists and logs are free, everything else goes through `Call::ask` (the `shellgate-app --approve` window, valid for the digest of the request); nothing is changed in production. Every action is recorded before it starts.
+- TUI: keys, buttons, bottom bar, help and menu come from the same `Command`; slow work goes through `App::work`; text from other systems goes through `visible`.
+- Shellgate's own folders are readable only by the user (`paths::protect`): OpenSSH refuses a configuration that others can change.
+- Windows Terminal launches `shellgate --workspace <name> exec <id>`, never the real command.
+- `gpui-pre` stays at the exact version required by `gpui-winui`.
 
-## Comandi
+## Commands
 
     cargo test
-    cargo test -- --ignored        # portachiavi di questo PC e vault reale in SHELLGATE_VAULT, in sola lettura
+    cargo test -- --ignored        # this PC's credential store, and the real vault in SHELLGATE_VAULT, read-only
     cargo clippy --all-targets
     cargo run -p shellgate -- ls
     cargo build && target/debug/shellgate-app.exe
-    installer/build.ps1            # installer in target/installer, con Inno Setup
+    installer/build.ps1            # installer in target/installer, with Inno Setup
 
-`shellgate-app` cerca `shellgate.exe` nella propria cartella: compilare l'intero workspace. `SHELLGATE_VAULT` indica un vault diverso.
+`shellgate-app` looks for `shellgate.exe` in its own folder: build the whole workspace. `SHELLGATE_VAULT` points to a different vault.
