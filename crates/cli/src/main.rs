@@ -1,3 +1,5 @@
+mod tui;
+
 use std::{
     error::Error,
     io::{BufRead, BufReader, IsTerminal, Write},
@@ -248,6 +250,8 @@ enum Action {
         #[arg(long)]
         clear: bool,
     },
+    /// Open the interface in this terminal, for the mouse and the keyboard
+    Tui,
     /// Write the vault's SSH hosts to a file that ~/.ssh/config can include
     SshConfig,
 }
@@ -326,6 +330,13 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
     if let Action::Sync { prefer } = cli.command {
         return sync_all(&workspace, prefer);
     }
+    if let Action::Tui = cli.command {
+        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+            return Err("this needs a terminal".into());
+        }
+        survive_ctrl_c()?;
+        return tui::run(workspace).map(|()| ExitCode::SUCCESS);
+    }
     let mut catalog = Catalog::load(&workspace)?;
     match cli.command {
         Action::Ls { filter, json } => {
@@ -350,6 +361,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         Action::Exec { connection, entrance, command } => {
             let item = catalog.find(&connection)?;
             let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+            survive_ctrl_c()?;
             let status = launch(&mut catalog, &item.id, &entrance.into(), &command, tty)?;
             return Ok(ExitCode::from(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1)));
         }
@@ -472,8 +484,8 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
                 println!("{}", visible(&format!("{}  {} ({}): {why}", item.id, item.name, item.group)));
             }
         }
-        Action::Password { identity, op, clear } => set_password(&catalog, &identity, op, clear)?,
-        Action::Workspace { .. } | Action::Sync { .. } | Action::WslAgent { .. } | Action::AgentRelay => {
+        Action::Password { identity, op, clear } => choose_password(&catalog, &identity, op, clear)?,
+        Action::Workspace { .. } | Action::Sync { .. } | Action::Tui | Action::WslAgent { .. } | Action::AgentRelay => {
             unreachable!("handled before the vault is read")
         }
         Action::SshConfig => {
@@ -614,6 +626,7 @@ fn run_script(
         return Err(format!("{warning}: read the text above and add --yes to run it on {}{place}", item.name).into());
     }
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    survive_ctrl_c()?;
     let status = run_here(catalog, &route, route.run_command(&command, tty))?;
     Ok(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1))
 }
@@ -789,7 +802,16 @@ fn workspaces(action: Option<WorkspaceAction>) -> Result<(), Box<dyn Error>> {
     Ok(settings.save()?)
 }
 
-fn set_password(catalog: &Catalog, name: &str, op: Option<String>, clear: bool) -> Result<(), Box<dyn Error>> {
+/// Where the password of an identity comes from.
+enum PasswordFrom {
+    Keyring(String),
+    /// An `op://` reference.
+    OnePassword(String),
+    /// Asked every time.
+    Nowhere,
+}
+
+fn choose_password(catalog: &Catalog, name: &str, op: Option<String>, clear: bool) -> Result<(), Box<dyn Error>> {
     let mut named: Vec<Named> = catalog.identities();
     named.extend(catalog.gateways());
     let lower = name.to_lowercase();
@@ -797,29 +819,51 @@ fn set_password(catalog: &Catalog, name: &str, op: Option<String>, clear: bool) 
     let [identity] = found[..] else {
         return Err(format!("{} identities are called \"{name}\"", found.len()).into());
     };
+    let from = match op {
+        _ if clear => PasswordFrom::Nowhere,
+        Some(reference) => PasswordFrom::OnePassword(reference),
+        None => PasswordFrom::Keyring(rpassword::prompt_password(format!("Password for {}: ", identity.name))?),
+    };
+    let targets = set_password(catalog, &identity.id, from)?;
+    if !clear {
+        println!("Only these systems will receive it. For new ones, run this command again:");
+        targets.iter().for_each(|t| println!("  {t}"));
+    }
+    Ok(())
+}
+
+/// Gives the systems that will receive the password.
+fn set_password(catalog: &Catalog, identity: &str, from: PasswordFrom) -> Result<Vec<String>, Box<dyn Error>> {
     let mut settings = Settings::load()?;
     let workspace = settings.workspaces.iter_mut().find(|w| w.name == catalog.workspace().name);
     let workspace = workspace.ok_or("passwords need a workspace, not a vault given with --vault")?;
-    if clear {
-        workspace.passwords.remove(&identity.id);
-        workspace.password_targets.remove(&identity.id);
-        forget_password(&identity.id)?;
-    } else if let Some(reference) = op {
-        if !reference.starts_with("op://") {
+    let source = match from {
+        PasswordFrom::Nowhere => {
+            workspace.passwords.remove(identity);
+            workspace.password_targets.remove(identity);
+            forget_password(identity)?;
+            settings.save()?;
+            return Ok(Vec::new());
+        }
+        PasswordFrom::OnePassword(reference) if !reference.starts_with("op://") => {
             return Err("the reference must start with op://".into());
         }
-        workspace.passwords.insert(identity.id.clone(), reference);
-    } else {
-        store_password(&identity.id, &rpassword::prompt_password(format!("Password for {}: ", identity.name))?)?;
-        workspace.passwords.insert(identity.id.clone(), KEYRING.into());
-    }
-    if !clear {
-        let targets = catalog.password_targets(&identity.id);
-        println!("Only these systems will receive it. For new ones, run this command again:");
-        targets.iter().for_each(|t| println!("  {t}"));
-        workspace.password_targets.insert(identity.id.clone(), targets);
-    }
-    Ok(settings.save()?)
+        PasswordFrom::OnePassword(reference) => reference,
+        PasswordFrom::Keyring(password) => {
+            store_password(identity, &password)?;
+            KEYRING.into()
+        }
+    };
+    let targets = catalog.password_targets(identity);
+    workspace.passwords.insert(identity.into(), source);
+    workspace.password_targets.insert(identity.into(), targets.clone());
+    settings.save()?;
+    Ok(targets)
+}
+
+/// Ctrl+C in a shell of Windows reaches every program of the terminal: it is for the shell, not for this one.
+fn survive_ctrl_c() -> Result<(), ctrlc::Error> {
+    ctrlc::set_handler(|| {})
 }
 
 /// `ssh` reads the answer from the standard output, so the question goes to the console.
