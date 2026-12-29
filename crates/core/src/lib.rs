@@ -1,5 +1,6 @@
 //! Vault access, connection paths and process launching. No UI code.
 
+mod agents;
 mod askpass;
 mod bridge;
 mod catalog;
@@ -29,6 +30,7 @@ mod tunnel;
 mod vault;
 mod workspace;
 
+pub use agents::{AgentsError, Approval, Permission, Record, Request};
 pub use askpass::{Answer, AskpassError, VARIABLE as ASKPASS_VARIABLE, answer as askpass};
 pub use bridge::{BridgeError, bridge_agent, relay_agent, unbridge_agent};
 pub use catalog::{Catalog, Item, Kind, LookupError, Named, ResolveError, State};
@@ -37,13 +39,13 @@ pub use diagnose::{Failure, Reason, Step, check, steps};
 pub use edit::{Draft, EditError, LoginDraft, SshDraft};
 pub use files::{
     Edit, Expected, FileEntry, FileKind, Files, FilesError, Listing, Progress, Start, copy_dir, copy_file, editors,
-    pick,
+    pick, read_text, write_text,
 };
 pub use hop::{Hop, Route};
 pub use icon::{IconError, Png, repository_icon, site_icon};
 pub use ide::{Ide, ides};
 pub use live::{LiveError, refresh};
-pub use many::{AskError, Reply, ask_all};
+pub use many::{AskError, Reply, ask, ask_all};
 pub use operate::{Action, LOG_LINES, Log};
 pub use password::{KEYRING, PasswordError, forget as forget_password, store as store_password};
 pub use paths::PathsError;

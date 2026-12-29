@@ -161,6 +161,19 @@ impl Catalog {
         }
         Ok((route, command))
     }
+
+    /// The last lines of the log of a connection.
+    pub fn last_log(&self, id: &str, unit: Option<&str>) -> Result<String, LiveError> {
+        let (route, mut command) = self.log_command(id, unit)?;
+        command.retain(|a| a != "--follow");
+        let output = live::run(self, &route, &command)?;
+        if !output.success() {
+            return Err(LiveError::Failed(live::reason(&output.stderr)));
+        }
+        // Containers write on both.
+        let text = String::from_utf8_lossy(&output.stdout) + output.stderr.as_str();
+        Ok(text.lines().map(plain).collect::<Vec<_>>().join("\n"))
+    }
 }
 
 fn checked(value: &str) -> Result<&str, ResolveError> {

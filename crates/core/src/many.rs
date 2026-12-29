@@ -56,7 +56,8 @@ pub fn ask_all(catalog: &Catalog, ids: &[String], line: &str, done: impl Fn(usiz
     });
 }
 
-fn ask(catalog: &Catalog, id: &str, line: &str) -> Result<Reply, AskError> {
+/// Like [`ask_all`], on one connection.
+pub fn ask(catalog: &Catalog, id: &str, line: &str) -> Result<Reply, AskError> {
     let route = catalog.route(id)?;
     let mut line = line.to_string();
     if route.hops.is_empty() {

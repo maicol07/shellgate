@@ -150,6 +150,29 @@ pub(super) fn fetch(from: &Files, path: &str, target: &str, progress: &Progress)
     Ok(version)
 }
 
+/// The content of a file, if it is a text of at most `longest` bytes.
+pub fn read_text(from: &Files, path: &str, longest: u64) -> Result<String, FilesError> {
+    let progress = Progress::default();
+    let (mut source, _) = read_file(from, path, &progress)?;
+    if source.size > longest {
+        return Err(FilesError::Unsupported("the file is too long"));
+    }
+    let mut content = Vec::new();
+    source.content.read_to_end(&mut content).map_err(|e| local::error(path, e))?;
+    if content.len() as u64 != source.size {
+        return Err(FilesError::Incomplete);
+    }
+    source.finish()?;
+    String::from_utf8(content).map_err(|_| FilesError::Unsupported("the file is not a text"))
+}
+
+/// Writes a whole file, like [`copy_file`].
+pub fn write_text(to: &Files, target: &str, text: &str, expected: &Expected) -> Result<String, FilesError> {
+    let content = Cursor::new(text.as_bytes().to_vec());
+    let source = Source { size: text.len() as u64, content: Box::new(content), running: None, end: None };
+    write_file(source, to, target, expected, &Progress::default())
+}
+
 fn read_file<'a>(from: &Files, path: &str, progress: &'a Progress) -> Result<(Source<'a>, String), FilesError> {
     let (mut source, version) = match &from.0 {
         Backend::Local => {

@@ -13,7 +13,7 @@ use std::{path::PathBuf, sync::Arc};
 
 pub use edit::{Edit, editors};
 pub use local::pick;
-pub use transfer::{Expected, Progress, copy_dir, copy_file};
+pub use transfer::{Expected, Progress, copy_dir, copy_file, read_text, write_text};
 
 use crate::{
     catalog::{Catalog, ResolveError},
