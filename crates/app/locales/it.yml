@@ -52,6 +52,7 @@ _version: 1
 "Cloning": "Clonazione in corso"
 "Close the port": "Chiudi la porta"
 "Close": "Chiudi"
+"Close the details": "Chiudi i dettagli"
 "Code %{code}": "Codice %{code}"
 "Command": "Comando"
 "Command, such as: df -h /": "Comando, ad esempio: df -h /"

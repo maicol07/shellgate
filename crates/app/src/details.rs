@@ -33,7 +33,7 @@ impl Hub {
                 ("details-pane", self.details(item, colors, cx), None)
             }
         };
-        let pane = div().w(px(340.0)).flex_none().h_full().flex().flex_col().border_l_1().border_color(colors.stroke);
+        let pane = div().size_full().flex().flex_col().border_l_1().border_color(colors.stroke);
         let content = div().flex_1().min_h(px(0.0)).child(ScrollViewer::new(id).size_full().child(content));
         Some(pane.child(content).children(footer))
     }
@@ -62,6 +62,8 @@ impl Hub {
                 .child(icon_button("edit", glyphs::EDIT, tr!("Edit")).on_click(edit))
                 .child(icon_button("delete", glyphs::DELETE, tr!("Delete")).on_click(delete));
         }
+        let close = cx.listener(|hub, _, _, cx| hub.close_pane(cx));
+        let header = header.child(icon_button("close-pane", glyphs::CANCEL, tr!("Close the details")).on_click(close));
         let mut pane = div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(header);
         if item.production {
             pane = pane.child(div().flex().child(production(colors)));

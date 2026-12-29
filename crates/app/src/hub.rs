@@ -33,6 +33,7 @@ use crate::{
     live::{self, Request, Source},
     log::LogView,
     many::Many,
+    motion::{Pane, Wheel, clip, enter},
     ports::Ports,
     project::ProjectView,
     settings::NewVault,
@@ -49,7 +50,7 @@ const MANY: &str = "many";
 const ROW_HEIGHT: f32 = 48.0;
 const RECENT: usize = 3;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     List,
     Files,
@@ -112,6 +113,8 @@ pub struct Hub {
     toggled: HashSet<(Kind, String)>,
     pub selected: Option<String>,
     pane_open: bool,
+    pub pane: Pane,
+    wheel: Wheel,
 }
 
 struct Group {
@@ -163,6 +166,8 @@ impl Hub {
             toggled: HashSet::new(),
             selected: None,
             pane_open: true,
+            pane: Pane::default(),
+            wheel: Wheel::default(),
         };
         if hub.error.is_none() {
             hub.reload(cx);
@@ -311,7 +316,15 @@ impl Hub {
         &self.items
     }
 
+    /// After the side pane has closed.
+    pub fn leave_pane(&mut self, cx: &mut Context<Self>) {
+        self.form = None;
+        self.select(None, cx);
+        cx.notify();
+    }
+
     fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.pane.keep();
         if self.selected != id {
             (self.selected, self.form, self.diagnosis, self.scale) = (id, None, None, None);
             self.load_project(cx);
@@ -661,12 +674,19 @@ impl Render for Hub {
             (None, Page::Many) => self.many_page(colors, cx),
             (None, Page::List) => scroll("list", self.list(colors, cx)),
         };
+        let shown = match (&self.log, self.page) {
+            (Some(_), _) => "log".to_string(),
+            (None, Page::List) => format!("list/{:?}", self.section),
+            (None, page) => format!("{page:?}"),
+        };
+        // Logs have long lines.
+        let side = self.log.is_none().then(|| self.side_pane(colors, cx)).flatten();
+        let width = self.pane.width(side.is_some(), window, cx);
         let content = div()
             .size_full()
             .flex()
-            .child(div().flex_1().min_w(px(0.0)).h_full().child(page))
-            // Logs have long lines.
-            .children(self.log.is_none().then(|| self.side_pane(colors, cx)).flatten())
+            .child(div().flex_1().min_w(px(0.0)).h_full().overflow_hidden().child(enter(shown, page)))
+            .children(side.map(|side| clip(width, side)))
             .children(self.dialogs(colors, cx))
             .into_any_element();
         div()
@@ -675,6 +695,14 @@ impl Render for Hub {
             .flex_col()
             .text_size(px(14.0))
             .text_color(colors.primary)
+            .on_key_down(cx.listener(|hub, event: &gpui::KeyDownEvent, _, cx| {
+                // Not a form, which may have something written in it.
+                let details = hub.selected.is_some() && hub.form.is_none() && hub.log.is_none();
+                if details && event.keystroke.key == "escape" {
+                    hub.close_pane(cx);
+                }
+            }))
+            .child(self.wheel.layer())
             .child(self.title_bar(cx))
             .child(div().flex_1().min_h(px(0.0)).child(self.navigation(content, cx)))
     }

@@ -18,6 +18,7 @@ mod icons;
 mod live;
 mod log;
 mod many;
+mod motion;
 mod ports;
 mod project;
 mod scripts;
@@ -34,6 +35,7 @@ fn main() {
     }
     gpui_platform::application().run(|cx: &mut App| {
         gpui_winui::init(cx);
+        cx.set_reduce_motion(motion::is_reduced());
         cx.background_spawn(async { exchange::tidy() }).detach();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx))),

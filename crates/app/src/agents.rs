@@ -15,6 +15,7 @@ use shellgate_core::{Approval, Item, Permission, Record, Request, Settings, Work
 
 use crate::{
     hub::{Colors, Hub, now, two_lines},
+    motion::{self, Wheel},
     settings, text,
 };
 
@@ -86,6 +87,7 @@ impl Hub {
 struct Question {
     approval: Approval,
     ready: bool,
+    wheel: Wheel,
 }
 
 /// Runs instead of the main window.
@@ -101,6 +103,7 @@ pub fn ask() {
     });
     gpui_platform::application().run(|cx: &mut App| {
         gpui_winui::init(cx);
+        cx.set_reduce_motion(motion::is_reduced());
         let settings = Settings::load().unwrap_or_default();
         rust_i18n::set_locale(settings::locale(settings.language));
         let options = WindowOptions {
@@ -134,7 +137,7 @@ impl Question {
             });
         })
         .detach();
-        Self { approval, ready: false }
+        Self { approval, ready: false, wheel: Wheel::default() }
     }
 
     fn agree(&self, cx: &mut App) {
@@ -218,6 +221,7 @@ impl Render for Question {
             .flex_col()
             .text_size(px(14.0))
             .text_color(colors.primary)
+            .child(self.wheel.layer())
             .child(TitleBar::new("title-bar").title("Shellgate"))
             .child(content)
     }

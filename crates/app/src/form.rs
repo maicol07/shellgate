@@ -100,7 +100,11 @@ impl Form {
             hub.change(move |c| c.save(id.as_deref(), &draft).map(Some), text::edit_error, cx);
         }));
         let cancel = Button::new("cancel").content(tr!("Cancel")).on_click(cx.listener(|hub, _, _, cx| {
-            (hub.form, hub.error) = (None, None);
+            hub.error = None;
+            match hub.selected {
+                Some(_) => hub.form = None,
+                None => hub.close_pane(cx),
+            }
             cx.notify();
         }));
         div().flex().gap(px(8.0)).px(px(24.0)).py(px(16.0)).child(save).child(cancel)
