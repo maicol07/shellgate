@@ -3,7 +3,7 @@
 Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con i vault XPipe v24+. Il piano, con le fasi e le decisioni, è in `docs/PLAN.md`.
 
 - `crates/core`: vault, percorsi, configurazione SSH, avvio dei processi. Nessun codice GPUI.
-- `crates/cli`: eseguibile `shellgate`.
+- `crates/cli`: eseguibile `shellgate`: CLI, `tui/` (ratatui) e `mcp.rs` (rmcp).
 - `crates/app`: eseguibile `shellgate-app`, GPUI con `gpui-winui`. Testi in inglese dentro `tr!`, con la traduzione in `locales/it.yml` (un test controlla che ci siano tutte); CLI e messaggi del core solo in inglese.
 
 ## Regole
@@ -24,6 +24,8 @@ Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con 
 - Un tunnel ascolta solo su `127.0.0.1` e non deve sopravvivere al programma.
 - Un'icona si scarica solo su scelta dell'utente; nel vault va l'immagine, mai un indirizzo da contattare. Quelle del vault passano da `icon::load`, che ne limita le dimensioni.
 - Le chiamate OLE di `exchange.rs` non si fanno dentro un `update` di GPUI: Windows può richiamare la finestra.
+- MCP: un agente vede solo le connessioni di `Workspace::agent_connections`; delle altre non deve sapere nemmeno che esistono. Liste e log sono liberi, tutto il resto passa da `Call::ask` (finestra `shellgate-app --approve`, valida per il digest della richiesta); in produzione niente modifiche. Ogni azione va nel registro prima di partire.
+- TUI: tasti, pulsanti, barra in basso, aiuto e menu nascono dallo stesso `Command`; i lavori lenti passano da `App::work`; il testo di altri sistemi passa da `visible`.
 - Windows Terminal avvia `shellgate --workspace <nome> exec <id>`, mai il comando vero.
 - `gpui-pre` resta alla versione esatta richiesta da `gpui-winui`.
 

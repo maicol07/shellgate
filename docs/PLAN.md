@@ -82,8 +82,8 @@ Scelte di Shellgate:
 | EFS | I file system di rete già montati su un'istanza o in un pod si propongono nella casella del percorso | AWS non supporta EFS su Windows; nessun montaggio automatico, nessun elenco da `aws efs` |
 | Docker Compose e Swarm | CLI `docker` del server via SSH: container raggruppati per stack, servizi, nodi e task Swarm, log, riavvio, scala, aggiornamento | La shell in un task richiede l'accesso SSH al suo nodo; servizi e nodi si vedono solo da un manager |
 | CLI | `shellgate ls`, `open`, `exec`, `cp`, `tunnel`, `code`, con `--json` | |
-| TUI | `shellgate tui`, con `ratatui`: ricerca, stato, apertura | Nessun browser file all'inizio |
-| MCP | `shellgate mcp` via stdio, con `rmcp`. Disattivo finché non si abilita una connessione; sola lettura di base; comandi e scritture chiedono conferma in Shellgate; registro delle azioni; mai segreti nelle risposte | L'output dei server remoti può contenere istruzioni ostili: per questo la conferma non è affidata all'agente AI |
+| TUI | `shellgate tui`, con `ratatui`, mouse e tastiera: le stesse funzioni dell'app, file compresi | Le icone si scelgono ma non si vedono; niente trascinamento |
+| MCP | `shellgate mcp` via stdio, con `rmcp`. Disattivo finché non si abilita una connessione; sola lettura di base; lettura del contenuto dei file, comandi e scritture chiedono conferma in una finestra di Shellgate; registro delle azioni; mai segreti nelle risposte | L'output dei server remoti può contenere istruzioni ostili: per questo la conferma non è affidata all'agente AI |
 | Agente SSH | Scelta per identità con `IdentityAgent`: OpenSSH di Windows, 1Password, Pageant, pipe o socket personalizzato; ponte verso WSL | Shellgate non custodisce chiavi |
 | Repository | Vedi sotto | |
 
@@ -235,6 +235,8 @@ Stato al 29/12/2026: scritti repository, cloni e IDE; tunnel, scelta della shell
 - Non provati: container su host remoti, servizi Swarm, gli altri IDE JetBrains.
 
 ### 6. TUI e MCP
+Codice completo. L'abilitazione resta su questo PC (`agents.json`, con il registro `agents.log`), fuori dal vault: chi può scrivere nel vault non deve poterla cambiare. Limite: un agente che può avviare programmi su questo PC può usare `shellgate exec` senza passare da MCP.
+
 Verifica: un agente legge i log di una connessione abilitata, non vede le altre e non scrive senza conferma.
 
 ### 7. Vault del team
