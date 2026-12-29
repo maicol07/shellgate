@@ -12,7 +12,7 @@ use shellgate_core::{Conflict, Entrance, Failure, Item, Kind, Side, Step, check,
 
 use crate::{
     form::Form,
-    hub::{Colors, Hub, field, icon_button, production, two_lines, used},
+    hub::{Colors, Hub, field, icon_button, picture, production, two_lines, used},
     live, text,
 };
 
@@ -40,7 +40,14 @@ impl Hub {
 
     fn details(&self, item: Item, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let title = two_lines(item.name.clone(), text::kind(item.kind).to_string(), colors);
-        let mut header = div().flex().items_center().gap(px(4.0)).child(title.flex_1().text_size(px(20.0)));
+        let mut header = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .children(
+                self.icons.contains_key(&item.id).then(|| div().pr(px(8.0)).child(picture(&self.icons, &item, 32.0))),
+            )
+            .child(title.flex_1().text_size(px(20.0)));
         if item.editable {
             let (id, deleting) = (item.id.clone(), item.clone());
             let edit = cx.listener(move |hub, _, _, cx| {
@@ -84,7 +91,8 @@ impl Hub {
             _ => self.terminal_button(&item, cx).into_any_element(),
         };
         let scripts = self.scripts_button(&item, cx);
-        pane = pane.child(div().flex().flex_wrap().gap(px(8.0)).child(open).children(scripts));
+        let environment = self.environment_button(&item, cx);
+        pane = pane.child(div().flex().flex_wrap().gap(px(8.0)).child(open).children(environment).children(scripts));
         let command = format!("shellgate exec {}", item.id);
         let notes = item.notes.as_ref().and_then(|n| field(tr!("Notes"), n, colors));
         pane = pane
@@ -107,6 +115,7 @@ impl Hub {
             let browse = cx.listener(move |hub, _, _, cx| hub.show_files_of(&item, cx));
             div().flex_none().child(Button::new("files").stretch(true).content(tr!("Browse files")).on_click(browse))
         });
+        let icon = self.icon_section(&item, colors, cx);
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
         let diagnose = Button::new("diagnose")
             .stretch(true)
@@ -123,6 +132,7 @@ impl Hub {
             .children(log)
             .child(div().flex_none().child(diagnose))
             .child(div().flex_none().child(copy))
+            .children(icon)
             .into_any_element()
     }
 
@@ -170,7 +180,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 6] {
+    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 7] {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
@@ -215,7 +225,15 @@ impl Hub {
                 })
             });
         let script = self.confirm_script(colors, cx);
-        [delete, conflicts, script, self.confirm_action(cx), self.confirm_cleanup(cx), self.files_dialog(cx)]
+        [
+            delete,
+            conflicts,
+            script,
+            self.confirm_many(cx),
+            self.confirm_action(cx),
+            self.confirm_cleanup(cx),
+            self.files_dialog(cx),
+        ]
     }
 
     fn conflicts(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {

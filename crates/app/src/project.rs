@@ -329,10 +329,24 @@ impl Hub {
         Some(section.children(view.error.clone().map(|e| div().text_color(hsla(colors.critical)).child(e))))
     }
 
+    fn last_ide(&self, view: &ProjectView) -> Option<Ide> {
+        let last = view.project.as_ref().and_then(|p| p.ide.as_deref());
+        self.ides.iter().find(|i| Some(i.name) == last).or(self.ides.first()).cloned()
+    }
+
+    pub fn has_clone(&self, id: &str) -> bool {
+        self.project.as_ref().is_some_and(|p| p.id == id && p.clone.is_some())
+    }
+
+    pub fn open_in_last_ide(&mut self, cx: &mut Context<Self>) {
+        if let Some(ide) = self.project.as_ref().filter(|p| p.clone.is_some()).and_then(|p| self.last_ide(p)) {
+            self.open_project(ide, cx);
+        }
+    }
+
     /// Opens the last IDE used for the project, or another one from the menu.
     fn ide_button(&self, view: &ProjectView, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let last = view.project.as_ref().and_then(|p| p.ide.as_deref());
-        let chosen = self.ides.iter().find(|i| Some(i.name) == last).or(self.ides.first())?.clone();
+        let chosen = self.last_ide(view)?;
         let menu = MenuFlyout::new("project-ides").items(self.ides.iter().map(|ide| {
             let (hub, ide) = (cx.entity(), ide.clone());
             MenuFlyoutItem::new(ide.name)
@@ -352,7 +366,11 @@ impl Hub {
     }
 }
 
-fn command(label: SharedString, cx: &mut Context<Hub>, run: fn(&mut Hub, &mut Context<Hub>)) -> MenuFlyoutItemBase {
+pub fn command(
+    label: SharedString,
+    cx: &mut Context<Hub>,
+    run: impl Fn(&mut Hub, &mut Context<Hub>) + 'static,
+) -> MenuFlyoutItemBase {
     let hub = cx.entity();
-    MenuFlyoutItem::new(label).on_click(move |_, cx| hub.update(cx, run)).into()
+    MenuFlyoutItem::new(label).on_click(move |_, cx| hub.update(cx, |hub, cx| run(hub, cx))).into()
 }

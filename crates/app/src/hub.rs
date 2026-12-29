@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Hsla, IntoElement, MouseButton, ParentElement, Render, SharedString, Styled,
-    WeakEntity, Window, div, prelude::*, px, relative,
+    AnyElement, App, AsyncApp, Context, Hsla, Image, IntoElement, MouseButton, ParentElement, Render, SharedString,
+    Styled, WeakEntity, Window, div, prelude::*, px, relative,
 };
 use gpui_winui::{
     AutoSuggestBox, Button, Expander, FontIcon, InfoBar, InfoBarSeverity, KeyboardAccelerator, ListView,
@@ -28,8 +28,10 @@ use crate::{
     details::Diagnosis,
     files::Browser,
     form::Form,
+    icons::{self, IconChoice},
     live::{self, Request, Source},
     log::LogView,
+    many::Many,
     ports::Ports,
     project::ProjectView,
     settings::NewVault,
@@ -42,6 +44,7 @@ const ALL: &str = "all";
 const SETTINGS: &str = "settings";
 const FILES: &str = "files";
 const CLEANUP: &str = "cleanup";
+const MANY: &str = "many";
 const ROW_HEIGHT: f32 = 48.0;
 const RECENT: usize = 3;
 
@@ -49,6 +52,7 @@ const RECENT: usize = 3;
 enum Page {
     List,
     Files,
+    Many,
     Cleanup,
     Settings,
 }
@@ -79,6 +83,10 @@ pub struct Hub {
     /// The repository of the selected connection.
     pub project: Option<ProjectView>,
     pub ports: Ports,
+    /// The icons chosen for the connections, by id.
+    pub icons: Rc<HashMap<String, Arc<Image>>>,
+    pub icon: IconChoice,
+    pub many: Many,
     /// The scripts of the workspace, and the one to confirm with its connection.
     pub scripts: Vec<Script>,
     pub running: Option<(Item, Script)>,
@@ -131,6 +139,9 @@ impl Hub {
             deleting: None,
             project: None,
             ports: Ports::default(),
+            icons: Rc::default(),
+            icon: IconChoice::default(),
+            many: Many::default(),
             scripts: Vec::new(),
             running: None,
             ides: ides(),
@@ -167,14 +178,17 @@ impl Hub {
             let workspace = Workspace::choose(None, None).map_err(|e| e.to_string())?;
             let remotes = workspace.vaults.iter().filter_map(|v| remote_url(v)).collect::<Vec<_>>();
             let catalog = Catalog::load(&workspace).map_err(|e| e.to_string())?;
-            Ok::<_, String>((catalog.items(), catalog.scripts(), Arc::new(catalog), remotes))
+            let items = catalog.items();
+            let icons = icons::load(&catalog, &items);
+            Ok::<_, String>((items, icons, catalog.scripts(), Arc::new(catalog), remotes))
         });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
             let loaded = load.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.loading = false;
                 match loaded {
-                    Ok((items, scripts, catalog, remotes)) => {
+                    Ok((items, icons, scripts, catalog, remotes)) => {
+                        hub.icons = Rc::new(icons.into_iter().collect());
                         hub.scripts = scripts;
                         (hub.items, hub.catalog, hub.remotes) = (Rc::new(items), Some(catalog), remotes);
                         hub.load_project(cx);
@@ -366,6 +380,7 @@ impl Hub {
         let mut menu = vec![
             NavigationViewItem::new(ALL, tr!("All")).icon(glyphs::HOME),
             NavigationViewItem::new(FILES, tr!("Files")).icon(glyphs::FOLDER),
+            NavigationViewItem::new(MANY, tr!("Several systems")).icon(glyphs::BULLETED_LIST),
         ];
         menu.extend(
             KINDS
@@ -396,6 +411,7 @@ impl Hub {
                 Page::Settings => SETTINGS.to_string(),
                 Page::Cleanup => CLEANUP.to_string(),
                 Page::Files => FILES.to_string(),
+                Page::Many => MANY.to_string(),
                 Page::List => self.section.map_or(ALL.to_string(), |k| format!("{k:?}")),
             }))
             .on_selection_changed(move |event, _, cx| {
@@ -406,6 +422,7 @@ impl Hub {
                         SETTINGS => Page::Settings,
                         CLEANUP => Page::Cleanup,
                         FILES => Page::Files,
+                        MANY => Page::Many,
                         _ => Page::List,
                     };
                     hub.log = None;
@@ -542,7 +559,7 @@ impl Hub {
             .items_center()
             .gap(px(12.0))
             .p(px(4.0))
-            .child(FontIcon::new(glyph(item.kind)).font_size(20.0))
+            .child(picture(&self.icons, &item, 20.0))
             .child(two_lines(item.name.clone(), format!("{} · {}", item.group, used(&item)), colors));
         div().flex_1().min_w(px(0.0)).child(
             Button::new(("recent", index))
@@ -596,9 +613,10 @@ impl Hub {
         let selected = items.iter().position(|i| Some(&i.id) == self.selected.as_ref());
         let (rows, labels, chosen) = (items.clone(), items.clone(), items.clone());
         let (row_hub, hub) = (cx.entity(), cx.entity());
+        let icons = self.icons.clone();
         let enter = selected.map(|i| items[i].clone());
         let list = ListView::new(SharedString::from(format!("{id}/rows")), items.len(), move |index, _, _| {
-            row(index, &rows[index], colors, row_hub.clone())
+            row(index, &rows[index], &icons, colors, row_hub.clone())
         })
         .selected(selected)
         .item_label(move |index| labels[index].name.clone().into())
@@ -632,6 +650,7 @@ impl Render for Hub {
             (None, Page::Settings) => scroll("settings", self.settings_page(colors, cx).into_any_element()),
             (None, Page::Cleanup) => scroll("cleanup", self.cleanup_page(colors, cx).into_any_element()),
             (None, Page::Files) => self.files_page(colors, window, cx),
+            (None, Page::Many) => self.many_page(colors, cx),
             (None, Page::List) => scroll("list", self.list(colors, cx)),
         };
         let content = div()
@@ -677,7 +696,13 @@ impl Colors {
     }
 }
 
-fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> AnyElement {
+fn row(
+    index: usize,
+    item: &Item,
+    icons: &HashMap<String, Arc<Image>>,
+    colors: Colors,
+    hub: gpui::Entity<Hub>,
+) -> AnyElement {
     let (open, double) = (item.clone(), item.clone());
     let double_hub = hub.clone();
     let detail = if item.detail.is_empty() { item.path.join(" › ") } else { item.detail.clone() };
@@ -687,7 +712,7 @@ fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> Any
         .flex()
         .items_center()
         .gap(px(12.0))
-        .child(FontIcon::new(glyph(item.kind)).font_size(16.0))
+        .child(picture(icons, item, 16.0))
         .child(two_lines(item.name.clone(), detail, colors))
         .child(div().flex_1())
         .children(live::state(item, colors))
@@ -765,6 +790,14 @@ pub fn used(item: &Item) -> SharedString {
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The icon chosen for a connection, or the one of its kind.
+pub fn picture(icons: &HashMap<String, Arc<Image>>, item: &Item, size: f32) -> AnyElement {
+    match icons.get(&item.id) {
+        Some(icon) => gpui::img(icon.clone()).size(px(size)).flex_none().into_any_element(),
+        None => FontIcon::new(glyph(item.kind)).font_size(size).into_any_element(),
+    }
 }
 
 pub fn glyph(kind: Kind) -> Glyph {

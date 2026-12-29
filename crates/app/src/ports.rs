@@ -13,7 +13,7 @@ use gpui_winui::{
     icons::{Glyph, glyphs},
     paint::hsla,
 };
-use shellgate_core::{Item, Kind, Tunnel, declared_ports, page};
+use shellgate_core::{Entrance, Item, Kind, Tunnel, declared_ports, page, web_page};
 
 use crate::{
     hub::{Colors, Hub, two_lines},
@@ -43,6 +43,24 @@ pub struct Open {
     tunnel: Tunnel,
 }
 
+impl Ports {
+    /// The open ports of a connection, each with the one of this PC.
+    pub fn of(&self, id: &str) -> impl Iterator<Item = (u16, u16)> {
+        self.tunnels.iter().filter(move |t| t.id == id).map(|t| (t.port, t.tunnel.local))
+    }
+}
+
+/// Opens the site on a port, if there is one: databases and other services have none.
+fn browse(port: u16, local: u16, cx: &mut Context<Hub>) {
+    let work = cx.background_spawn(async move { web_page(port, local) });
+    cx.spawn(async move |_, cx: &mut AsyncApp| {
+        if let Some(page) = work.await {
+            cx.update(|cx| cx.open_url(&page));
+        }
+    })
+    .detach();
+}
+
 impl Hub {
     /// Forgets what was about another connection.
     pub fn load_ports(&mut self) {
@@ -53,12 +71,15 @@ impl Hub {
         }
     }
 
-    fn open_port(&mut self, port: u16, cx: &mut Context<Self>) {
+    fn open_port(&mut self, port: u16, browsing: bool, cx: &mut Context<Self>) {
         let Some(item) = self.items.iter().find(|i| i.id == self.ports.id).cloned() else { return };
         let Some(catalog) = self.catalog.clone() else { return };
         let key = (item.id.clone(), port);
-        let is_open = self.ports.tunnels.iter().any(|t| t.id == item.id && t.port == port);
-        if is_open || !self.ports.opening.insert(key.clone()) {
+        let open = self.ports.of(&item.id).find(|(p, _)| *p == port);
+        if let Some((_, local)) = open.filter(|_| browsing) {
+            browse(port, local, cx);
+        }
+        if open.is_some() || !self.ports.opening.insert(key.clone()) {
             return;
         }
         self.ports.error = None;
@@ -70,6 +91,9 @@ impl Hub {
                 hub.ports.opening.remove(&key);
                 match result {
                     Ok(tunnel) => {
+                        if browsing {
+                            browse(port, tunnel.local, cx);
+                        }
                         hub.ports.tunnels.push(Open { id: item.id, name: item.name, port, tunnel });
                         if hub.ports.tunnels.len() == 1 {
                             Self::watch_tunnels(cx);
@@ -82,6 +106,26 @@ impl Hub {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Opens what is needed to work on a connection: the terminal, its saved ports with their sites, and the clone.
+    pub fn open_environment(&mut self, item: &Item, cx: &mut Context<Self>) {
+        self.open(item, &Entrance::default(), cx);
+        for port in self.catalog.as_ref().map(|c| c.ports(&item.id)).unwrap_or_default() {
+            self.open_port(port.number, true, cx);
+        }
+        self.open_in_last_ide(cx);
+    }
+
+    /// Only when there is more to open than the terminal.
+    pub fn environment_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<Button> {
+        let has_ports = self.catalog.as_ref().is_some_and(|c| !c.ports(&item.id).is_empty());
+        let item = item.clone();
+        (item.blocked.is_none() && (has_ports || self.has_clone(&item.id))).then(|| {
+            Button::new("environment")
+                .content(tr!("Open environment"))
+                .on_click(cx.listener(move |hub, _, _, cx| hub.open_environment(&item, cx)))
+        })
     }
 
     /// Shows the error next to the ports, or at the top if the user has moved to another connection.
@@ -190,7 +234,7 @@ impl Hub {
                 None => row.child(
                     Button::new(("port-open", usize::from(port)))
                         .content(tr!("Open"))
-                        .on_click(cx.listener(move |hub, _, _, cx| hub.open_port(port, cx))),
+                        .on_click(cx.listener(move |hub, _, _, cx| hub.open_port(port, false, cx))),
                 ),
             };
             section = section.child(row.children(is_saved.map(|is_saved| {
@@ -218,7 +262,7 @@ impl Hub {
         let open = cx.listener(move |hub, _, _, cx| {
             if let Some(port) = typed {
                 hub.ports.typed.clear();
-                hub.open_port(port, cx);
+                hub.open_port(port, false, cx);
             }
         });
         section = section.child(

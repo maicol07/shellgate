@@ -2,8 +2,8 @@
 
 use gpui::SharedString;
 use shellgate_core::{
-    Action, Difference, EditError, Failure, FilesError, Kind, LiveError, Reason, RepoError, ResolveError, SyncError,
-    TunnelError,
+    Action, AskError, Difference, EditError, Failure, FilesError, IconError, Kind, LiveError, Reason, RepoError,
+    ResolveError, SyncError, TunnelError,
 };
 
 pub fn kind(kind: Kind) -> SharedString {
@@ -159,6 +159,24 @@ pub fn tunnel_error(error: &TunnelError) -> SharedString {
         TunnelError::Unsupported => tr!("A tunnel cannot cross these systems yet."),
         TunnelError::Timeout => tr!("No answer in time."),
         _ => error.to_string().into(),
+    }
+}
+
+pub fn ask_error(error: &AskError) -> SharedString {
+    match error {
+        AskError::Resolve(error) => blocked(error),
+        AskError::Timeout => tr!("No answer in time: the command may still be running there."),
+        _ => error.to_string().into(),
+    }
+}
+
+pub fn icon_error(error: &IconError) -> SharedString {
+    match error {
+        IconError::Address => tr!("This is not the address of a site."),
+        IconError::NotFound => tr!("No icon that can be shown was found there."),
+        IconError::Timeout => tr!("No answer in time."),
+        IconError::Edit(error) => edit_error(error),
+        IconError::Failed(_) => error.to_string().into(),
     }
 }
 
