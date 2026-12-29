@@ -40,6 +40,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
     cargo clippy --all-targets
     cargo run -p shellgate -- ls
     cargo build && target/debug/shellgate-app.exe
+    ./dev.ps1                      # the app with hot reload: Windows, and a corrected dx, dx-fixed, in the PATH
     installer/build.ps1            # installer in target/installer, with Inno Setup
 
 `shellgate-app` looks for `shellgate.exe` in its own folder: build the whole workspace. `SHELLGATE_VAULT` points to a different vault.
