@@ -1,10 +1,17 @@
 //! The tabs of the window: the connections, then one for each open system.
 
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px};
+use std::sync::{Arc, LazyLock};
+
+use gpui::{
+    AnyElement, Context, Div, Image, ImageFormat, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
+    prelude::*, px,
+};
 use gpui_winui::{
     Button, FontIcon, SelectorBar, SelectorBarItem, TabView, TabViewItem, TabViewWidthMode, TitleBar,
-    TitleBarContentAlignment,
+    TitleBarContentAlignment, active_theme,
     icons::{Glyph, glyphs},
+    paint::hsla,
+    theme::keys,
 };
 use shellgate_core::{Branch, Item, Kind, tree};
 
@@ -18,6 +25,13 @@ use crate::{
 };
 
 const TAB_WIDTH: f32 = 220.0;
+/// The height of a strip of tabs, with the space above them.
+const STRIP: f32 = 40.0;
+const TAB_TOP: f32 = 8.0;
+
+static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon.svg").to_vec()))
+});
 
 /// What a tab shows of its system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +110,15 @@ impl Hub {
         self.tabs.iter_mut().find(|t| t.id == id)?.log.as_mut()
     }
 
+    /// In a tab there is no menu: it opens in the first one.
+    fn toggle_menu(&mut self, cx: &mut Context<Self>) {
+        self.pane_open = self.tab.is_some() || !self.pane_open;
+        if self.tab.is_some() {
+            self.enter_tab(None, None, cx);
+        }
+        cx.notify();
+    }
+
     pub fn title_bar(&self, colors: Colors, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let home = TabViewItem::new("home").header(tr!("Connections")).icon(glyphs::HOME).closable(false);
         let open = self.tabs.iter().filter_map(|tab| self.items.iter().find(|i| i.id == tab.id));
@@ -128,22 +151,47 @@ impl Hub {
                 })
             });
         // The rest of the bar moves the window.
-        let room = f32::from(window.viewport_size().width) - 360.0;
+        let room = f32::from(window.viewport_size().width) - 400.0;
         let width = (TAB_WIDTH * count as f32 + 24.0).min(room);
-        TitleBar::new("title-bar")
+        let theme = active_theme(cx);
+        let height = theme.double(keys::TITLE_BAR_EXPANDED_HEIGHT) as f32;
+        // The tabs draw their own part of the line. The rest reaches the edges of the window, which cut it.
+        let line = hsla(theme.color(keys::TAB_VIEW_BORDER_BRUSH));
+        let line = || div().absolute().bottom_0().h(px(1.0)).bg(line);
+        let menu = icon_button("menu", glyphs::GLOBAL_NAV_BUTTON, tr!("Menu"))
+            .on_click(cx.listener(|hub, _, _, cx| hub.toggle_menu(cx)));
+        // On the same axis as the text of the tabs.
+        let name = div()
+            .relative()
+            .flex_none()
+            .h(px(STRIP))
+            .pt(px(TAB_TOP))
+            .pr(px(16.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(line().left(px(-100.0)).right_0())
+            .child(TitleBar::interactive(menu))
+            .child(img(LOGO.clone()).size(px(16.0)).flex_none())
+            .child(div().text_size(px(12.0)).child("Shellgate"));
+        let bar = TitleBar::new("title-bar")
             .window_title_bar(true)
-            .icon(gate(colors))
-            .title("Shellgate")
-            .back_button_visible(false)
             .content_alignment(TitleBarContentAlignment::Stretch)
             .content_is_drag_region(true)
             .content(
                 div()
-                    .size_full()
+                    .w_full()
+                    .h(px(height))
                     .flex()
-                    .items_end()
-                    .child(TitleBar::interactive(div().w(px(width)).h(px(40.0)).overflow_hidden().child(tabs))),
-            )
+                    .items_start()
+                    .child(name)
+                    .child(TitleBar::interactive(
+                        div().flex_none().w(px(width)).h(px(STRIP)).overflow_hidden().child(tabs),
+                    ))
+                    .child(div().relative().flex_1().h(px(STRIP)).child(line().left_0().right(px(-400.0)))),
+            );
+        // The library makes it taller than the tabs, with an empty space above them.
+        div().flex_none().h(px(STRIP)).overflow_hidden().child(bar)
     }
 
     /// The system of the tab that is shown.
@@ -293,20 +341,6 @@ fn panel(title: Option<SharedString>, content: Div, colors: Colors) -> Div {
         .bg(colors.card)
         .children(title.map(|t| div().font_weight(gpui::FontWeight::SEMIBOLD).child(t)))
         .child(content)
-}
-
-/// The sign of the program: a prompt that goes through a gate.
-fn gate(colors: Colors) -> impl IntoElement {
-    div()
-        .size(px(16.0))
-        .rounded_t(px(8.0))
-        .border_2()
-        .border_b_0()
-        .border_color(colors.accent)
-        .flex()
-        .items_end()
-        .justify_center()
-        .child(div().w(px(4.0)).h(px(6.0)).rounded_t(px(2.0)).bg(colors.accent))
 }
 
 /// An icon and a word.

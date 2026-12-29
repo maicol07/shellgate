@@ -123,7 +123,8 @@ pub struct Hub {
     /// The sections of the details that are not as they start.
     folded: HashSet<&'static str>,
     pub selected: Option<String>,
-    pane_open: bool,
+    /// The menu of the categories.
+    pub pane_open: bool,
     pub pane: Pane,
     wheel: Wheel,
 }
@@ -368,7 +369,8 @@ impl Hub {
         let (select, pane) = (cx.entity(), cx.entity());
         NavigationView::new("navigation")
             .back_button_visible(NavigationViewBackButtonVisible::Collapsed)
-            .pane_toggle_button_visible(self.tab.is_none())
+            // It is in the title bar.
+            .pane_toggle_button_visible(false)
             .open_pane_length(260.0)
             .pane_visible(self.tab.is_none())
             .pane_open(self.pane_open)
@@ -382,10 +384,8 @@ impl Hub {
             // The one of the library cannot be translated.
             .settings_visible(false)
             .footer_menu_items([
-                NavigationViewItem::new(CLEANUP, tr!("Clean up vault")).icon(glyphs::BROOM).into(),
-                NavigationViewItem::new(SETTINGS, tr!("Settings")).icon(glyphs::SETTINGS).into(),
-                // Only a margin.
-                NavigationViewMenuItem::header(""),
+                NavigationViewItem::new(CLEANUP, tr!("Clean up vault")).icon(glyphs::BROOM),
+                NavigationViewItem::new(SETTINGS, tr!("Settings")).icon(glyphs::SETTINGS),
             ])
             .selected(Some(match self.page {
                 Page::Settings => SETTINGS.into(),
@@ -706,7 +706,8 @@ impl Render for Hub {
             }))
             .child(self.wheel.layer())
             .child(self.title_bar(colors, window, cx))
-            .child(div().flex_1().min_h(px(0.0)).child(self.navigation(content, cx)))
+            // The menu of the library is taller than its space, and touches the edge.
+            .child(div().flex_1().min_h(px(0.0)).pb(px(4.0)).child(self.navigation(content, cx)))
     }
 }
 

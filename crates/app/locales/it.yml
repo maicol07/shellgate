@@ -21,6 +21,7 @@ _version: 1
 "a file that cannot be read": "un file che non si può leggere"
 "a file that is not text": "un file che non è testo"
 "Ask again which systems there are and their state": "Chiede di nuovo quali sistemi ci sono e il loro stato"
+"Menu": "Menu"
 "something else than the id of this team": "qualcosa di diverso dall'id di questo team"
 "a login written in the vault of a team": "un login scritto nel vault di un team"
 "a path of this PC": "un percorso di questo PC"
