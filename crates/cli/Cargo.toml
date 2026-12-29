@@ -10,9 +10,12 @@ clap = { version = "4", features = ["derive"] }
 ctrlc = "3"
 ratatui = "0.30"
 ratatui-textarea = "0.9"
+rmcp = { version = "3.17.1", features = ["transport-io"] }
 rpassword = "8.0.0"
+serde.workspace = true
 serde_json.workspace = true
 shellgate-core = { path = "../core" }
+tokio = { version = "1.55.1", features = ["rt", "macros"] }
 unicode-width = "0.2"
 
 [build-dependencies]

@@ -3,7 +3,7 @@
 use ratatui::{crossterm::event::KeyEvent, layout::Rect, style::Stylize};
 use shellgate_core::{
     KEYRING, Named, Settings, Workspace, bridge_agent, clone, editors, remote_url, running_agents, unbridge_agent,
-    xpipe_dir,
+    visible, xpipe_dir,
 };
 
 use super::{
@@ -11,7 +11,10 @@ use super::{
     dialog::{Field, Row},
     ui::{ACCENT, Command, Cursor, TEXT, Ui, act, movement},
 };
-use crate::{PasswordFrom, set_password};
+use crate::{PasswordFrom, agent_action, set_password};
+
+/// How to add Shellgate to Claude Code.
+const MCP: &str = "claude mcp add --scope user shellgate -- shellgate mcp";
 
 #[derive(Default)]
 pub struct Config {
@@ -164,6 +167,10 @@ impl App {
                 app.choose_password(&identity);
             }));
         }
+        rows.extend([Row::note("", ""), Row::note("AI AGENTS", "")]);
+        rows.push(Row::note("Connections they see", self.agents.len().to_string()));
+        rows.push(Row::new("What they did", "", App::show_agents));
+        rows.push(Row::new("Copy the MCP command", MCP, |app| app.copy(MCP)));
         rows.extend([Row::note("", ""), Row::note("FILES AND PROJECTS", "")]);
         let known: Vec<&str> = editors().into_iter().map(|(name, _)| name).collect();
         let editor = known.iter().find(|n| Some(**n) == self.settings.editor.as_deref()).or(known.first());
@@ -192,6 +199,17 @@ impl App {
         }));
         rows.push(Row::new("Hosts for the other programs", "writes a file for ~/.ssh/config", App::export_hosts));
         rows
+    }
+
+    fn show_agents(&mut self) {
+        let records = match self.workspace.records(200) {
+            Ok(records) => records,
+            Err(error) => return self.fail(error),
+        };
+        self.menu("What AI agents did", move |_| match records.is_empty() {
+            true => vec![Row::note("Nothing yet", "")],
+            false => records.iter().map(|r| Row::note(visible(&agent_action(r)).replace('\n', " "), "")).collect(),
+        });
     }
 
     fn choose_agent(

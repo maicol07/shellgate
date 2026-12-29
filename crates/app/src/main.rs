@@ -7,6 +7,7 @@ macro_rules! tr {
     ($($all:tt)*) => { gpui::SharedString::from(rust_i18n::t!($($all)*).into_owned()) };
 }
 
+mod agents;
 mod cleanup;
 mod details;
 mod exchange;
@@ -28,6 +29,9 @@ use gpui_winui::WinUiRoot;
 use shellgate_core::Settings;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--approve") {
+        return agents::ask();
+    }
     gpui_platform::application().run(|cx: &mut App| {
         gpui_winui::init(cx);
         cx.background_spawn(async { exchange::tidy() }).detach();

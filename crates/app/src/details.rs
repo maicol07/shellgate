@@ -133,6 +133,7 @@ impl Hub {
             .child(div().flex_none().child(diagnose))
             .child(div().flex_none().child(copy))
             .children(icon)
+            .child(self.agents_section(&item, cx))
             .into_any_element()
     }
 

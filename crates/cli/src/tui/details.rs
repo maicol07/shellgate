@@ -94,6 +94,8 @@ impl App {
         if catalog.is_some_and(|c| c.is_linkable(&item.id)) {
             add(&["i"], "Icon in the app…", App::choose_icon);
         }
+        let label = if self.agents.contains(&item.id) { "Hide from AI agents" } else { "Show to AI agents" };
+        add(&["m"], label, App::switch_agents);
         if item.editable {
             add(&["e"], "Edit", App::edit_connection);
             add(&["Del"], "Delete", App::ask_delete);
@@ -104,6 +106,21 @@ impl App {
         });
         commands.extend(actions);
         commands
+    }
+
+    fn switch_agents(&mut self, item: &Item) {
+        let shown = !self.agents.contains(&item.id);
+        if let Err(error) = self.workspace.allow_agents(&item.id, shown) {
+            return self.fail(error);
+        }
+        if shown {
+            self.agents.insert(item.id.clone());
+            let rest = if item.production { "They can only read it" } else { "Changes ask you first, in a window" };
+            self.say(format!("AI agents see {}. {rest}", item.name));
+        } else {
+            self.agents.remove(&item.id);
+            self.say(format!("AI agents no longer see {}", item.name));
+        }
     }
 
     pub fn show_item_menu(&mut self) {

@@ -133,6 +133,8 @@ impl Hub {
             .child(card(two_lines(tr!("Agent of the workspace"), agents_found(&agents), colors), agent, colors))
             .children(identities)
             .children(self.bridges(colors, cx))
+            .child(section(tr!("AI agents")))
+            .children(self.agents_settings(colors))
             .child(section(tr!("Files")))
             .child(card(two_lines(tr!("Editor"), tr!("For the files of other systems"), colors), editor, colors))
             .child(section(tr!("Projects")))
@@ -360,7 +362,7 @@ fn section(title: SharedString) -> impl IntoElement {
     div().pt(px(16.0)).pb(px(4.0)).child(title)
 }
 
-fn card(label: gpui::Div, control: impl IntoElement, colors: Colors) -> gpui::Div {
+pub fn card(label: gpui::Div, control: impl IntoElement, colors: Colors) -> gpui::Div {
     div()
         .flex()
         .items_center()

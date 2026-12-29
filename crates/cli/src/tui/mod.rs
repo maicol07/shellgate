@@ -17,7 +17,7 @@ mod ui;
 
 use std::{
     any::Any,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     error::Error,
     io::Write,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -121,6 +121,8 @@ pub struct App {
     scripts: Vec<Script>,
     /// Addresses of the repositories of the workspace.
     remotes: Vec<String>,
+    /// The connections that AI agents may see, by id.
+    agents: BTreeSet<String>,
     /// The WSL distributions of this PC.
     distributions: Vec<String>,
     page: Page,
@@ -186,6 +188,7 @@ impl App {
             items: Vec::new(),
             scripts: Vec::new(),
             remotes: Vec::new(),
+            agents: BTreeSet::new(),
             distributions: Vec::new(),
             page: Page::Connections,
             home: home::Home::default(),
@@ -359,7 +362,8 @@ impl App {
             };
             let remotes = workspace.vaults.iter().filter_map(|v| remote_url(v)).collect();
             let catalog = Catalog::load(&workspace).map_err(|e| e.to_string())?;
-            Ok::<_, String>((catalog.items(), catalog.scripts(), remotes, catalog))
+            let agents = workspace.agent_connections().map_err(|e| e.to_string())?;
+            Ok::<_, String>((catalog.items(), catalog.scripts(), remotes, agents, catalog))
         };
         let name = self.workspace.name.clone();
         self.work("Reading the vault", load, move |app, loaded| {
@@ -367,8 +371,8 @@ impl App {
                 return;
             }
             match loaded {
-                Ok((items, scripts, remotes, catalog)) => {
-                    app.remotes = remotes;
+                Ok((items, scripts, remotes, agents, catalog)) => {
+                    (app.remotes, app.agents) = (remotes, agents);
                     app.workspace = catalog.workspace().clone();
                     (app.items, app.scripts, app.catalog) = (items, scripts, Some(Arc::new(catalog)));
                     app.home.loaded(&app.items);
@@ -827,7 +831,7 @@ fn sentence(text: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-fn ago(time: u64) -> String {
+pub fn ago(time: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     match now.saturating_sub(time) {
         0..60 => "just now".into(),

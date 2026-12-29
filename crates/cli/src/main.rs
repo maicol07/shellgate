@@ -1,3 +1,4 @@
+mod mcp;
 mod tui;
 
 use std::{
@@ -14,10 +15,10 @@ use std::{
 use clap::{Parser, Subcommand};
 use shellgate_core::{
     ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
-    Item, KEYRING, Location, Log, Named, Outcome, Progress, Project, Reply, RepoError, Repository, Settings, Side,
-    Stale, Tunnel, Why, Workspace, ask_all, askpass, bridge_agent, check, clone, compare, copy_dir, copy_file,
-    declared_ports, forget_password, ides, launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent,
-    repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
+    Item, KEYRING, Location, Log, Named, Outcome, Permission, Progress, Project, Record, Reply, RepoError, Repository,
+    Settings, Side, Stale, Tunnel, Why, Workspace, ask_all, askpass, bridge_agent, check, clone, compare, copy_dir,
+    copy_file, declared_ports, forget_password, ides, launch, link_folder, open_in_terminal, origins, page, refresh,
+    relay_agent, repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
 /// Opens shells on remote and nested systems.
@@ -252,6 +253,16 @@ enum Action {
     },
     /// Open the interface in this terminal, for the mouse and the keyboard
     Tui,
+    /// Serve the connections enabled for AI agents through MCP, on the standard input and output
+    Mcp,
+    /// Enable a connection for AI agents. Without a connection, list those enabled and what the agents did
+    Agents {
+        /// Name, part of the name, or id
+        connection: Option<String>,
+        /// Hide it from the agents again
+        #[arg(long, requires = "connection")]
+        remove: bool,
+    },
     /// Write the vault's SSH hosts to a file that ~/.ssh/config can include
     SshConfig,
 }
@@ -337,6 +348,9 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         survive_ctrl_c()?;
         return tui::run(workspace).map(|()| ExitCode::SUCCESS);
     }
+    if let Action::Mcp = cli.command {
+        return mcp::serve(workspace).map(|()| ExitCode::SUCCESS);
+    }
     let mut catalog = Catalog::load(&workspace)?;
     match cli.command {
         Action::Ls { filter, json } => {
@@ -365,6 +379,10 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             let status = launch(&mut catalog, &item.id, &entrance.into(), &command, tty)?;
             return Ok(ExitCode::from(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1)));
         }
+        Action::Agents { connection: Some(connection), remove } => {
+            workspace.allow_agents(&catalog.find(&connection)?.id, !remove)?;
+        }
+        Action::Agents { connection: None, .. } => list_agents(&workspace, &catalog)?,
         Action::Check { connection } => return check_steps(&catalog, &catalog.find(&connection)?),
         Action::Refresh { source } => return refresh_all(&catalog, &source.unwrap_or_default().to_lowercase()),
         Action::Logs { connection, filter, unit } => {
@@ -485,7 +503,12 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             }
         }
         Action::Password { identity, op, clear } => choose_password(&catalog, &identity, op, clear)?,
-        Action::Workspace { .. } | Action::Sync { .. } | Action::Tui | Action::WslAgent { .. } | Action::AgentRelay => {
+        Action::Workspace { .. }
+        | Action::Sync { .. }
+        | Action::Tui
+        | Action::Mcp
+        | Action::WslAgent { .. }
+        | Action::AgentRelay => {
             unreachable!("handled before the vault is read")
         }
         Action::SshConfig => {
@@ -733,6 +756,28 @@ fn follow(catalog: &Catalog, item: &Item, filter: &str, unit: Option<&str>) -> R
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+fn list_agents(workspace: &Workspace, catalog: &Catalog) -> Result<(), Box<dyn Error>> {
+    let allowed = workspace.agent_connections()?;
+    let mut items = catalog.items();
+    items.retain(|i| allowed.contains(&i.id));
+    print_table(&items);
+    for record in workspace.records(20)? {
+        println!("{}", visible(&agent_action(&record)).replace('\n', " "));
+    }
+    Ok(())
+}
+
+fn agent_action(record: &Record) -> String {
+    let outcome = match record.outcome {
+        Permission::Free => "read",
+        Permission::Approved => "approved",
+        Permission::Refused => "refused",
+        Permission::Production => "blocked, production",
+    };
+    let Record { time, client, tool, connection, detail, .. } = record;
+    format!("{}  {outcome}  {connection}  {tool} {detail}  ({client})", tui::ago(*time))
 }
 
 fn check_steps(catalog: &Catalog, item: &Item) -> Result<ExitCode, Box<dyn Error>> {
