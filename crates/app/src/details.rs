@@ -8,7 +8,7 @@ use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity, ProgressRing,
     RadioButtons, ScrollViewer, icons::glyphs,
 };
-use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
+use shellgate_core::{Conflict, Entrance, Failure, Item, Kind, Side, Step, check, steps};
 
 use crate::{
     form::Form,
@@ -73,6 +73,18 @@ impl Hub {
             Some(diagnosis) => pane.child(diagnosis.render(colors, cx)),
             None => pane.child(gates(&item, colors)),
         };
+        let blocked = item.blocked.is_some();
+        let opened = item.clone();
+        let open = match item.kind {
+            Kind::Local => Button::new("open")
+                .disabled(blocked)
+                .content(tr!("Open terminal"))
+                .on_click(cx.listener(move |hub, _, _, cx| hub.open(&opened, &Entrance::default(), cx)))
+                .into_any_element(),
+            _ => self.terminal_button(&item, cx).into_any_element(),
+        };
+        let scripts = self.scripts_button(&item, cx);
+        pane = pane.child(div().flex().flex_wrap().gap(px(8.0)).child(open).children(scripts));
         let command = format!("shellgate exec {}", item.id);
         let notes = item.notes.as_ref().and_then(|n| field(tr!("Notes"), n, colors));
         pane = pane
@@ -81,10 +93,10 @@ impl Hub {
             .children(field(tr!("Last used"), &used(&item), colors))
             .children(notes);
         pane = pane.children(self.project_section(&item, colors, cx));
+        pane = pane.children(self.ports_section(&item, colors, cx));
         if !item.actions.is_empty() {
             pane = pane.child(self.action_buttons(&item, cx));
         }
-        let blocked = item.blocked.is_some();
         let log = item.logs.then(|| {
             let item = item.clone();
             let show = cx.listener(move |hub, _, _, cx| hub.show_log(&item, cx));
@@ -96,12 +108,6 @@ impl Hub {
             div().flex_none().child(Button::new("files").stretch(true).content(tr!("Browse files")).on_click(browse))
         });
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
-        let open = Button::new("open")
-            .accent()
-            .stretch(true)
-            .disabled(blocked)
-            .content(tr!("Open terminal"))
-            .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, cx)));
         let diagnose = Button::new("diagnose")
             .stretch(true)
             .disabled(blocked || running)
@@ -113,8 +119,7 @@ impl Hub {
             .content(tr!("Copy command"))
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
         // A stretched button also fills its parent's height, so each one gets its own.
-        pane.child(div().flex_none().child(open))
-            .children(files)
+        pane.children(files)
             .children(log)
             .child(div().flex_none().child(diagnose))
             .child(div().flex_none().child(copy))
@@ -165,7 +170,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 5] {
+    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 6] {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
@@ -209,7 +214,8 @@ impl Hub {
                     cx.notify();
                 })
             });
-        [delete, conflicts, self.confirm_action(cx), self.confirm_cleanup(cx), self.files_dialog(cx)]
+        let script = self.confirm_script(colors, cx);
+        [delete, conflicts, script, self.confirm_action(cx), self.confirm_cleanup(cx), self.files_dialog(cx)]
     }
 
     fn conflicts(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {

@@ -3,6 +3,7 @@
 use gpui::SharedString;
 use shellgate_core::{
     Action, Difference, EditError, Failure, FilesError, Kind, LiveError, Reason, RepoError, ResolveError, SyncError,
+    TunnelError,
 };
 
 pub fn kind(kind: Kind) -> SharedString {
@@ -144,6 +145,19 @@ pub fn repo_error(error: &RepoError) -> SharedString {
         }
         RepoError::Timeout => tr!("No answer in time."),
         RepoError::Edit(error) => edit_error(error),
+        _ => error.to_string().into(),
+    }
+}
+
+pub fn tunnel_error(error: &TunnelError) -> SharedString {
+    match error {
+        TunnelError::Resolve(error) => blocked(error),
+        TunnelError::InUse(port) => tr!("Port %{port} of this PC is already in use.", port = port),
+        TunnelError::NotPublished(port) => {
+            tr!("Port %{port} is not published, and nothing here can reach it.", port = port)
+        }
+        TunnelError::Unsupported => tr!("A tunnel cannot cross these systems yet."),
+        TunnelError::Timeout => tr!("No answer in time."),
         _ => error.to_string().into(),
     }
 }

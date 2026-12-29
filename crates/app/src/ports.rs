@@ -1,0 +1,288 @@
+//! Ports of the selected connection, and the tunnels that are open.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    time::Duration,
+};
+
+use gpui::{
+    AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px,
+};
+use gpui_winui::{
+    Button, FontIcon, ProgressRing, TextBox,
+    icons::{Glyph, glyphs},
+    paint::hsla,
+};
+use shellgate_core::{Item, Kind, Tunnel, declared_ports, page};
+
+use crate::{
+    hub::{Colors, Hub, two_lines},
+    text,
+};
+
+/// How often to look for tunnels that ended by themselves.
+const POLL: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub struct Ports {
+    pub tunnels: Vec<Open>,
+    opening: HashSet<(String, u16)>,
+    /// The connection that the fields below are about.
+    id: String,
+    /// The ports that the container declares. `None` before asking.
+    declared: Option<BTreeSet<u16>>,
+    asking: bool,
+    typed: String,
+    error: Option<SharedString>,
+}
+
+pub struct Open {
+    id: String,
+    name: String,
+    port: u16,
+    tunnel: Tunnel,
+}
+
+impl Hub {
+    /// Forgets what was about another connection.
+    pub fn load_ports(&mut self) {
+        let id = self.selected.clone().unwrap_or_default();
+        if self.ports.id != id {
+            let ports = std::mem::take(&mut self.ports);
+            self.ports = Ports { id, tunnels: ports.tunnels, opening: ports.opening, ..Default::default() };
+        }
+    }
+
+    fn open_port(&mut self, port: u16, cx: &mut Context<Self>) {
+        let Some(item) = self.items.iter().find(|i| i.id == self.ports.id).cloned() else { return };
+        let Some(catalog) = self.catalog.clone() else { return };
+        let key = (item.id.clone(), port);
+        let is_open = self.ports.tunnels.iter().any(|t| t.id == item.id && t.port == port);
+        if is_open || !self.ports.opening.insert(key.clone()) {
+            return;
+        }
+        self.ports.error = None;
+        let id = item.id.clone();
+        let work = cx.background_spawn(async move { Tunnel::open(&catalog, &id, port, None) });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.ports.opening.remove(&key);
+                match result {
+                    Ok(tunnel) => {
+                        hub.ports.tunnels.push(Open { id: item.id, name: item.name, port, tunnel });
+                        if hub.ports.tunnels.len() == 1 {
+                            Self::watch_tunnels(cx);
+                        }
+                    }
+                    Err(error) => hub.port_error(&item.id, &item.name, text::tunnel_error(&error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Shows the error next to the ports, or at the top if the user has moved to another connection.
+    fn port_error(&mut self, id: &str, name: &str, error: SharedString) {
+        match self.ports.id == id {
+            true => self.ports.error = Some(error),
+            false => self.error = Some(format!("{name}: {error}").into()),
+        }
+    }
+
+    /// Removes the tunnels that ended by themselves, until none is left.
+    fn watch_tunnels(cx: &mut Context<Self>) {
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let left = hub.update(cx, |hub, cx| {
+                    for ended in hub.ports.tunnels.extract_if(.., |t| !t.tunnel.is_open()).collect::<Vec<_>>() {
+                        let error = tr!("The connection to port %{port} ended.", port = ended.port);
+                        hub.port_error(&ended.id, &ended.name, error);
+                        cx.notify();
+                    }
+                    hub.ports.tunnels.len()
+                });
+                if !left.is_ok_and(|left| left > 0) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn close_port(&mut self, id: &str, port: u16, cx: &mut Context<Self>) {
+        let closed: Vec<Open> = self.ports.tunnels.extract_if(.., |t| t.id == id && t.port == port).collect();
+        // It waits for the process to end.
+        cx.background_spawn(async move { drop(closed) }).detach();
+        cx.notify();
+    }
+
+    fn keep_port(&mut self, port: u16, keep: bool, cx: &mut Context<Self>) {
+        let id = self.ports.id.clone();
+        let work = move |catalog: &shellgate_core::Catalog| catalog.save_port(&id, port, keep).map(|()| Some(id));
+        self.change(work, text::edit_error, cx);
+    }
+
+    fn ask_ports(&mut self, cx: &mut Context<Self>) {
+        let Some(catalog) = self.catalog.clone() else { return };
+        (self.ports.asking, self.ports.error) = (true, None);
+        let id = self.ports.id.clone();
+        let asked = id.clone();
+        let work = cx.background_spawn(async move { declared_ports(&catalog, &asked) });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                if hub.ports.id != id {
+                    return;
+                }
+                hub.ports.asking = false;
+                match result {
+                    Ok(ports) => hub.ports.declared = Some(ports),
+                    Err(error) => hub.ports.error = Some(text::tunnel_error(&error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn ports_section(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let catalog = self.catalog.as_ref()?;
+        let state = &self.ports;
+        if item.blocked.is_some() || matches!(item.kind, Kind::Local) || state.id != item.id {
+            return None;
+        }
+        let small = |text: SharedString| div().text_size(px(12.0)).text_color(colors.secondary).child(text);
+        let typed = || (SharedString::default(), Some(false));
+        // Whether the user keeps the port. The services of XPipe are not ours to change.
+        let mut rows: BTreeMap<u16, (SharedString, Option<bool>)> = BTreeMap::new();
+        for port in state.declared.iter().flatten() {
+            rows.insert(*port, (tr!("Declared by the container"), Some(false)));
+        }
+        for tunnel in state.tunnels.iter().filter(|t| t.id == item.id) {
+            rows.entry(tunnel.port).or_insert_with(typed);
+        }
+        for (_, port) in state.opening.iter().filter(|(id, _)| *id == item.id) {
+            rows.entry(*port).or_insert_with(typed);
+        }
+        for port in catalog.ports(&item.id) {
+            let source = match port.service {
+                Some(name) => (name.into(), None),
+                None => (tr!("Saved"), Some(true)),
+            };
+            rows.insert(port.number, source);
+        }
+        let mut section = div().flex().flex_col().gap(px(8.0)).child(small(tr!("Ports")));
+        for (port, (source, is_saved)) in rows {
+            let open = state.tunnels.iter().find(|t| t.id == item.id && t.port == port);
+            let status = open.map_or(source, |t| format!("localhost:{}", t.tunnel.local).into());
+            let mut row =
+                div().flex().items_center().gap(px(4.0)).child(two_lines(port.to_string(), status, colors).flex_1());
+            row = match open {
+                Some(open) => row.children(self.tunnel_buttons(open, cx)),
+                None if state.opening.contains(&(item.id.clone(), port)) => {
+                    row.child(ProgressRing::new(("port-opening", usize::from(port))).size(px(16.0)))
+                }
+                None => row.child(
+                    Button::new(("port-open", usize::from(port)))
+                        .content(tr!("Open"))
+                        .on_click(cx.listener(move |hub, _, _, cx| hub.open_port(port, cx))),
+                ),
+            };
+            section = section.child(row.children(is_saved.map(|is_saved| {
+                let (glyph, label) = match is_saved {
+                    true => (glyphs::UNPIN, tr!("Forget the port")),
+                    false => (glyphs::PIN, tr!("Save the port")),
+                };
+                small_button("port-keep", port.into(), glyph, label)
+                    .on_click(cx.listener(move |hub, _, _, cx| hub.keep_port(port, !is_saved, cx)))
+            })));
+        }
+        let hub = cx.entity();
+        let number = TextBox::new("port-number")
+            .text(state.typed.clone())
+            .placeholder(tr!("Another port"))
+            .accessibility_label(tr!("Another port"))
+            .on_text_changed(move |text, _, cx| {
+                let text = text.to_string();
+                hub.update(cx, |hub, cx| {
+                    hub.ports.typed = text;
+                    cx.notify();
+                })
+            });
+        let typed = state.typed.trim().parse::<u16>().ok().filter(|p| *p > 0);
+        let open = cx.listener(move |hub, _, _, cx| {
+            if let Some(port) = typed {
+                hub.ports.typed.clear();
+                hub.open_port(port, cx);
+            }
+        });
+        section = section.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().flex_1().min_w(px(0.0)).child(number))
+                .child(Button::new("port-typed").disabled(typed.is_none()).content(tr!("Open")).on_click(open)),
+        );
+        if matches!(item.kind, Kind::Container | Kind::Service) && state.declared.is_none() {
+            let find = Button::new("ports-find")
+                .stretch(true)
+                .disabled(state.asking)
+                .content(tr!("Find the ports"))
+                .on_click(cx.listener(|hub, _, _, cx| hub.ask_ports(cx)));
+            section = section.child(div().flex_none().child(find));
+        }
+        if state.declared.as_ref().is_some_and(BTreeSet::is_empty) {
+            section = section.child(small(tr!("The container does not declare any port.")));
+        }
+        section = section.children(state.asking.then(|| ProgressRing::new("ports-busy").size(px(16.0))));
+        Some(section.children(state.error.clone().map(|e| div().text_color(hsla(colors.critical)).child(e))))
+    }
+
+    /// Every open tunnel, for the top of the list of connections.
+    pub fn open_tunnels(&self, colors: Colors, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let tunnels = &self.ports.tunnels;
+        let rows = tunnels.iter().map(|open| {
+            let address = tr!("Port %{port} on localhost:%{local}", port = open.port, local = open.tunnel.local);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(colors.stroke)
+                .bg(colors.card)
+                .child(two_lines(open.name.clone(), address, colors).flex_1())
+                .children(self.tunnel_buttons(open, cx))
+        });
+        let title = div().text_color(colors.secondary).child(tr!("Open ports"));
+        (!tunnels.is_empty()).then(|| div().flex().flex_col().gap(px(8.0)).pb(px(12.0)).child(title).children(rows))
+    }
+
+    fn tunnel_buttons(&self, open: &Open, cx: &mut Context<Self>) -> [Button; 3] {
+        // Unique among the open tunnels.
+        let key = usize::from(open.tunnel.local) << 16 | usize::from(open.port);
+        let (address, copied) = (page(open.port, open.tunnel.local), format!("localhost:{}", open.tunnel.local));
+        let (id, port) = (open.id.clone(), open.port);
+        [
+            small_button("tunnel-browse", key, glyphs::GLOBE, tr!("Open in the browser"))
+                .on_click(move |_, _, cx| cx.open_url(&address)),
+            small_button("tunnel-copy", key, glyphs::COPY, tr!("Copy the address"))
+                .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
+            small_button("tunnel-close", key, glyphs::STOP, tr!("Close the port"))
+                .on_click(cx.listener(move |hub, _, _, cx| hub.close_port(&id, port, cx))),
+        ]
+    }
+}
+
+fn small_button(id: &'static str, key: usize, glyph: Glyph, label: SharedString) -> Button {
+    let icon = FontIcon::new(glyph).font_size(16.0).into_any_element();
+    Button::new((id, key)).subtle().accessibility_label(label).content(icon)
+}

@@ -15,7 +15,9 @@ mod form;
 mod hub;
 mod live;
 mod log;
+mod ports;
 mod project;
+mod scripts;
 mod settings;
 mod text;
 

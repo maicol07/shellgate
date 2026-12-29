@@ -19,8 +19,8 @@ use gpui_winui::{
     theme::{Color, keys},
 };
 use shellgate_core::{
-    Catalog, Conflict, Ide, Item, Kind, Outcome, Settings, Side, Workspace, distributions, ides, open_in_terminal,
-    remote_url, sync,
+    Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, distributions, ides,
+    open_in_terminal, remote_url, sync,
 };
 
 use crate::{
@@ -30,6 +30,7 @@ use crate::{
     form::Form,
     live::{self, Request, Source},
     log::LogView,
+    ports::Ports,
     project::ProjectView,
     settings::NewVault,
     text,
@@ -77,6 +78,10 @@ pub struct Hub {
     pub deleting: Option<Item>,
     /// The repository of the selected connection.
     pub project: Option<ProjectView>,
+    pub ports: Ports,
+    /// The scripts of the workspace, and the one to confirm with its connection.
+    pub scripts: Vec<Script>,
+    pub running: Option<(Item, Script)>,
     pub ides: Vec<Ide>,
     /// The WSL distributions of this PC.
     pub distributions: Vec<String>,
@@ -125,6 +130,9 @@ impl Hub {
             diagnosis: None,
             deleting: None,
             project: None,
+            ports: Ports::default(),
+            scripts: Vec::new(),
+            running: None,
             ides: ides(),
             distributions: Vec::new(),
             live: HashMap::new(),
@@ -159,23 +167,25 @@ impl Hub {
             let workspace = Workspace::choose(None, None).map_err(|e| e.to_string())?;
             let remotes = workspace.vaults.iter().filter_map(|v| remote_url(v)).collect::<Vec<_>>();
             let catalog = Catalog::load(&workspace).map_err(|e| e.to_string())?;
-            Ok::<_, String>((catalog.items(), Arc::new(catalog), remotes))
+            Ok::<_, String>((catalog.items(), catalog.scripts(), Arc::new(catalog), remotes))
         });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
             let loaded = load.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.loading = false;
                 match loaded {
-                    Ok((items, catalog, remotes)) => {
+                    Ok((items, scripts, catalog, remotes)) => {
+                        hub.scripts = scripts;
                         (hub.items, hub.catalog, hub.remotes) = (Rc::new(items), Some(catalog), remotes);
                         hub.load_project(cx);
+                        hub.load_ports();
                         if hub.page == Page::Cleanup {
                             hub.search_stale(cx);
                         }
                     }
                     Err(error) => {
                         // Never show the connections of another workspace.
-                        (hub.items, hub.catalog) = (Rc::default(), None);
+                        (hub.items, hub.catalog, hub.scripts) = (Rc::default(), None, Vec::new());
                         hub.error = Some(error.into());
                     }
                 }
@@ -256,12 +266,12 @@ impl Hub {
         .detach();
     }
 
-    pub fn open(&mut self, item: &Item, cx: &mut Context<Self>) {
+    pub fn open(&mut self, item: &Item, entrance: &Entrance, cx: &mut Context<Self>) {
         self.select(Some(item.id.clone()), cx);
         self.error = match (&item.blocked, &self.catalog) {
             (Some(reason), _) => Some(text::blocked(reason)),
             (None, Some(catalog)) => {
-                open_in_terminal(catalog.workspace(), item, &Default::default()).map_err(|e| e.to_string().into()).err()
+                open_in_terminal(catalog.workspace(), item, entrance).map_err(|e| e.to_string().into()).err()
             }
             (None, None) => None,
         };
@@ -283,6 +293,7 @@ impl Hub {
         if self.selected != id {
             (self.selected, self.form, self.diagnosis, self.scale) = (id, None, None, None);
             self.load_project(cx);
+            self.load_ports();
         }
     }
 
@@ -479,6 +490,7 @@ impl Hub {
                 .child(div().flex().justify_center().p(px(48.0)).child(ProgressRing::new("loading")))
                 .into_any_element();
         }
+        page = page.children(self.open_tunnels(colors, cx));
         if !recent.is_empty() {
             let cards = recent.into_iter().enumerate().map(|(i, item)| self.recent_card(i, item, colors, cx));
             page = page
@@ -537,7 +549,7 @@ impl Hub {
                 .stretch(true)
                 .accessibility_label(tr!("Open %{name}", name = item.name))
                 .content(content.into_any_element())
-                .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, cx))),
+                .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, &Entrance::default(), cx))),
         )
     }
 
@@ -603,7 +615,7 @@ impl Hub {
             .w_full()
             .on_key_down(cx.listener(move |hub, event: &gpui::KeyDownEvent, _, cx| {
                 if let Some(item) = enter.as_ref().filter(|_| event.keystroke.key == "enter") {
-                    hub.open(item, cx);
+                    hub.open(item, &Entrance::default(), cx);
                 }
             }))
             .child(list)
@@ -683,7 +695,7 @@ fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> Any
         .children(item.tags.iter().map(|t| div().text_size(px(12.0)).text_color(colors.secondary).child(t.clone())))
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             if event.click_count == 2 {
-                double_hub.update(cx, |hub, cx| hub.open(&double, cx));
+                double_hub.update(cx, |hub, cx| hub.open(&double, &Entrance::default(), cx));
             }
         });
     if item.blocked.is_none() {
@@ -693,7 +705,7 @@ fn row(index: usize, item: &Item, colors: Colors, hub: gpui::Entity<Hub>) -> Any
                 .tab_stop(false)
                 .accessibility_label(tr!("Open a terminal on %{name}", name = item.name))
                 .content(tr!("Terminal"))
-                .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.open(&open, cx))),
+                .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.open(&open, &Entrance::default(), cx))),
         );
     }
     row.into_any_element()

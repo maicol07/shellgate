@@ -1,0 +1,109 @@
+//! Opening a terminal in another way, and running the scripts of the vault.
+
+use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui_winui::{
+    ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, MenuFlyout, MenuFlyoutItem, ScrollViewer,
+    SplitButton, paint::hsla,
+};
+use shellgate_core::{Entrance, Item, run_in_terminal, visible};
+
+use crate::hub::{Colors, Hub};
+
+const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "sh"];
+
+impl Hub {
+    /// The menu has what only systems other than Windows understand.
+    pub fn terminal_button(&self, item: &Item, cx: &mut Context<Self>) -> SplitButton {
+        let root = (tr!("As root"), Entrance { sudo: true, shell: None });
+        let shells = SHELLS.map(|s| (SharedString::from(s), Entrance { sudo: false, shell: Some(s.into()) }));
+        let menu = std::iter::once(root).chain(shells).map(|(label, entrance)| {
+            let (hub, item) = (cx.entity(), item.clone());
+            MenuFlyoutItem::new(label)
+                .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open(&item, &entrance, cx)))
+                .into()
+        });
+        let (hub, item) = (cx.entity(), item.clone());
+        SplitButton::new("open")
+            .disabled(item.blocked.is_some())
+            .content(tr!("Open terminal"))
+            .flyout(MenuFlyout::new("open-menu").items(menu))
+            .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open(&item, &Entrance::default(), cx)))
+    }
+
+    pub fn scripts_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let route = self.catalog.as_ref()?.route(&item.id).ok()?;
+        // Scripts for another kind of shell cannot run there.
+        let scripts: Vec<_> = self.scripts.iter().filter(|s| s.command(&route).is_ok()).collect();
+        if scripts.is_empty() {
+            return None;
+        }
+        let menu = scripts.into_iter().map(|script| {
+            let (hub, chosen) = (cx.entity(), (item.clone(), script.clone()));
+            MenuFlyoutItem::new(script.name.clone())
+                .on_click(move |_, cx| {
+                    hub.update(cx, |hub, cx| {
+                        hub.running = Some(chosen.clone());
+                        cx.notify();
+                    })
+                })
+                .into()
+        });
+        let button = DropDownButton::new("scripts").content(tr!("Run a script"));
+        Some(button.flyout(MenuFlyout::new("scripts-menu").items(menu)))
+    }
+
+    /// Always shows what is going to run: others may be able to change the scripts of a vault.
+    pub fn confirm_script(&self, colors: Colors, cx: &mut Context<Self>) -> ContentDialog {
+        let hub = cx.entity();
+        let (title, text, production) = match &self.running {
+            Some((item, script)) => (
+                tr!("Run “%{script}” on “%{name}”?", script = script.name, name = item.name),
+                visible(&script.text),
+                item.production,
+            ),
+            None => (SharedString::default(), String::new(), false),
+        };
+        let height = (18.0 * text.lines().count() as f32 + 16.0).min(260.0);
+        let lines = text.lines().map(|l| div().min_h(px(18.0)).child(l.to_string())).collect::<Vec<_>>();
+        let code = div()
+            .h(px(height))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(colors.stroke)
+            .bg(colors.card)
+            .font_family("Cascadia Mono")
+            .text_size(px(12.0))
+            .child(ScrollViewer::new("script-text").size_full().child(div().p(px(8.0)).children(lines)));
+        let warning = |text: SharedString| div().text_color(hsla(colors.critical)).child(text);
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .text_color(colors.primary)
+            .children(production.then(|| warning(tr!("This is a production system."))))
+            .child(tr!("Whoever can write in the vault can change this script: read it before running it."))
+            .child(code);
+        ContentDialog::new("confirm-script")
+            .open(self.running.is_some())
+            .title(title)
+            .content(content.into_any_element())
+            .primary_button_text(tr!("Run"))
+            .close_button_text(tr!("Cancel"))
+            .default_button(ContentDialogButton::Close)
+            .on_result(move |result, _, cx| {
+                hub.update(cx, |hub, cx| {
+                    let chosen = hub.running.take().filter(|_| result == ContentDialogResult::Primary);
+                    if let (Some((item, script)), Some(catalog)) = (chosen, &hub.catalog) {
+                        // The terminal reads the vault again, and a synchronization may have changed it.
+                        hub.error = match catalog.scripts().contains(&script) {
+                            true => {
+                                run_in_terminal(catalog.workspace(), &item, &script).err().map(|e| e.to_string().into())
+                            }
+                            false => Some(tr!("The script changed in the meantime: read it again.")),
+                        };
+                    }
+                    cx.notify();
+                })
+            })
+    }
+}
