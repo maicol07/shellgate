@@ -1,9 +1,9 @@
 //! Opening a terminal in another way, and running the scripts of the vault.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{App, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
 use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, MenuFlyout, MenuFlyoutItem,
-    ScrollViewer, icons::glyphs, paint::hsla,
+    ScrollViewer, ToggleSplitButton, icons::glyphs, paint::hsla,
 };
 use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
 
@@ -17,7 +17,6 @@ const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "sh"];
 impl Hub {
     /// The menu has what only systems other than Windows understand.
     pub fn terminal_button(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
-        let is_local = item.kind == Kind::Local;
         let root = (tr!("As root"), Entrance { sudo: true, shell: None });
         let shells = SHELLS.map(|s| (SharedString::from(s), Entrance { sudo: false, shell: Some(s.into()) }));
         let menu = std::iter::once(root).chain(shells).map(|(label, entrance)| {
@@ -26,22 +25,24 @@ impl Hub {
                 .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open(&item, &entrance, cx)))
                 .into()
         });
-        let item = item.clone();
+        let (hub, chosen) = (cx.entity(), item.clone());
+        let open = move |cx: &mut App| hub.update(cx, |hub, cx| hub.open(&chosen, &Entrance::default(), cx));
+        let label = tr!("Open terminal");
+        let content = labelled(glyphs::COMMAND_PROMPT, label.clone());
         let blocked = item.blocked.is_some();
-        let open = Button::new("open")
-            .accent()
+        if item.kind == Kind::Local {
+            let button = Button::new("open").accent().disabled(blocked).accessibility_label(label).content(content);
+            return div().flex().child(button.on_click(move |_, _, cx| open(cx)));
+        }
+        // Always checked: the library has no accent style for a `SplitButton`.
+        let button = ToggleSplitButton::new("open")
+            .checked(true)
             .disabled(blocked)
-            .accessibility_label(tr!("Open terminal"))
-            .content(labelled(glyphs::COMMAND_PROMPT, tr!("Open terminal")))
-            .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, &Entrance::default(), cx)));
-        let other = (!is_local).then(|| {
-            DropDownButton::new("open-other")
-                .disabled(blocked)
-                .accessibility_label(tr!("Open a terminal in another way"))
-                .content("")
-                .flyout(MenuFlyout::new("open-menu").items(menu))
-        });
-        div().flex().gap(px(4.0)).child(open).children(other)
+            .accessibility_label(label)
+            .content(content)
+            .flyout(MenuFlyout::new("open-menu").items(menu))
+            .on_click(move |_, cx| open(cx));
+        div().flex().child(button)
     }
 
     pub fn scripts_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {

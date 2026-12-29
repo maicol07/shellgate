@@ -203,7 +203,6 @@ _version: 1
 "Only SSH connections can be shared with a team.": "Con un team si possono condividere solo connessioni SSH."
 "Open %{count} terminals?": "Aprire %{count} terminali?"
 "Open %{name}": "Apri %{name}"
-"Open a terminal in another way": "Apri un terminale in un altro modo"
 "Open a terminal on %{name}": "Apri terminale su %{name}"
 "Open environment": "Apri ambiente"
 "Open in %{name}": "Apri in %{name}"
