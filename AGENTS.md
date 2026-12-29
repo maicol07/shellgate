@@ -27,6 +27,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - MCP: an agent sees only the connections in `Workspace::agent_connections`; it must not even know that the others exist. Lists and logs are free, everything else goes through `Call::ask` (the `shellgate-app --approve` window, valid for the digest of the request); nothing is changed in production. Every action is recorded before it starts.
 - TUI: keys, buttons, bottom bar, help and menu come from the same `Command`; slow work goes through `App::work`; text from other systems goes through `visible`.
 - Shellgate's own folders are readable only by the user (`paths::protect`): OpenSSH refuses a configuration that others can change.
+- App: `Hub::selected` is what the details, the project and the ports are about; in a tab it is the system of the tab, or one inside it. An answer that comes late looks for its own tab (`Browser::pane_of`, `Hub::log_of`), not for the one shown.
 - Windows Terminal launches `shellgate --workspace <name> exec <id>`, never the real command.
 - `gpui-pre` stays at the exact version required by `gpui-winui`.
 

@@ -8,12 +8,14 @@ use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity, ProgressRing,
     RadioButtons, ScrollViewer, icons::glyphs,
 };
-use shellgate_core::{Conflict, Entrance, Failure, Item, Kind, Side, Step, check, steps};
+use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
 
 use crate::{
     form::Form,
     hub::{Colors, Hub, field, icon_button, picture, production, two_lines, used},
-    live, text,
+    live,
+    tabs::{Part, button},
+    text,
 };
 
 pub struct Diagnosis {
@@ -28,7 +30,8 @@ impl Hub {
         let (id, content, footer) = match &self.form {
             Some(form) => ("form-pane", form.render(self.error_bar(cx), cx), Some(form.buttons(cx))),
             None => {
-                let selected = self.selected.as_ref()?;
+                // The tab already shows its own.
+                let selected = self.selected.as_ref().filter(|id| self.tab.as_ref() != Some(id))?;
                 let item = self.items().iter().find(|i| &i.id == selected)?.clone();
                 ("details-pane", self.details(item, colors, cx), None)
             }
@@ -40,110 +43,123 @@ impl Hub {
 
     fn details(&self, item: Item, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let title = two_lines(item.name.clone(), text::kind(item.kind).to_string(), colors);
-        let mut header = div()
+        let close = cx.listener(|hub, _, _, cx| hub.close_pane(cx));
+        let header = div()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .children(
-                self.icons.contains_key(&item.id).then(|| div().pr(px(8.0)).child(picture(&self.icons, &item, 32.0))),
-            )
-            .child(title.flex_1().text_size(px(20.0)));
-        if item.editable {
-            let (id, deleting) = (item.id.clone(), item.clone());
-            let edit = cx.listener(move |hub, _, _, cx| {
-                hub.form = hub.catalog.as_ref().and_then(|c| Form::edit(c, &id));
-                cx.notify();
-            });
-            let delete = cx.listener(move |hub, _, _, cx| {
-                hub.deleting = Some(deleting.clone());
-                cx.notify();
-            });
-            header = header
-                .child(icon_button("edit", glyphs::EDIT, tr!("Edit")).on_click(edit))
-                .child(icon_button("delete", glyphs::DELETE, tr!("Delete")).on_click(delete));
-        }
-        let close = cx.listener(|hub, _, _, cx| hub.close_pane(cx));
-        let header = header.child(icon_button("close-pane", glyphs::CANCEL, tr!("Close the details")).on_click(close));
+            .child(div().pr(px(8.0)).child(picture(&self.icons, &item, 36.0, colors)))
+            .child(title.flex_1().text_size(px(20.0)))
+            .children(self.edit_buttons(&item, cx))
+            .child(icon_button("close-pane", glyphs::CANCEL, tr!("Close the details")).on_click(close));
         let mut pane = div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(header);
         if item.production {
             pane = pane.child(div().flex().child(production(colors)));
         }
-        pane = pane.children(live::state(&item, colors));
-        if let Some(reason) = &item.blocked {
-            pane = pane.child(
-                InfoBar::new("blocked")
-                    .severity(InfoBarSeverity::Informational)
-                    .message(text::blocked(reason))
-                    .closable(false)
-                    .open(true),
-            );
-        }
-        pane = match &self.diagnosis {
-            Some(diagnosis) => pane.child(diagnosis.render(colors, cx)),
-            None => pane.child(gates(&item, colors)),
-        };
-        let blocked = item.blocked.is_some();
-        let opened = item.clone();
-        let open = match item.kind {
-            Kind::Local => Button::new("open")
-                .disabled(blocked)
-                .content(tr!("Open terminal"))
-                .on_click(cx.listener(move |hub, _, _, cx| hub.open(&opened, &Entrance::default(), cx)))
-                .into_any_element(),
-            _ => self.terminal_button(&item, cx).into_any_element(),
-        };
-        let files = item.files.then(|| {
+        pane = pane.children(live::state(&item, colors)).children(self.blocked_bar(&item));
+        pane = pane.child(self.path(&item, colors, cx));
+        let tab = |id, icon, label, part, cx: &mut Context<Self>| {
             let item = item.clone();
-            let browse = cx.listener(move |hub, _, _, cx| hub.show_files_of(&item, cx));
-            Button::new("files").content(tr!("Files")).on_click(browse)
-        });
-        let log = item.logs.then(|| {
-            let item = item.clone();
-            let show = cx.listener(move |hub, _, _, cx| hub.show_log(&item, cx));
-            Button::new("log").content(tr!("Live log")).on_click(show)
-        });
-        let main = div().flex().flex_wrap().gap(px(8.0)).child(open).children(files).children(log);
+            button(id, icon, label).on_click(cx.listener(move |hub, _, _, cx| hub.open_tab(&item, part, cx)))
+        };
+        let main = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(self.terminal_button(&item, cx))
+            .child(tab("tab", glyphs::OPEN_IN_NEW_WINDOW, tr!("Open in a tab"), Part::Overview, cx))
+            .children(item.files.then(|| tab("files", glyphs::FOLDER, tr!("Files"), Part::Files, cx)))
+            .children(item.logs.then(|| tab("log", glyphs::DOCUMENT, tr!("Live log"), Part::Log, cx)));
         pane = pane.child(main.children(self.environment_button(&item, cx)).children(self.scripts_button(&item, cx)));
         if !item.actions.is_empty() {
             pane = pane.child(self.action_buttons(&item, cx));
         }
-        let column = || div().w_full().flex().flex_col().gap(px(12.0));
         let project = self.project_section(&item, colors, cx);
         let project = project.map(|p| self.fold("details/project", tr!("Project"), true, p, cx));
         let ports = self.ports_section(&item, colors, cx);
         let ports = ports.map(|p| self.fold("details/ports", tr!("Ports"), true, p, cx));
-        let facts: Vec<gpui::Div> = [
+        let facts = self.facts(&item, colors);
+        let facts = (!facts.is_empty()).then(|| {
+            let facts = div().w_full().flex().flex_col().gap(px(12.0)).children(facts);
+            self.fold("details/facts", tr!("Information"), true, facts, cx)
+        });
+        // A stretched button also fills its parent's height, so it gets its own.
+        let tools = div().w_full().flex().flex_col().gap(px(12.0));
+        let tools = tools.child(self.diagnose_button(&item, cx)).child(self.tools(&item, colors, cx));
+        let tools = self.fold("details/tools", tr!("Tools"), false, tools, cx);
+        let folds = div().flex().flex_col().gap(px(4.0));
+        pane.child(folds.children(facts).children(project).children(ports).child(tools)).into_any_element()
+    }
+
+    pub fn edit_buttons(&self, item: &Item, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let (id, deleting) = (item.id.clone(), item.clone());
+        let edit = cx.listener(move |hub, _, _, cx| {
+            hub.pane.keep();
+            hub.form = hub.catalog.as_ref().and_then(|c| Form::edit(c, &id));
+            cx.notify();
+        });
+        let delete = cx.listener(move |hub, _, _, cx| {
+            hub.deleting = Some(deleting.clone());
+            cx.notify();
+        });
+        item.editable.then(|| {
+            div()
+                .flex_none()
+                .flex()
+                .child(icon_button("edit", glyphs::EDIT, tr!("Edit")).on_click(edit))
+                .child(icon_button("delete", glyphs::DELETE, tr!("Delete")).on_click(delete))
+        })
+    }
+
+    pub fn blocked_bar(&self, item: &Item) -> Option<InfoBar> {
+        item.blocked.as_ref().map(|reason| {
+            InfoBar::new("blocked")
+                .severity(InfoBarSeverity::Informational)
+                .message(text::blocked(reason))
+                .closable(false)
+                .open(true)
+        })
+    }
+
+    /// The way to a connection, or how its check is going.
+    pub fn path(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+        match &self.diagnosis {
+            Some(diagnosis) => diagnosis.render(colors, cx).into_any_element(),
+            None => gates(item, colors).into_any_element(),
+        }
+    }
+
+    pub fn facts(&self, item: &Item, colors: Colors) -> Vec<gpui::Div> {
+        let facts = [
             field(text::detail(item.kind), &item.detail, colors),
             field(tr!("Tags"), &item.tags.join(", "), colors),
-            field(tr!("Last used"), &used(&item), colors),
+            field(tr!("Last used"), &used(item), colors),
             item.notes.as_ref().and_then(|n| field(tr!("Notes"), n, colors)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let facts = (!facts.is_empty())
-            .then(|| self.fold("details/facts", tr!("Information"), true, column().children(facts), cx));
+        ];
+        facts.into_iter().flatten().collect()
+    }
+
+    pub fn diagnose_button(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
-        let diagnose = Button::new("diagnose")
-            .stretch(true)
-            .disabled(blocked || running)
-            .content(tr!("Check the path"))
+        let diagnose = button("diagnose", glyphs::HEALTH, tr!("Check the path"))
+            .disabled(item.blocked.is_some() || running)
             .on_click(cx.listener(|hub, _, _, cx| hub.diagnose(cx)));
+        div().flex().child(diagnose)
+    }
+
+    pub fn tools(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
         let command = format!("shellgate exec {}", item.id);
-        let copy = Button::new("copy")
-            .stretch(true)
-            .disabled(blocked)
-            .content(tr!("Copy command"))
+        let copy = button("copy", glyphs::COPY, tr!("Copy command"))
+            .disabled(item.blocked.is_some())
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
-        // A stretched button also fills its parent's height, so each one gets its own.
-        let more = column()
-            .child(div().flex_none().child(diagnose))
-            .child(div().flex_none().child(copy))
-            .children(self.icon_section(&item, colors, cx))
-            .child(self.agents_section(&item, cx));
-        let more = self.fold("details/tools", tr!("Tools"), false, more, cx);
-        let folds = div().flex().flex_col().gap(px(4.0));
-        pane.child(folds.children(facts).children(project).children(ports).child(more)).into_any_element()
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(div().flex().child(copy))
+            .children(self.icon_section(item, colors, cx))
+            .child(self.agents_section(item, cx))
     }
 
     fn diagnose(&mut self, cx: &mut Context<Self>) {
@@ -190,7 +206,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 7] {
+    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 8] {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
@@ -240,6 +256,7 @@ impl Hub {
             conflicts,
             script,
             self.confirm_many(cx),
+            self.confirm_bulk(cx),
             self.confirm_action(cx),
             self.confirm_cleanup(cx),
             self.files_dialog(cx),
@@ -330,9 +347,9 @@ fn gates(item: &Item, colors: Colors) -> impl IntoElement + use<> {
                             .items_center()
                             .w(px(12.0))
                             .child(
-                                div().size(px(10.0)).mt(px(5.0)).rounded_full().border_2().border_color(colors.primary),
+                                div().size(px(10.0)).mt(px(5.0)).rounded_full().border_2().border_color(colors.accent),
                             )
-                            .children((i <= last).then(|| div().w(px(1.0)).h(px(18.0)).bg(colors.secondary))),
+                            .children((i <= last).then(|| div().w(px(1.0)).h(px(18.0)).bg(colors.accent.opacity(0.5)))),
                     )
                     .child(div().min_w(px(0.0)).truncate().child(name))
             },

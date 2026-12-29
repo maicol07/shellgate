@@ -1,6 +1,7 @@
 //! Two panes with the files of any two systems, and the copies between them.
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     sync::{Arc, mpsc},
@@ -35,7 +36,11 @@ const WATCH: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct Browser {
+    /// The system whose tab shows the panes.
+    owner: String,
     panes: [Pane; 2],
+    /// Those of the other tabs.
+    others: HashMap<String, [Pane; 2]>,
     transfers: Vec<Transfer>,
     edits: Vec<Editing>,
     ask: Option<Ask>,
@@ -68,7 +73,6 @@ struct Pane {
     /// `None` is this PC.
     id: Option<String>,
     name: SharedString,
-    production: bool,
     root: bool,
     files: Option<Arc<Files>>,
     /// The text of the box with the name, while the user writes.
@@ -90,7 +94,6 @@ impl Default for Pane {
         Self {
             id: None,
             name: tr!("This PC"),
-            production: false,
             root: false,
             files: None,
             query: None,
@@ -120,7 +123,8 @@ struct Editing {
     id: usize,
     label: SharedString,
     files: Arc<Files>,
-    production: bool,
+    /// The id of its system.
+    system: Option<String>,
     edit: Edit,
     /// The version seen the last time: an editor may still be writing.
     seen: Option<String>,
@@ -137,13 +141,25 @@ struct Job {
     to: Arc<Files>,
     into: String,
     system: SharedString,
-    production: bool,
+    /// The id of the system, `None` for this PC.
+    id: Option<String>,
     replace: bool,
 }
 
+/// The directory of a pane when a question was asked: it stays the same if the pane changes.
+#[derive(Clone)]
+struct Directory {
+    owner: String,
+    side: usize,
+    files: Arc<Files>,
+    path: String,
+    system: SharedString,
+    id: Option<String>,
+}
+
 enum Ask {
-    Name { side: usize, old: Option<String>, text: SharedString },
-    Delete { side: usize, entries: Vec<FileEntry> },
+    Name { place: Directory, old: Option<String>, text: SharedString },
+    Delete { place: Directory, entries: Vec<FileEntry> },
     Copy(Job),
     Send { edit: usize, version: String, conflict: bool },
 }
@@ -154,19 +170,43 @@ impl Pane {
     }
 }
 
+impl Browser {
+    /// A pane of a tab, unless the tab was closed.
+    fn pane_of(&mut self, owner: &str, side: usize) -> Option<&mut Pane> {
+        let panes = if self.owner == owner { Some(&mut self.panes) } else { self.others.get_mut(owner) };
+        panes.map(|p| &mut p[side])
+    }
+
+    /// The copies and the open files go on.
+    pub fn forget(&mut self, id: &str) {
+        self.others.remove(id);
+        if self.owner == id {
+            (self.owner, self.panes) = Default::default();
+        }
+    }
+}
+
 impl Hub {
     /// Shows the files of a connection, next to those of this PC.
     pub fn browse(&mut self, item: &Item, cx: &mut Context<Self>) {
-        self.show_files(cx);
-        self.enter_system(1, Some(item), cx);
-    }
-
-    pub fn show_files(&mut self, cx: &mut Context<Self>) {
-        self.browser.focus.get_or_insert_with(|| [cx.focus_handle(), cx.focus_handle()]);
-        for side in 0..2 {
-            if self.browser.panes[side].files.is_none() && !self.browser.panes[side].loading {
-                self.enter_system(side, None, cx);
-            }
+        let browser = &mut self.browser;
+        browser.focus.get_or_insert_with(|| [cx.focus_handle(), cx.focus_handle()]);
+        if browser.owner == item.id {
+            return;
+        }
+        let known = browser.others.remove(&item.id);
+        let is_known = known.is_some();
+        let left = std::mem::replace(&mut browser.panes, known.unwrap_or_default());
+        let owner = std::mem::replace(&mut browser.owner, item.id.clone());
+        if !owner.is_empty() {
+            browser.others.insert(owner, left);
+        }
+        if is_known {
+            // Copies that ended in the meantime may have changed them.
+            (0..2).for_each(|side| self.reload_pane(side, cx));
+        } else {
+            self.enter_system(0, None, cx);
+            self.enter_system(1, Some(item), cx);
         }
     }
 
@@ -176,7 +216,7 @@ impl Hub {
         self.browser.panes[side] = Pane { serial, ..Pane::default() };
         if let Some(item) = item {
             let pane = &mut self.browser.panes[side];
-            (pane.id, pane.name, pane.production) = (Some(item.id.clone()), item.name.clone().into(), item.production);
+            (pane.id, pane.name) = (Some(item.id.clone()), item.name.clone().into());
         }
         self.connect(side, None, cx);
     }
@@ -212,7 +252,7 @@ impl Hub {
     ) {
         let pane = &mut self.browser.panes[side];
         (pane.loading, pane.error, pane.serial) = (true, None, pane.serial + 1);
-        let serial = pane.serial;
+        let (serial, owner) = (pane.serial, self.browser.owner.clone());
         let work = cx.background_spawn(async move {
             let (opened, files, path) = find()?;
             Ok::<_, FilesError>((opened, files.list(&path)?, path))
@@ -220,10 +260,9 @@ impl Hub {
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = work.await;
             let _ = hub.update(cx, |hub, cx| {
-                let pane = &mut hub.browser.panes[side];
-                if pane.serial != serial {
-                    return;
-                }
+                let is_shown = hub.browser.owner == owner;
+                let pane = hub.browser.pane_of(&owner, side).filter(|p| p.serial == serial);
+                let Some(pane) = pane else { return };
                 pane.loading = false;
                 match result {
                     Ok((opened, listing, path)) => {
@@ -236,10 +275,11 @@ impl Hub {
                         let entries = listing.entries.iter().enumerate();
                         pane.selected = entries.filter(|(_, e)| is_kept(e)).map(|(i, _)| i).collect();
                         (pane.entries, pane.truncated) = (Rc::new(listing.entries), listing.truncated);
-                        if pane.path != path && !pane.path.is_empty() {
+                        let has_moved = pane.path != path && !pane.path.is_empty();
+                        (pane.typed, pane.path) = (path.clone().into(), path);
+                        if has_moved && is_shown {
                             hub.browser.refocus = Some(side);
                         }
-                        (pane.typed, pane.path) = (path.clone().into(), path);
                     }
                     Err(error) => pane.error = Some(text::files_error(&error)),
                 }
@@ -274,22 +314,45 @@ impl Hub {
         }
     }
 
+    /// Whether changes there need a confirmation. It is asked every time, because the tags may change;
+    /// a system that is no longer known counts as one.
+    fn is_production(&self, id: Option<&str>) -> bool {
+        id.is_some_and(|id| self.items.iter().find(|i| i.id == id).is_none_or(|i| i.production))
+    }
+
+    fn directory(&self, side: usize) -> Option<Directory> {
+        let pane = &self.browser.panes[side];
+        Some(Directory {
+            owner: self.browser.owner.clone(),
+            side,
+            files: pane.files.clone()?,
+            path: pane.path.clone(),
+            system: pane.name.clone(),
+            id: pane.id.clone(),
+        })
+    }
+
     /// Runs a change in the background, then shows the directory again.
     fn alter(
         &mut self,
-        side: usize,
+        Directory { owner, side, files, path, .. }: Directory,
         work: impl FnOnce(&Files, &str) -> Result<(), FilesError> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let pane = &mut self.browser.panes[side];
-        let (Some(files), path) = (pane.files.clone(), pane.path.clone()) else { return };
-        pane.loading = true;
+        if let Some(pane) = self.browser.pane_of(&owner, side) {
+            pane.loading = true;
+        }
         let work = cx.background_spawn(async move { work(&files, &path) });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = work.await;
             let _ = hub.update(cx, |hub, cx| {
-                hub.reload_pane(side, cx);
-                hub.browser.panes[side].error = result.err().map(|e| text::files_error(&e));
+                // The others are read again when their tab is shown.
+                if hub.browser.owner == owner {
+                    hub.reload_pane(side, cx);
+                }
+                if let Some(pane) = hub.browser.pane_of(&owner, side) {
+                    pane.error = result.err().map(|e| text::files_error(&e));
+                }
             });
         })
         .detach();
@@ -321,9 +384,8 @@ impl Hub {
         if picked.entries.is_empty() {
             return;
         }
-        let (system, production) = (pane.name.clone(), pane.production);
-        let job = Job { picked, to, into, system, production, replace: false };
-        if job.production {
+        let job = Job { picked, to, into, system: pane.name.clone(), id: pane.id.clone(), replace: false };
+        if self.is_production(job.id.as_deref()) {
             self.browser.ask = Some(Ask::Copy(job));
             return cx.notify();
         }
@@ -429,7 +491,7 @@ impl Hub {
         let copied = hub.update(cx, |hub, cx| {
             let dir = dir.map_err(|source| FilesError::Local { path: String::new(), source })?;
             let (to, into) = (Arc::new(Files::local()), dir.path().to_string_lossy().into_owned());
-            let job = Job { picked, to, into, system: tr!("another program"), production: false, replace: false };
+            let job = Job { picked, to, into, system: tr!("another program"), id: None, replace: false };
             Ok((dir, hub.transfer(job, cx)))
         });
         let staged = match copied.ok()? {
@@ -550,7 +612,7 @@ impl Hub {
         }
         pane.loading = true;
         let label = tr!("%{name} on %{system}", name = path, system = pane.name);
-        let production = pane.production;
+        let (system, owner) = (pane.id.clone(), self.browser.owner.clone());
         let work = cx.background_spawn({
             let files = files.clone();
             async move {
@@ -561,26 +623,26 @@ impl Hub {
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = work.await;
             let _ = hub.update(cx, |hub, cx| {
-                hub.browser.panes[side].loading = false;
-                match result {
-                    Ok(edit) => {
-                        hub.browser.count += 1;
-                        hub.browser.edits.push(Editing {
-                            id: hub.browser.count,
-                            label,
-                            files,
-                            production,
-                            edit,
-                            seen: None,
-                            declined: None,
-                            sending: false,
-                            outcome: None,
-                        });
-                        if hub.browser.edits.len() == 1 {
-                            hub.watch(cx);
-                        }
+                if let Some(pane) = hub.browser.pane_of(&owner, side) {
+                    pane.loading = false;
+                    pane.error = result.as_ref().err().map(text::files_error);
+                }
+                if let Ok(edit) = result {
+                    hub.browser.count += 1;
+                    hub.browser.edits.push(Editing {
+                        id: hub.browser.count,
+                        label,
+                        files,
+                        system,
+                        edit,
+                        seen: None,
+                        declined: None,
+                        sending: false,
+                        outcome: None,
+                    });
+                    if hub.browser.edits.len() == 1 {
+                        hub.watch(cx);
                     }
-                    Err(error) => hub.browser.panes[side].error = Some(text::files_error(&error)),
                 }
                 cx.notify();
             });
@@ -600,12 +662,12 @@ impl Hub {
                         let present = editing.edit.changed();
                         // The same version twice: the editor has finished.
                         if present.is_some() && present == editing.seen && present != editing.declined {
-                            ready.extend(present.clone().map(|version| (editing.id, version, editing.production)));
+                            ready.extend(present.clone().map(|version| (editing.id, version, editing.system.clone())));
                         }
                         editing.seen = present;
                     }
-                    for (edit, version, production) in ready {
-                        if !production {
+                    for (edit, version, system) in ready {
+                        if !hub.is_production(system.as_deref()) {
                             hub.send(edit, false, cx);
                         } else if hub.browser.ask.is_none() {
                             hub.browser.ask = Some(Ask::Send { edit, version, conflict: false });
@@ -667,7 +729,8 @@ impl Hub {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .p(px(16.0))
+            .px(px(24.0))
+            .pb(px(16.0))
             .child(div().flex_1().min_h(px(0.0)).flex().gap(px(12.0)).children(panes));
         let running = self.browser.transfers.len() + self.browser.edits.len();
         if running > 0 {
@@ -761,7 +824,7 @@ impl Hub {
         if pane.loading {
             row = row.child(ProgressRing::new(("files-loading", side)).size(px(16.0)));
         }
-        if pane.production {
+        if self.is_production(pane.id.as_deref()) {
             row = row.child(production(colors));
         }
         // Without files, connecting as root may be what failed.
@@ -798,7 +861,7 @@ impl Hub {
         let new = icon_button(["new-dir-0", "new-dir-1"][side], glyphs::NEW_FOLDER, tr!("New folder"))
             .disabled(!ready || pane.path.is_empty())
             .on_click(cx.listener(move |hub, _, _, cx| {
-                hub.browser.ask = Some(Ask::Name { side, old: None, text: "".into() });
+                hub.browser.ask = hub.directory(side).map(|place| Ask::Name { place, old: None, text: "".into() });
                 cx.notify();
             }));
         let (typing, going) = (cx.entity(), cx.entity());
@@ -915,7 +978,7 @@ impl Hub {
             cx.listener(move |hub, _, _, cx| {
                 if let [entry] = &hub.browser.panes[side].chosen()[..] {
                     let (old, text) = (Some(entry.name.clone()), entry.name.clone().into());
-                    hub.browser.ask = Some(Ask::Name { side, old, text });
+                    hub.browser.ask = hub.directory(side).map(|place| Ask::Name { place, old, text });
                     cx.notify();
                 }
             }),
@@ -933,7 +996,7 @@ impl Hub {
             Button::new(("delete-files", side)).content(tr!("Delete")).disabled(!ready).on_click(cx.listener(
                 move |hub, _, _, cx| {
                     let entries = hub.browser.panes[side].chosen();
-                    hub.browser.ask = Some(Ask::Delete { side, entries });
+                    hub.browser.ask = hub.directory(side).map(|place| Ask::Delete { place, entries });
                     cx.notify();
                 },
             ))
@@ -957,7 +1020,7 @@ impl Hub {
         };
         let (title, action, content): (SharedString, SharedString, AnyElement) = match &self.browser.ask {
             None => ("".into(), "".into(), div().into_any_element()),
-            Some(Ask::Name { side, old, text }) => {
+            Some(Ask::Name { place, old, text }) => {
                 let hub = cx.entity();
                 let field = TextBox::new("file-name").header(tr!("Name")).text(text.clone()).on_text_changed(
                     move |new, _, cx| {
@@ -970,24 +1033,22 @@ impl Hub {
                         })
                     },
                 );
-                let pane = &self.browser.panes[*side];
-                let notice = pane.production.then(|| tr!("This is a production system."));
+                let notice = self.is_production(place.id.as_deref()).then(|| tr!("This is a production system."));
                 let content = div().flex().flex_col().gap(px(8.0)).children(notice).child(field).into_any_element();
                 match old {
                     Some(old) => (tr!("Rename “%{name}”", name = old), tr!("Rename"), content),
                     None => (tr!("New folder"), tr!("Create"), content),
                 }
             }
-            Some(Ask::Delete { side, entries }) => {
-                let pane = &self.browser.panes[*side];
+            Some(Ask::Delete { place, entries }) => {
                 let text = tr!("%{names}. There is no bin: this cannot be undone.", names = names(entries));
-                let title = tr!("Delete from %{system}?", system = pane.name);
-                (title, tr!("Delete"), warning(pane.production, text).into_any_element())
+                let title = tr!("Delete from %{system}?", system = place.system);
+                (title, tr!("Delete"), warning(self.is_production(place.id.as_deref()), text).into_any_element())
             }
             Some(Ask::Copy(job)) if job.replace => {
                 let text = tr!("%{names}. What they contain now will be lost.", names = copied(job));
                 let title = tr!("Replace the files that already exist on %{system}?", system = job.system);
-                (title, tr!("Replace"), warning(job.production, text).into_any_element())
+                (title, tr!("Replace"), warning(self.is_production(job.id.as_deref()), text).into_any_element())
             }
             Some(Ask::Copy(job)) => {
                 let title = tr!("Copy to %{system}?", system = job.system);
@@ -996,7 +1057,7 @@ impl Hub {
             Some(Ask::Send { edit, conflict, .. }) => {
                 let editing = self.browser.edits.iter().find(|e| e.id == *edit);
                 let label = editing.map(|e| e.label.clone()).unwrap_or_default();
-                let production = editing.is_some_and(|e| e.production);
+                let production = editing.is_some_and(|e| self.is_production(e.system.as_deref()));
                 match conflict {
                     true => {
                         let text = tr!("Someone else has changed it since you opened it. Their changes will be lost.");
@@ -1046,10 +1107,12 @@ impl Hub {
             }
             _ if !yes => {}
             Ask::Copy(job) => self.transfer(job, cx).detach(),
-            Ask::Name { side, old, text } => {
+            Ask::Name { place, old, text } => {
                 let name = text.trim().to_string();
                 if name.is_empty() || name.contains('/') || [".", ".."].contains(&name.as_str()) {
-                    self.browser.panes[side].error = Some(tr!("This name is not valid."));
+                    if let Some(pane) = self.browser.pane_of(&place.owner, place.side) {
+                        pane.error = Some(tr!("This name is not valid."));
+                    }
                     return;
                 }
                 let work = move |files: &Files, dir: &str| match old {
@@ -1057,13 +1120,13 @@ impl Hub {
                     Some(old) => files.rename(&files.join(dir, &old), &files.place(dir, &name)?),
                     None => files.make_dir(&files.place(dir, &name)?),
                 };
-                self.alter(side, work, cx)
+                self.alter(place, work, cx)
             }
-            Ask::Delete { side, entries } => {
+            Ask::Delete { place, entries } => {
                 let work = move |files: &Files, dir: &str| {
                     entries.iter().try_for_each(|e| files.delete(&files.join(dir, &e.name), e.kind))
                 };
-                self.alter(side, work, cx)
+                self.alter(place, work, cx)
             }
         }
     }

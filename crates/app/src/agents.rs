@@ -31,6 +31,10 @@ pub struct Agents {
 }
 
 impl Agents {
+    pub fn is_allowed(&self, id: &str) -> bool {
+        self.allowed.contains(id)
+    }
+
     pub fn load(workspace: &Workspace) -> Result<Self, String> {
         let allowed = workspace.agent_connections().map_err(|e| e.to_string())?;
         Ok(Self { allowed, records: workspace.records(RECORDS).map_err(|e| e.to_string())? })
@@ -46,17 +50,19 @@ impl Hub {
             .header(tr!("Visible to AI agents"))
             .on_content(on)
             .off_content(tr!("No"))
-            .on_change(move |on, _, cx| {
-                hub.update(cx, |hub, cx| {
-                    let Some(catalog) = &hub.catalog else { return };
-                    match catalog.workspace().allow_agents(&id, on) {
-                        Ok(()) if on => drop(hub.agents.allowed.insert(id.clone())),
-                        Ok(()) => drop(hub.agents.allowed.remove(&id)),
-                        Err(error) => hub.error = Some(error.to_string().into()),
-                    }
-                    cx.notify();
-                })
-            })
+            .on_change(move |on, _, cx| hub.update(cx, |hub, cx| hub.allow_agents(std::slice::from_ref(&id), on, cx)))
+    }
+
+    pub fn allow_agents(&mut self, ids: &[String], on: bool, cx: &mut Context<Self>) {
+        let Some(catalog) = &self.catalog else { return };
+        for id in ids {
+            match catalog.workspace().allow_agents(id, on) {
+                Ok(()) if on => drop(self.agents.allowed.insert(id.clone())),
+                Ok(()) => drop(self.agents.allowed.remove(id)),
+                Err(error) => self.error = Some(error.to_string().into()),
+            }
+        }
+        cx.notify();
     }
 
     pub fn agents_settings(&self, colors: Colors) -> Vec<gpui::Div> {

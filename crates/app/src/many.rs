@@ -1,34 +1,46 @@
-//! The page that runs one command on several connections.
+//! What can be done to several connections at once, and the page that runs one command on them.
 
 use std::{collections::BTreeSet, rc::Rc};
 
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, Div, IntoElement, ParentElement, SharedString, Styled, WeakEntity,
-    div, px,
+    Window, div, prelude::*, px,
 };
 use gpui_winui::{
-    Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, ProgressRing, ScrollViewer,
-    TextBox, icons::glyphs, paint::hsla,
+    Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, ProgressRing, ScrollViewer, TextBox,
+    icons::glyphs, paint::hsla,
 };
-use shellgate_core::{AskError, Item, Reply, ask_all, visible};
+use shellgate_core::{Action, AskError, Entrance, Item, Reply, ask_all, visible};
 
 use crate::{
-    hub::{Colors, Hub, page, picture, production, two_lines},
+    hub::{Colors, Hub, Page, icon_button, picture, two_lines},
+    motion::enter,
+    tabs::{Part, button},
     text,
 };
 
-/// Checkboxes to draw at most: the filter finds the others.
-const SHOWN: usize = 100;
+/// More terminals than these are opened only after a question.
+const TERMINALS: usize = 5;
 
 #[derive(Default)]
 pub struct Many {
     line: String,
-    filter: String,
-    chosen: BTreeSet<String>,
     answers: Vec<Answer>,
     /// Changes at every run, so that late answers of the previous one are ignored.
     run: usize,
     pub confirming: bool,
+    /// What to do to the marked connections, when it waits for an answer.
+    bulk: Option<Bulk>,
+    tag: String,
+}
+
+enum Bulk {
+    Terminals,
+    Act(Action),
+    Tag,
+    Delete,
+    /// Let the AI agents see them.
+    Show,
 }
 
 struct Answer {
@@ -38,7 +50,7 @@ struct Answer {
 
 impl Hub {
     fn chosen_items(&self) -> Vec<Item> {
-        self.items.iter().filter(|i| self.many.chosen.contains(&i.id)).cloned().collect()
+        self.items.iter().filter(|i| self.tree.marked.contains(&i.id)).cloned().collect()
     }
 
     /// Asks before touching a production system.
@@ -83,8 +95,8 @@ impl Hub {
     pub fn many_page(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let many = &self.many;
         let busy = many.answers.iter().any(|a| a.reply.is_none());
-        let count = self.chosen_items().len();
-        let (typed, filter) = (cx.entity(), cx.entity());
+        let chosen = self.chosen_items();
+        let typed = cx.entity();
         let line = TextBox::new("many-line")
             .text(many.line.clone())
             .placeholder(tr!("Command, such as: df -h /"))
@@ -98,85 +110,230 @@ impl Hub {
             });
         let run = Button::new("many-run")
             .accent()
-            .disabled(busy || count == 0 || many.line.trim().is_empty())
-            .content(tr!("Run (%{count})", count = count))
+            .disabled(busy || chosen.is_empty() || many.line.trim().is_empty())
+            .content(tr!("Run (%{count})", count = chosen.len()))
             .on_click(cx.listener(|hub, _, _, cx| hub.ask_many(cx)));
-        let filter = TextBox::new("many-filter")
-            .text(many.filter.clone())
-            .placeholder(tr!("Filter connections"))
-            .accessibility_label(tr!("Filter connections"))
-            .on_text_changed(move |text, _, cx| {
-                let text = text.to_string();
-                filter.update(cx, |hub, cx| {
-                    hub.many.filter = text;
-                    cx.notify();
-                })
-            });
-        let query = many.filter.to_lowercase();
-        let matches = |i: &&Item| {
-            let texts = [&i.name, &i.group, &i.detail].into_iter().chain(&i.tags);
-            texts.into_iter().any(|t| t.to_lowercase().contains(&query))
-        };
-        let usable = || self.items.iter().filter(|i| i.blocked.is_none());
-        let (chosen, others): (Vec<&Item>, Vec<&Item>) =
-            usable().filter(|i| many.chosen.contains(&i.id) || matches(i)).partition(|i| many.chosen.contains(&i.id));
-        let hidden = others.len().saturating_sub(SHOWN);
-        let rows = chosen.into_iter().chain(others.into_iter().take(SHOWN)).map(|item| {
-            let (hub, id) = (cx.entity(), item.id.clone());
-            let check = CheckBox::new(SharedString::from(format!("many/{id}")))
-                .checked(many.chosen.contains(&id))
-                .accessibility_label(item.name.clone())
-                .on_change(move |_, _, cx| {
-                    hub.update(cx, |hub, cx| {
-                        if !hub.many.chosen.remove(&id) {
-                            hub.many.chosen.insert(id.clone());
-                        }
-                        cx.notify();
-                    })
-                });
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .py(px(4.0))
-                // The library makes room for a label: the icon and the name go over it, and also answer to the click.
-                .child(div().w(px(20.0)).flex_none().child(check))
-                .child(picture(&self.icons, item, 16.0))
-                .child(two_lines(item.name.clone(), item.group.clone(), colors).flex_1())
-                .children(item.production.then(|| production(colors)))
+        let back =
+            icon_button("many-back", glyphs::BACK, tr!("Back to the list")).on_click(cx.listener(|hub, _, _, cx| {
+                hub.page = Page::List;
+                cx.notify();
+            }));
+        let names = chosen.iter().map(|item| {
+            let chip = div().flex().items_center().gap(px(6.0)).px(px(8.0)).py(px(4.0)).rounded(px(4.0));
+            let chip = chip.bg(colors.card).border_1().border_color(colors.stroke);
+            chip.child(picture(&self.icons, item, 16.0, colors)).child(item.name.clone())
         });
-        let more = (hidden > 0).then(|| {
-            let text = tr!("%{count} more: write in the filter to find them.", count = hidden);
-            div().text_size(px(12.0)).text_color(colors.secondary).child(text)
-        });
-        let list = div().flex().flex_col().pr(px(16.0)).children(rows).children(more);
-        let scroll = |id: &'static str, content: Div| {
-            div().flex_1().min_h(px(0.0)).child(ScrollViewer::new(id).size_full().child(content))
-        };
         let answers = many.answers.iter().enumerate().map(|(i, answer)| self.answer_card(i, answer, colors));
         let answers = match many.answers.is_empty() {
             true => div()
                 .text_color(colors.secondary)
-                .child(tr!("Choose the connections and write a command: the answers will appear here side by side. \
+                .child(tr!("Write a command: the answers will appear here side by side. \
                  On Linux and in containers it runs with sh, on this PC with PowerShell.")),
             false => div().flex().flex_wrap().gap(px(12.0)).children(answers),
         };
-        let left = div().w(px(280.0)).flex_none().flex().flex_col().gap(px(8.0)).child(filter);
-        page(tr!("Several systems"), None)
-            .h_full()
+        let title = div().flex().items_center().gap(px(8.0)).child(back);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(24.0))
+            .child(title.child(div().text_size(px(28.0)).child(tr!("Run a command"))))
             .children(self.error_bar(cx))
+            .child(div().flex().flex_wrap().gap(px(6.0)).children(names))
             .child(div().flex().gap(px(8.0)).child(div().flex_1().min_w(px(0.0)).child(line)).child(run))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .gap(px(16.0))
-                    .pt(px(8.0))
-                    .child(left.child(scroll("many-list", list)))
-                    .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(scroll("many-answers", answers))),
-            )
+            .child(div().flex_1().min_h(px(0.0)).child(ScrollViewer::new("many-answers").size_full().child(answers)))
             .into_any_element()
+    }
+
+    /// What can be done to the marked connections, over the bottom of the list.
+    pub fn bulk_bar(&self, colors: Colors, cx: &mut Context<Self>) -> Option<Div> {
+        let items = self.chosen_items();
+        if items.is_empty() {
+            return None;
+        }
+        let ask = |bulk: fn() -> Bulk| {
+            cx.listener(move |hub: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                hub.ask_bulk(bulk(), cx)
+            })
+        };
+        let bar_button = |id, icon, label| button(id, icon, label).subtle();
+        let mut bar = div().flex().flex_wrap().items_center().gap(px(4.0));
+        if items.iter().any(|i| i.blocked.is_none()) {
+            let run = cx.listener(|hub, _, _, cx| {
+                hub.enter_tab(None, None, cx);
+                (hub.page, hub.many.answers) = (Page::Many, Vec::new());
+                cx.notify();
+            });
+            bar = bar.child(bar_button("bulk-run", glyphs::PLAY, tr!("Run a command")).on_click(run)).child(
+                bar_button("bulk-terminals", glyphs::COMMAND_PROMPT, tr!("Terminals"))
+                    .on_click(ask(|| Bulk::Terminals)),
+            );
+        }
+        let tabs = cx.listener(|hub, _, _, cx| {
+            for item in hub.chosen_items() {
+                hub.open_tab(&item, Part::Overview, cx);
+            }
+            hub.tree.marked.clear();
+        });
+        bar = bar.child(bar_button("bulk-tabs", glyphs::OPEN_IN_NEW_WINDOW, tr!("Open in tabs")).on_click(tabs));
+        for (action, id, icon) in [
+            (Action::Start, "bulk-start", glyphs::POWER_BUTTON),
+            (Action::Stop, "bulk-stop", glyphs::STOP),
+            (Action::Restart, "bulk-restart", glyphs::REFRESH),
+        ] {
+            if items.iter().any(|i| i.actions.contains(&action)) {
+                let act = bar_button(id, icon, text::action(action)).disabled(self.acting.is_some());
+                bar = bar.child(act.on_click(cx.listener(move |hub, _, _, cx| hub.ask_bulk(Bulk::Act(action), cx))));
+            }
+        }
+        let sources: BTreeSet<String> = items.iter().filter_map(|i| i.source.clone()).collect();
+        if !sources.is_empty() {
+            let sources: Vec<String> = sources.into_iter().collect();
+            let refresh =
+                bar_button("bulk-refresh", glyphs::SYNC, tr!("Refresh")).disabled(self.is_refreshing(&sources));
+            bar = bar.child(refresh.on_click(cx.listener(move |hub, _, _, cx| hub.refresh(sources.clone(), cx))));
+        }
+        if items.iter().any(|i| i.editable) {
+            bar = bar
+                .child(bar_button("bulk-tag", glyphs::TAG, tr!("Tag")).on_click(ask(|| Bulk::Tag)))
+                .child(bar_button("bulk-delete", glyphs::DELETE, tr!("Delete")).on_click(ask(|| Bulk::Delete)));
+        }
+        let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+        let hidden = ids.iter().any(|id| !self.agents.is_allowed(id));
+        let label = if hidden { tr!("Show to AI agents") } else { tr!("Hide from AI agents") };
+        let agents = bar_button("bulk-agents", glyphs::ROBOT, label);
+        bar = bar.child(agents.on_click(cx.listener(move |hub, _, _, cx| match hidden {
+            true => hub.ask_bulk(Bulk::Show, cx),
+            false => hub.allow_agents(&ids, false, cx),
+        })));
+        let all = icon_button("bulk-all", glyphs::MULTI_SELECT, tr!("Select all"));
+        let none = icon_button("bulk-none", glyphs::CANCEL, tr!("Clear the selection"));
+        let count = div().px(px(8.0)).text_color(colors.accent).child(tr!("Selected: %{count}", count = items.len()));
+        let frame = div()
+            .occlude()
+            .max_w_full()
+            .flex()
+            .items_center()
+            .p(px(6.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(colors.accent.opacity(0.4))
+            .bg(colors.solid)
+            .shadow_lg()
+            .child(count.flex_none())
+            .child(bar.flex_1())
+            .child(all.on_click(cx.listener(|hub, _, _, cx| hub.mark_all(cx))))
+            .child(none.on_click(cx.listener(|hub, _, _, cx| {
+                hub.tree.marked.clear();
+                cx.notify();
+            })));
+        let place = div().absolute().bottom(px(16.0)).left(px(16.0)).right(px(16.0));
+        Some(place.flex().justify_center().child(enter("bulk", frame)))
+    }
+
+    /// Asks first, unless it is never a surprise.
+    fn ask_bulk(&mut self, bulk: Bulk, cx: &mut Context<Self>) {
+        let items = self.chosen_items();
+        let ask = match &bulk {
+            Bulk::Terminals => items.iter().filter(|i| i.blocked.is_none()).count() > TERMINALS,
+            Bulk::Act(action) => *action == Action::Stop || (action.interrupts() && items.iter().any(|i| i.production)),
+            Bulk::Tag | Bulk::Delete | Bulk::Show => true,
+        };
+        self.many.tag.clear();
+        match ask {
+            true => self.many.bulk = Some(bulk),
+            false => self.do_bulk(bulk, cx),
+        }
+        cx.notify();
+    }
+
+    fn do_bulk(&mut self, bulk: Bulk, cx: &mut Context<Self>) {
+        let items = self.chosen_items();
+        let editable: Vec<String> = items.iter().filter(|i| i.editable).map(|i| i.id.clone()).collect();
+        match bulk {
+            Bulk::Terminals => {
+                for item in items.iter().filter(|i| i.blocked.is_none()) {
+                    self.launch(item, &Entrance::default());
+                }
+            }
+            Bulk::Act(action) => self.act_on(items, action, cx),
+            Bulk::Tag => {
+                let tag = self.many.tag.trim().to_string();
+                self.change(move |c| c.toggle_tag(&editable, &tag).map(|()| None), text::edit_error, cx);
+            }
+            Bulk::Delete => self.change(move |c| c.delete_all(&editable).map(|()| None), text::edit_error, cx),
+            Bulk::Show => self.allow_agents(&items.into_iter().map(|i| i.id).collect::<Vec<_>>(), true, cx),
+        }
+        cx.notify();
+    }
+
+    pub fn confirm_bulk(&self, cx: &mut Context<Self>) -> ContentDialog {
+        let items = self.chosen_items();
+        let concerned = |i: &&Item| match &self.many.bulk {
+            Some(Bulk::Terminals) => i.blocked.is_none(),
+            Some(Bulk::Act(action)) => i.actions.contains(action),
+            Some(Bulk::Tag | Bulk::Delete) => i.editable,
+            Some(Bulk::Show) => !self.agents.is_allowed(&i.id),
+            None => false,
+        };
+        let items: Vec<&Item> = items.iter().filter(concerned).collect();
+        let (title, label) = match &self.many.bulk {
+            Some(Bulk::Terminals) => (tr!("Open %{count} terminals?", count = items.len()), tr!("Open")),
+            Some(Bulk::Act(action)) => {
+                let label = text::action(*action);
+                (tr!("%{action}: %{count} connections?", action = label, count = items.len()), label)
+            }
+            Some(Bulk::Tag) => (tr!("Tag %{count} connections", count = items.len()), tr!("Apply")),
+            Some(Bulk::Delete) => (tr!("Delete %{count} connections?", count = items.len()), tr!("Delete")),
+            Some(Bulk::Show) => (tr!("Show %{count} connections to AI agents?", count = items.len()), tr!("Show")),
+            None => Default::default(),
+        };
+        let names = |items: Vec<&&Item>| items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ");
+        let production = names(items.iter().filter(|i| i.production).collect());
+        let mut content = div().flex().flex_col().gap(px(12.0)).child(names(items.iter().collect()));
+        if !production.is_empty() && !matches!(self.many.bulk, Some(Bulk::Terminals | Bulk::Tag)) {
+            content = content.child(tr!("Production systems: %{names}.", names = production));
+        }
+        if matches!(self.many.bulk, Some(Bulk::Delete)) {
+            content =
+                content.child(tr!("They disappear from every device that uses the vault. The systems do not change."));
+        }
+        let is_tag = matches!(self.many.bulk, Some(Bulk::Tag));
+        if is_tag {
+            let hub = cx.entity();
+            let tag = TextBox::new("bulk-tag-name")
+                .text(self.many.tag.clone())
+                .placeholder(tr!("Tag"))
+                .accessibility_label(tr!("Tag"))
+                .on_text_changed(move |text, _, cx| {
+                    let text = text.to_string();
+                    hub.update(cx, |hub, cx| {
+                        hub.many.tag = text;
+                        cx.notify();
+                    })
+                });
+            content = content.child(tag).child(tr!("If all of them already have it, it is removed."));
+        }
+        let hub = cx.entity();
+        let default = if is_tag { ContentDialogButton::Primary } else { ContentDialogButton::Close };
+        ContentDialog::new("confirm-bulk")
+            .open(self.many.bulk.is_some())
+            .title(title)
+            .content(content.into_any_element())
+            .primary_button_text(label)
+            .primary_button_enabled(!is_tag || !self.many.tag.trim().is_empty())
+            .close_button_text(tr!("Cancel"))
+            .default_button(default)
+            .on_result(move |result, _, cx| {
+                hub.update(cx, |hub, cx| {
+                    let bulk = hub.many.bulk.take();
+                    if let Some(bulk) = bulk.filter(|_| result == ContentDialogResult::Primary) {
+                        hub.do_bulk(bulk, cx);
+                    }
+                    cx.notify();
+                })
+            })
     }
 
     fn answer_card(&self, index: usize, answer: &Answer, colors: Colors) -> Div {
@@ -184,7 +341,7 @@ impl Hub {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(picture(&self.icons, &answer.item, 16.0))
+            .child(picture(&self.icons, &answer.item, 24.0, colors))
             .child(two_lines(answer.item.name.clone(), answer.item.group.clone(), colors).flex_1());
         let status = |text: SharedString, color| div().text_size(px(12.0)).text_color(hsla(color)).child(text);
         let text: Rc<str> = match &answer.reply {

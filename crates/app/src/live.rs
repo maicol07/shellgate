@@ -1,6 +1,6 @@
 //! Refreshes of AWS, Kubernetes and Docker, and actions on what they contain.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, time::Duration};
 
 use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px};
 use gpui_winui::{
@@ -10,7 +10,6 @@ use shellgate_core::{Action, Item, Kind, refresh};
 
 use crate::{
     hub::{Colors, Hub, now},
-    log::LogView,
     text,
 };
 
@@ -173,24 +172,36 @@ impl Hub {
     }
 
     fn act(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.act_on(vec![request.item], request.action, cx);
+    }
+
+    /// Does the same thing to those that can, one after the other.
+    pub fn act_on(&mut self, items: Vec<Item>, action: Action, cx: &mut Context<Self>) {
         let Some(catalog) = self.catalog.clone() else { return };
-        let Request { item, action } = request;
-        (self.acting, self.error, self.scale) = (Some(item.id.clone()), None, None);
-        let id = item.id.clone();
-        let work = cx.background_spawn(async move { catalog.act(&id, action).map_err(|e| text::live_error(&e)) });
-        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let error = work.await.err();
-            let done = hub.update(cx, |hub, cx| {
-                (hub.acting, hub.error) = (None, error);
-                cx.notify();
-                hub.error.is_none()
+        let can = |i: &Item| i.actions.iter().any(|a| std::mem::discriminant(a) == std::mem::discriminant(&action));
+        let items: Vec<Item> = items.into_iter().filter(can).collect();
+        let Some(first) = items.first() else { return };
+        (self.acting, self.error, self.scale) = (Some(first.id.clone()), None, None);
+        let sources: BTreeSet<String> = items.iter().filter_map(|i| i.source.clone()).collect();
+        let work = cx.background_spawn(async move {
+            let failed = items.iter().filter_map(|item| {
+                let error = catalog.act(&item.id, action).err()?;
+                Some(format!("{}: {}", item.name, text::live_error(&error)))
             });
-            if !done.unwrap_or(false) {
-                return;
-            }
+            failed.collect::<Vec<_>>()
+        });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let failed = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.acting = None;
+                if !failed.is_empty() {
+                    hub.error = Some(failed.join("\n").into());
+                }
+                cx.notify();
+            });
             for wait in AFTER {
                 cx.background_executor().timer(wait).await;
-                let _ = hub.update(cx, |hub, cx| hub.refresh(item.source.iter().cloned().collect(), cx));
+                let _ = hub.update(cx, |hub, cx| hub.refresh(sources.iter().cloned().collect(), cx));
             }
         })
         .detach();
@@ -228,13 +239,6 @@ impl Hub {
                 })
             })
     }
-
-    pub fn show_log(&mut self, item: &Item, cx: &mut Context<Self>) {
-        let Some(catalog) = self.catalog.clone() else { return };
-        self.error = None;
-        self.log = Some(LogView::open(Arc::clone(&catalog), item, cx));
-        cx.notify();
-    }
 }
 
 /// A dot and a word.
@@ -242,6 +246,6 @@ pub fn state(item: &Item, colors: Colors) -> Option<gpui::Div> {
     let state = item.state.as_ref()?;
     let color = if state.running { gpui_winui::paint::hsla(colors.success) } else { colors.secondary };
     let dot = div().flex_none().size(px(8.0)).rounded_full().bg(color);
-    let word = div().text_size(px(12.0)).text_color(colors.secondary).child(text::state(&state.text));
+    let word = div().text_size(px(12.0)).text_color(color).child(text::state(&state.text));
     Some(div().flex_none().flex().items_center().gap(px(6.0)).child(dot).child(word))
 }

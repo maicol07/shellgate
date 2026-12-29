@@ -8,6 +8,7 @@ macro_rules! tr {
 }
 
 mod agents;
+mod branches;
 mod cleanup;
 mod details;
 mod exchange;
@@ -23,6 +24,7 @@ mod ports;
 mod project;
 mod scripts;
 mod settings;
+mod tabs;
 mod text;
 
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};

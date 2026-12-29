@@ -91,7 +91,7 @@ fn part(left: f32, elapsed: f32) -> f32 {
     if left.abs() < 1.0 { left } else { left * (1.0 - (-elapsed / GLIDE).exp()).max(0.02) }
 }
 
-fn ease_out(t: f32) -> f32 {
+pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 

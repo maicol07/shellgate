@@ -4,20 +4,20 @@ use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, IntoElement, ListHorizontalSizingBehavior, ParentElement, Styled,
-    Task, UniformListScrollHandle, WeakEntity, div, prelude::*, px, relative, uniform_list,
+    Task, UniformListScrollHandle, WeakEntity, div, prelude::*, px, uniform_list,
 };
-use gpui_winui::{Button, ProgressRing, TextBox, icons::glyphs};
+use gpui_winui::{Button, ProgressRing, TextBox};
 use shellgate_core::{Catalog, Item, LOG_LINES, Log};
 
 use crate::{
-    hub::{Colors, Hub, icon_button},
+    hub::{Colors, Hub},
     text,
 };
 
 const EVERY: Duration = Duration::from_millis(150);
 
 pub struct LogView {
-    name: String,
+    id: String,
     lines: Vec<Arc<str>>,
     filter: String,
     /// The lines that contain the filter.
@@ -31,13 +31,19 @@ pub struct LogView {
 impl LogView {
     pub fn open(catalog: Arc<Catalog>, item: &Item, cx: &mut Context<Hub>) -> Self {
         let id = item.id.clone();
-        let start = cx.background_spawn(async move { Log::follow(&catalog, &id, None) });
+        let start = cx.background_spawn({
+            let id = id.clone();
+            async move { Log::follow(&catalog, &id, None) }
+        });
         let reader = cx.spawn(async move |hub: WeakEntity<Hub>, cx: &mut AsyncApp| {
             let log = match start.await {
                 Ok(log) => log,
                 Err(error) => {
                     let _ = hub.update(cx, |hub, cx| {
-                        (hub.log, hub.error) = (None, Some(text::live_error(&error)));
+                        if let Some(view) = hub.log_of(&id) {
+                            view.open = false;
+                        }
+                        hub.error = Some(text::live_error(&error));
                         cx.notify();
                     });
                     return;
@@ -51,7 +57,7 @@ impl LogView {
                 if count != seen || !open {
                     seen = count;
                     let updated = hub.update(cx, |hub, cx| {
-                        if let Some(view) = &mut hub.log {
+                        if let Some(view) = hub.log_of(&id) {
                             view.add(lines, open);
                         }
                         cx.notify();
@@ -64,7 +70,7 @@ impl LogView {
             }
         });
         Self {
-            name: item.name.clone(),
+            id: item.id.clone(),
             lines: Vec::new(),
             filter: String::new(),
             shown: Rc::default(),
@@ -72,6 +78,10 @@ impl LogView {
             scroll: UniformListScrollHandle::new(),
             _reader: reader,
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     fn add(&mut self, lines: Vec<Arc<str>>, open: bool) {
@@ -92,12 +102,7 @@ impl LogView {
     }
 
     pub fn render(&self, colors: Colors, cx: &mut Context<Hub>) -> AnyElement {
-        let hub = cx.entity();
-        let back =
-            icon_button("close-log", glyphs::BACK, tr!("Back to the list")).on_click(cx.listener(|hub, _, _, cx| {
-                hub.log = None;
-                cx.notify();
-            }));
+        let (hub, id) = (cx.entity(), self.id.clone());
         let status = match (self.open, self.lines.is_empty()) {
             (true, true) => div().child(ProgressRing::new("reading-log").size(px(16.0))),
             (true, false) => div().child(tr!("Lines: %{count}, live", count = self.shown.len())),
@@ -110,7 +115,7 @@ impl LogView {
             .on_text_changed(move |text, _, cx| {
                 let text = text.to_string();
                 hub.update(cx, |hub, cx| {
-                    if let Some(view) = &mut hub.log {
+                    if let Some(view) = hub.log_of(&id) {
                         view.filter = text;
                         view.search();
                         view.scroll.scroll_to_bottom();
@@ -133,16 +138,7 @@ impl LogView {
             .flex()
             .items_center()
             .gap(px(12.0))
-            .child(back)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .line_height(relative(1.4))
-                    .text_size(px(20.0))
-                    .child(tr!("Log of %{name}", name = self.name)),
-            )
+            .child(div().flex_1().min_w(px(0.0)).child(filter))
             .child(status.text_color(colors.secondary))
             .child(copy);
         div()
@@ -150,9 +146,9 @@ impl LogView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .p(px(24.0))
+            .px(px(24.0))
+            .pb(px(24.0))
             .child(header)
-            .child(filter)
             .child(
                 div()
                     .flex_1()

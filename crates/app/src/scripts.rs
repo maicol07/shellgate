@@ -2,18 +2,22 @@
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, px};
 use gpui_winui::{
-    ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, MenuFlyout, MenuFlyoutItem, ScrollViewer,
-    SplitButton, paint::hsla,
+    Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, MenuFlyout, MenuFlyoutItem,
+    ScrollViewer, icons::glyphs, paint::hsla,
 };
-use shellgate_core::{Entrance, Item, run_in_terminal, visible};
+use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
 
-use crate::hub::{Colors, Hub};
+use crate::{
+    hub::{Colors, Hub},
+    tabs::labelled,
+};
 
 const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "sh"];
 
 impl Hub {
     /// The menu has what only systems other than Windows understand.
-    pub fn terminal_button(&self, item: &Item, cx: &mut Context<Self>) -> SplitButton {
+    pub fn terminal_button(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
+        let is_local = item.kind == Kind::Local;
         let root = (tr!("As root"), Entrance { sudo: true, shell: None });
         let shells = SHELLS.map(|s| (SharedString::from(s), Entrance { sudo: false, shell: Some(s.into()) }));
         let menu = std::iter::once(root).chain(shells).map(|(label, entrance)| {
@@ -22,12 +26,22 @@ impl Hub {
                 .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open(&item, &entrance, cx)))
                 .into()
         });
-        let (hub, item) = (cx.entity(), item.clone());
-        SplitButton::new("open")
-            .disabled(item.blocked.is_some())
-            .content(tr!("Open terminal"))
-            .flyout(MenuFlyout::new("open-menu").items(menu))
-            .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open(&item, &Entrance::default(), cx)))
+        let item = item.clone();
+        let blocked = item.blocked.is_some();
+        let open = Button::new("open")
+            .accent()
+            .disabled(blocked)
+            .accessibility_label(tr!("Open terminal"))
+            .content(labelled(glyphs::COMMAND_PROMPT, tr!("Open terminal")))
+            .on_click(cx.listener(move |hub, _, _, cx| hub.open(&item, &Entrance::default(), cx)));
+        let other = (!is_local).then(|| {
+            DropDownButton::new("open-other")
+                .disabled(blocked)
+                .accessibility_label(tr!("Open a terminal in another way"))
+                .content("")
+                .flyout(MenuFlyout::new("open-menu").items(menu))
+        });
+        div().flex().gap(px(4.0)).child(open).children(other)
     }
 
     pub fn scripts_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {

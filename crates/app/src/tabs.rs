@@ -1,0 +1,319 @@
+//! The tabs of the window: the connections, then one for each open system.
+
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px};
+use gpui_winui::{
+    Button, FontIcon, SelectorBar, SelectorBarItem, TabView, TabViewItem, TabViewWidthMode, TitleBar,
+    TitleBarContentAlignment,
+    icons::{Glyph, glyphs},
+};
+use shellgate_core::{Branch, Item, Kind, tree};
+
+use crate::{
+    branches::Group,
+    hub::{Colors, Hub, glyph, icon_button, picture, production},
+    live,
+    log::LogView,
+    motion::enter,
+    text,
+};
+
+const TAB_WIDTH: f32 = 220.0;
+
+/// What a tab shows of its system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Overview,
+    Files,
+    /// The systems that are in it.
+    Inside,
+    Ports,
+    Log,
+}
+
+pub struct Tab {
+    pub id: String,
+    pub part: Part,
+    /// It keeps reading while the tab is open.
+    pub log: Option<LogView>,
+}
+
+fn inside<'a>(branches: Vec<Branch<'a>>, id: &str) -> Option<Vec<Branch<'a>>> {
+    branches.into_iter().find_map(|b| if b.spot.id == id { Some(b.children) } else { inside(b.children, id) })
+}
+
+impl Hub {
+    /// Shows a system in its tab, which opens if there is none.
+    pub fn open_tab(&mut self, item: &Item, part: Part, cx: &mut Context<Self>) {
+        if self.tabs.iter().all(|t| t.id != item.id) {
+            self.tabs.push(Tab { id: item.id.clone(), part, log: None });
+        }
+        self.enter_tab(Some(item.id.clone()), Some(part), cx);
+    }
+
+    /// `None` is the first tab. Without a part, it shows the one it was on.
+    pub fn enter_tab(&mut self, id: Option<String>, part: Option<Part>, cx: &mut Context<Self>) {
+        if self.tab.is_none() {
+            self.at_home = self.selected.take();
+        }
+        self.tab.clone_from(&id);
+        self.error = None;
+        self.select(id.clone().or_else(|| self.at_home.clone()), cx);
+        cx.notify();
+        let item = self.items.iter().find(|i| Some(&i.id) == id.as_ref()).cloned();
+        let (Some(item), Some(tab)) = (item, self.tabs.iter_mut().find(|t| Some(&t.id) == id.as_ref())) else { return };
+        tab.part = part.unwrap_or(tab.part);
+        let part = tab.part;
+        match part {
+            Part::Files => self.browse(&item, cx),
+            Part::Log if tab.log.as_ref().is_none_or(|l| !l.is_open()) => {
+                if let Some(catalog) = self.catalog.clone() {
+                    tab.log = Some(LogView::open(catalog, &item, cx));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let closed = self.tabs.remove(index);
+        self.browser.forget(&closed.id);
+        if self.tab.as_ref() == Some(&closed.id) {
+            let next = index.checked_sub(1).and_then(|i| self.tabs.get(i)).map(|t| t.id.clone());
+            self.enter_tab(next, None, cx);
+        }
+        cx.notify();
+    }
+
+    /// Closes the tabs of the systems that are no longer there.
+    pub fn keep_tabs(&mut self, cx: &mut Context<Self>) {
+        let gone = |hub: &Self| hub.tabs.iter().position(|t| hub.items.iter().all(|i| i.id != t.id));
+        while let Some(index) = gone(self) {
+            self.close_tab(index, cx);
+        }
+    }
+
+    pub fn log_of(&mut self, id: &str) -> Option<&mut LogView> {
+        self.tabs.iter_mut().find(|t| t.id == id)?.log.as_mut()
+    }
+
+    pub fn title_bar(&self, colors: Colors, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let home = TabViewItem::new("home").header(tr!("Connections")).icon(glyphs::HOME).closable(false);
+        let open = self.tabs.iter().filter_map(|tab| self.items.iter().find(|i| i.id == tab.id));
+        let tabs = open.map(|item| {
+            TabViewItem::new(item.id.clone())
+                .header(item.name.clone())
+                .icon(div().size(px(16.0)).child(picture(&self.icons, item, 16.0, colors)).into_any_element())
+        });
+        let selected = self.tabs.iter().position(|t| Some(&t.id) == self.tab.as_ref()).map_or(0, |i| i + 1);
+        let (select, close) = (cx.entity(), cx.entity());
+        let count = 1 + self.tabs.len();
+        let tabs = TabView::new("tabs")
+            .items(std::iter::once(home).chain(tabs))
+            .selected_index(Some(selected))
+            .width_mode(TabViewWidthMode::Equal)
+            .add_tab_button_visible(false)
+            .on_selection_changed(move |index, _, cx| {
+                select.update(cx, |hub, cx| {
+                    let id = index.checked_sub(1).and_then(|i| hub.tabs.get(i)).map(|t| t.id.clone());
+                    if id != hub.tab {
+                        hub.enter_tab(id, None, cx);
+                    }
+                })
+            })
+            .on_tab_close_requested(move |index, _, cx| {
+                close.update(cx, |hub, cx| {
+                    if index > 0 {
+                        hub.close_tab(index - 1, cx);
+                    }
+                })
+            });
+        // The rest of the bar moves the window.
+        let room = f32::from(window.viewport_size().width) - 360.0;
+        let width = (TAB_WIDTH * count as f32 + 24.0).min(room);
+        TitleBar::new("title-bar")
+            .window_title_bar(true)
+            .icon(gate(colors))
+            .title("Shellgate")
+            .back_button_visible(false)
+            .content_alignment(TitleBarContentAlignment::Stretch)
+            .content_is_drag_region(true)
+            .content(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_end()
+                    .child(TitleBar::interactive(div().w(px(width)).h(px(40.0)).overflow_hidden().child(tabs))),
+            )
+    }
+
+    /// The system of the tab that is shown.
+    pub fn tab_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = self.tabs.iter().find(|t| Some(&t.id) == self.tab.as_ref())?;
+        let item = self.items.iter().find(|i| i.id == tab.id)?.clone();
+        let part = tab.part;
+        let items = self.items.clone();
+        let below = inside(tree(&items, |_| true), &item.id).unwrap_or_default();
+        let is_local = item.kind == Kind::Local;
+        let parts: Vec<(Part, SharedString, Glyph)> = [
+            Some((Part::Overview, tr!("Overview"), glyphs::INFO)),
+            item.files.then(|| (Part::Files, tr!("Files"), glyphs::FOLDER)),
+            (!below.is_empty()).then(|| (Part::Inside, inside_name(&below), glyph(Kind::Container))),
+            (!is_local && item.blocked.is_none()).then(|| (Part::Ports, tr!("Ports"), glyphs::ETHERNET)),
+            item.logs.then(|| (Part::Log, tr!("Live log"), glyphs::DOCUMENT)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let (hub, id) = (cx.entity(), item.id.clone());
+        let known: Vec<Part> = parts.iter().map(|p| p.0).collect();
+        let bar = SelectorBar::new("parts")
+            .items(parts.into_iter().map(|(_, name, icon)| SelectorBarItem::new(name).icon(icon)))
+            .selected_index(known.iter().position(|p| *p == part))
+            .on_selection_changed(move |index, _, cx| {
+                hub.update(cx, |hub, cx| hub.enter_tab(Some(id.clone()), known.get(index).copied(), cx))
+            });
+        let scroll = |id: &'static str, content: Div| {
+            let content = div().w_full().px(px(24.0)).pb(px(24.0)).child(content);
+            gpui_winui::ScrollViewer::new(id).size_full().child(content).into_any_element()
+        };
+        let content = match part {
+            Part::Files => self.files_page(colors, window, cx),
+            Part::Inside => {
+                let group = Group { id: item.id.clone(), name: "".into(), count: 0, systems: below };
+                let list = self.branches(vec![group], &item.id, true, colors, window, cx);
+                let content = div().w_full().px(px(24.0)).pb(px(96.0)).child(list);
+                gpui_winui::ScrollViewer::new("inside")
+                    .track_scroll(&self.tree.scroll)
+                    .size_full()
+                    .child(content)
+                    .into_any_element()
+            }
+            Part::Ports => {
+                let ports = self.ports_section(&item, colors, cx).map(|p| panel(None, p, colors).max_w(px(640.0)));
+                scroll("ports", div().children(ports))
+            }
+            Part::Log => {
+                let log = self.tabs.iter().find(|t| t.id == item.id).and_then(|t| t.log.as_ref());
+                log.map_or_else(|| div().into_any_element(), |log| log.render(colors, cx))
+            }
+            Part::Overview => scroll("overview", self.overview(&item, colors, cx)),
+        };
+        let shown = format!("{}/{part:?}", item.id);
+        let page = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.tab_header(&item, colors, cx))
+            .child(div().px(px(16.0)).child(bar))
+            .children(self.error_bar(cx).map(|e| div().px(px(24.0)).pt(px(8.0)).child(e)))
+            .child(div().flex_1().min_h(px(0.0)).pt(px(12.0)).overflow_hidden().child(enter(shown, content)));
+        Some(page.into_any_element())
+    }
+
+    fn tab_header(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let detail = [text::kind(item.kind).to_string(), item.detail.clone()];
+        let detail = detail.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join("  ·  ");
+        let title = div()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(div().truncate().text_size(px(20.0)).line_height(px(28.0)).child(item.name.clone()))
+            .child(div().truncate().text_size(px(12.0)).text_color(colors.secondary).child(detail));
+        let refresh = item.source.clone().map(|source| {
+            let busy = self.is_refreshing(std::slice::from_ref(&source));
+            let refresh = cx.listener(move |hub, _, _, cx| hub.refresh(vec![source.clone()], cx));
+            icon_button("refresh-tab", glyphs::REFRESH, tr!("Refresh")).disabled(busy).on_click(refresh)
+        });
+        div()
+            .id("tab-header")
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(24.0))
+            .pt(px(20.0))
+            .pb(px(8.0))
+            .child(picture(&self.icons, item, 44.0, colors))
+            .child(title)
+            .children(live::state(item, colors))
+            .children(item.production.then(|| production(colors)))
+            .child(div().flex_1())
+            .children(refresh)
+            .children(self.edit_buttons(item, cx))
+            .children(self.environment_button(item, cx))
+            .children(self.scripts_button(item, cx))
+            .child(self.terminal_button(item, cx))
+    }
+
+    fn overview(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> Div {
+        let blocked = self.blocked_bar(item);
+        let path = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(self.path(item, colors, cx))
+            .child(self.diagnose_button(item, cx));
+        let facts = self.facts(item, colors);
+        let column = || div().flex_1().min_w(px(300.0)).flex().flex_col().gap(px(12.0));
+        let left = column().child(panel(Some(tr!("Path")), path, colors)).children((!facts.is_empty()).then(|| {
+            let facts = div().flex().flex_col().gap(px(12.0)).children(facts);
+            panel(Some(tr!("Information")), facts, colors)
+        }));
+        let actions = (!item.actions.is_empty())
+            .then(|| panel(Some(tr!("Actions")), div().child(self.action_buttons(item, cx)), colors));
+        let project = self.project_section(item, colors, cx).map(|p| panel(Some(tr!("Project")), p, colors));
+        let right = column().children(actions).children(project).child(panel(
+            Some(tr!("Tools")),
+            self.tools(item, colors, cx),
+            colors,
+        ));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .children(blocked)
+            .child(div().flex().flex_wrap().items_start().gap(px(12.0)).child(left).child(right))
+    }
+}
+
+fn inside_name(below: &[Branch]) -> SharedString {
+    let container = |b: &Branch| matches!(b.spot.kind, Some(Kind::Container | Kind::Service));
+    if below.iter().all(container) { tr!("Containers") } else { tr!("Systems inside") }
+}
+
+fn panel(title: Option<SharedString>, content: Div, colors: Colors) -> Div {
+    div()
+        .w_full()
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(colors.stroke)
+        .bg(colors.card)
+        .children(title.map(|t| div().font_weight(gpui::FontWeight::SEMIBOLD).child(t)))
+        .child(content)
+}
+
+/// The sign of the program: a prompt that goes through a gate.
+fn gate(colors: Colors) -> impl IntoElement {
+    div()
+        .size(px(16.0))
+        .rounded_t(px(8.0))
+        .border_2()
+        .border_b_0()
+        .border_color(colors.accent)
+        .flex()
+        .items_end()
+        .justify_center()
+        .child(div().w(px(4.0)).h(px(6.0)).rounded_t(px(2.0)).bg(colors.accent))
+}
+
+/// An icon and a word.
+pub fn labelled(icon: Glyph, label: SharedString) -> AnyElement {
+    div().flex().items_center().gap(px(8.0)).child(FontIcon::new(icon).font_size(16.0)).child(label).into_any_element()
+}
+
+pub fn button(id: &'static str, icon: Glyph, label: SharedString) -> Button {
+    Button::new(id).accessibility_label(label.clone()).content(labelled(icon, label))
+}

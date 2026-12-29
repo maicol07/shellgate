@@ -1,0 +1,595 @@
+//! The connections as a tree: its lines, its keyboard, its marks and how it unfolds.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use gpui::{
+    AccessibleAction, AnyElement, App, Bounds, Context, Div, FocusHandle, Hsla, IntoElement, KeyDownEvent, Modifiers,
+    MouseButton, ParentElement, PathBuilder, Pixels, Role, SharedString, Styled, Window, canvas, div, point,
+    prelude::*, px,
+};
+use gpui_winui::{Button, CheckBox, ScrollViewHandle};
+use shellgate_core::{Branch, Entrance, Item, Kind};
+
+use crate::{
+    hub::{Colors, Hub, picture, production, tag, tile, two_lines},
+    live,
+    motion::ease_out,
+    tabs::Part,
+};
+
+const ROW: f32 = 48.0;
+const INDENT: f32 = 24.0;
+const UNFOLD: Duration = Duration::from_millis(200);
+/// Lines further than this from the window are only a space.
+const NEAR: f32 = 400.0;
+
+pub struct Tree {
+    focus: FocusHandle,
+    /// The line that the keyboard is on.
+    cursor: Option<String>,
+    /// Whether it must be scrolled into view.
+    reveal: Rc<Cell<bool>>,
+    /// What the user opened and closed, by filter and id.
+    changed: HashMap<String, bool>,
+    /// What is opening or closing.
+    moving: HashMap<String, Instant>,
+    /// The connections the user chose, to do the same thing to all of them.
+    pub marked: BTreeSet<String>,
+    /// Where a range of marks starts.
+    anchor: Option<String>,
+    /// The lines of the last picture, for the keyboard.
+    lines: Rc<RefCell<Vec<Line>>>,
+    /// Where the first line was in the window.
+    top: Rc<Cell<f32>>,
+    pub scroll: ScrollViewHandle,
+}
+
+#[derive(Clone)]
+struct Line {
+    id: String,
+    /// What to remember about it, if it can be folded.
+    fold: Option<(String, bool)>,
+    parent: Option<String>,
+    item: Option<Item>,
+}
+
+/// Systems shown together, in a frame with their category.
+pub struct Group<'a> {
+    pub id: String,
+    pub name: SharedString,
+    pub count: usize,
+    pub systems: Vec<Branch<'a>>,
+}
+
+/// Each category that has systems of its own, with the names of those above it.
+pub fn groups(branches: Vec<Branch>) -> Vec<Group> {
+    fn collect<'a>(branches: Vec<Branch<'a>>, above: &str, out: &mut Vec<Group<'a>>) {
+        for branch in branches {
+            let name = match (branch.spot.name.as_str(), above) {
+                ("", _) => tr!("No group").to_string(),
+                (name, "") => name.into(),
+                (name, above) => format!("{above} › {name}"),
+            };
+            let (categories, systems): (Vec<_>, Vec<_>) =
+                branch.children.into_iter().partition(|b| b.spot.kind.is_none());
+            if !systems.is_empty() {
+                let count = branch.count - categories.iter().map(|c| c.count).sum::<usize>();
+                out.push(Group { id: branch.spot.id, name: name.clone().into(), count, systems });
+            }
+            collect(categories, &name, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(branches, "", &mut out);
+    out
+}
+
+impl Tree {
+    pub fn new(cx: &mut Context<Hub>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            cursor: None,
+            reveal: Rc::default(),
+            changed: HashMap::new(),
+            moving: HashMap::new(),
+            marked: BTreeSet::new(),
+            anchor: None,
+            lines: Rc::default(),
+            top: Rc::default(),
+            scroll: ScrollViewHandle::new(),
+        }
+    }
+
+    /// The marks of what is still there.
+    pub fn keep(&mut self, is_there: impl Fn(&str) -> bool) {
+        self.marked.retain(|id| is_there(id));
+    }
+
+    fn set(&mut self, key: String, open: bool) {
+        self.moving.insert(key.clone(), Instant::now());
+        self.changed.insert(key, open);
+    }
+
+    fn mark(&mut self, id: &str) {
+        if !self.marked.remove(id) {
+            self.marked.insert(id.into());
+        }
+        self.anchor = Some(id.into());
+    }
+
+    /// Marks everything between the last mark and this line.
+    fn mark_until(&mut self, id: &str) {
+        let anchor = self.anchor.clone().or_else(|| self.cursor.clone()).unwrap_or_else(|| id.into());
+        let lines = self.lines.borrow();
+        let at = |id: &str| lines.iter().position(|l| l.id == id);
+        if let (Some(a), Some(b)) = (at(&anchor), at(id)) {
+            let between = lines[a.min(b)..=a.max(b)].iter().filter(|l| l.item.is_some());
+            self.marked.extend(between.map(|l| l.id.clone()));
+        }
+    }
+}
+
+/// What the lines being drawn have in common.
+struct Drawing<'a> {
+    hub: &'a Hub,
+    /// Before the ids, to remember how each filter was left.
+    filter: String,
+    is_open: bool,
+    colors: Colors,
+    cursor_shown: bool,
+    height: f32,
+    y: f32,
+    lines: Vec<Line>,
+    /// Whether something is still moving.
+    moving: bool,
+    still: bool,
+}
+
+impl Drawing<'_> {
+    /// Whether it is open, and how much of it is shown.
+    fn fold(&mut self, id: &str, is_open: bool) -> (String, bool, f32) {
+        let key = format!("{}{id}", self.filter);
+        let tree = &self.hub.tree;
+        let open = tree.changed.get(&key).copied().unwrap_or(is_open);
+        let since = tree.moving.get(&key).filter(|_| !self.still);
+        let t = since.map_or(1.0, |s| s.elapsed().as_secs_f32() / UNFOLD.as_secs_f32()).min(1.0);
+        self.moving |= t < 1.0;
+        let shown = ease_out(t);
+        (key, open, if open { shown } else { 1.0 - shown })
+    }
+
+    fn is_near(&self) -> bool {
+        let y = self.hub.tree.top.get() + self.y;
+        (-NEAR..self.height + NEAR).contains(&y)
+    }
+
+    /// The lines below another one, as much as is shown of them.
+    fn below(
+        &mut self,
+        branches: Vec<Branch>,
+        parent: &str,
+        depth: usize,
+        shown: f32,
+        cx: &mut Context<Hub>,
+    ) -> (Option<Div>, f32) {
+        if shown == 0.0 {
+            return (None, 0.0);
+        }
+        let start = self.y;
+        let rows: Vec<AnyElement> =
+            branches.into_iter().map(|b| self.branch(b, parent, depth, cx).into_any_element()).collect();
+        let height = (self.y - start) * shown;
+        self.y = start + height;
+        let inside = div().w_full().flex().flex_col().children(rows);
+        // It comes out from under the line above, but a long one must not fly by.
+        let hidden = (height / shown).min(2.0 * ROW) * (shown - 1.0);
+        let inside = if shown < 1.0 { inside.absolute().top(px(hidden)).left_0() } else { inside };
+        let clip = div().relative().w_full().flex_none().h(px(height)).opacity(shown).child(inside);
+        (Some(if shown < 1.0 { clip.overflow_hidden() } else { clip }), height)
+    }
+
+    fn branch(&mut self, branch: Branch, parent: &str, depth: usize, cx: &mut Context<Hub>) -> Div {
+        let Branch { spot, item, count, children } = branch;
+        let (key, open, shown) = self.fold(&spot.id, self.is_open);
+        let fold = (!children.is_empty()).then_some((key, open));
+        let line = Line { id: spot.id.clone(), fold, parent: Some(parent.into()), item: item.cloned() };
+        let row = match self.is_near() {
+            true => self.row(&line, &spot.name, spot.kind.unwrap_or(Kind::Other), count, depth, shown, cx),
+            false => div().h(px(ROW)).into_any_element(),
+        };
+        self.lines.push(line);
+        self.y += ROW;
+        let (below, _) = self.below(children, &spot.id, depth + 1, shown, cx);
+        div().w_full().flex().flex_col().child(row).children(below)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &self,
+        line: &Line,
+        name: &str,
+        kind: Kind,
+        count: usize,
+        depth: usize,
+        shown: f32,
+        cx: &mut Context<Hub>,
+    ) -> AnyElement {
+        let (tree, colors) = (&self.hub.tree, self.colors);
+        let is_marked = tree.marked.contains(&line.id);
+        let is_selected = is_marked || self.hub.selected.as_ref() == Some(&line.id);
+        let has_cursor = self.cursor_shown && tree.cursor.as_ref() == Some(&line.id);
+        let check = line.item.as_ref().map(|item| {
+            let (hub, id) = (cx.entity(), line.id.clone());
+            let check = CheckBox::new(SharedString::from(format!("mark/{id}")))
+                // The library makes room for a label, which would cover the rest of the line.
+                .w(px(20.0))
+                .min_w(px(20.0))
+                .checked(is_marked)
+                .accessibility_label(tr!("Select %{name}", name = item.name))
+                .on_change(move |_, _, cx| {
+                    hub.update(cx, |hub, cx| {
+                        hub.tree.mark(&id);
+                        cx.notify();
+                    })
+                });
+            // A click on it is not one on the line.
+            let check = div().id("mark").on_click(|_, _, cx| cx.stop_propagation()).child(check);
+            if tree.marked.is_empty() { check.opacity(0.0).group_hover("line", |s| s.opacity(1.0)) } else { check }
+        });
+        let arrow = line.fold.as_ref().map(|(key, open)| {
+            let (key, open) = (key.clone(), *open);
+            div()
+                .id("arrow")
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .hover(|s| s.bg(colors.hover))
+                .child(chevron(shown, colors.secondary))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |hub, _, _, cx| {
+                    cx.stop_propagation();
+                    hub.tree.set(key.clone(), !open);
+                    cx.notify();
+                }))
+        });
+        let mut row = div()
+            .id(SharedString::from(line.id.clone()))
+            .group("line")
+            .role(Role::TreeItem)
+            .aria_label(SharedString::from(name.to_string()))
+            .aria_level(depth + 1)
+            .aria_selected(is_selected)
+            .relative()
+            .w_full()
+            .flex_none()
+            .h(px(ROW))
+            .px(px(4.0))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pl(px(4.0 + INDENT * depth as f32))
+                    .pr(px(8.0))
+                    .rounded(px(4.0))
+                    .when(is_selected, |d| d.bg(colors.hover))
+                    .when(has_cursor, |d| d.border_1().border_color(colors.primary))
+                    .hover(|s| s.bg(colors.hover))
+                    .child(div().w(px(20.0)).h(px(32.0)).flex_none().children(check))
+                    .child(div().size(px(24.0)).flex_none().children(arrow))
+                    .children(self.content(line, name, kind, count, cx)),
+            )
+            .when(is_selected && !is_marked, |d| {
+                let bar = div().absolute().left(px(4.0)).top(px(16.0)).w(px(3.0)).h(px(16.0));
+                d.child(bar.rounded_full().bg(colors.accent))
+            });
+        if has_cursor && tree.reveal.get() {
+            row = row.child(self.reveal());
+        }
+        if let Some((key, open)) = &line.fold {
+            let (hub, key) = (cx.entity(), key.clone());
+            let set = move |open: bool, cx: &mut App| {
+                hub.update(cx, |hub, cx| {
+                    hub.tree.set(key.clone(), open);
+                    cx.notify();
+                })
+            };
+            let close = set.clone();
+            row = row
+                .aria_expanded(*open)
+                .on_a11y_action(AccessibleAction::Expand, move |_, _, cx| set(true, cx))
+                .on_a11y_action(AccessibleAction::Collapse, move |_, _, cx| close(false, cx));
+        }
+        let line = line.clone();
+        row.on_click(cx.listener(move |hub, event: &gpui::ClickEvent, window, cx| {
+            hub.click(&line, event.click_count(), event.modifiers(), window, cx);
+        }))
+        .into_any_element()
+    }
+
+    fn content(&self, line: &Line, name: &str, kind: Kind, count: usize, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+        let (icons, colors) = (&self.hub.icons, self.colors);
+        let small =
+            |count: usize| div().flex_none().text_size(px(12.0)).text_color(colors.secondary).child(count.to_string());
+        let Some(item) = &line.item else {
+            let icon = tile(kind, 28.0, colors);
+            let name = div().child(name.to_string());
+            return vec![icon.into_any_element(), name.into_any_element(), small(count).into_any_element()];
+        };
+        let detail = if item.detail.is_empty() { item.path.join(" › ") } else { item.detail.clone() };
+        let mut out = vec![
+            picture(icons, item, 28.0, colors),
+            two_lines(item.name.clone(), detail, colors).flex_1().into_any_element(),
+        ];
+        // The state of a stack already says how many.
+        out.extend((count > 0 && item.state.is_none()).then(|| small(count).into_any_element()));
+        out.extend(live::state(item, colors).map(IntoElement::into_any_element));
+        out.extend(item.production.then(|| production(colors).into_any_element()));
+        out.extend(item.tags.iter().map(|t| tag(t, colors).into_any_element()));
+        if item.blocked.is_none() {
+            let (hub, open) = (cx.entity(), item.clone());
+            let terminal = Button::new("terminal")
+                .subtle()
+                .tab_stop(false)
+                .accessibility_label(tr!("Open a terminal on %{name}", name = item.name))
+                .content(tr!("Terminal"))
+                .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.open(&open, &Entrance::default(), cx)));
+            let button = div().id("terminal-area").flex_none().on_click(|_, _, cx| cx.stop_propagation());
+            out.push(button.child(terminal).into_any_element());
+        }
+        out
+    }
+
+    /// Scrolls until the line it is in can be seen.
+    fn reveal(&self) -> impl IntoElement + use<> {
+        let (flag, scroll) = (self.hub.tree.reveal.clone(), self.hub.tree.scroll.scroll_handle().clone());
+        // The bar of the marks covers the bottom.
+        let covered = if self.hub.tree.marked.is_empty() { px(0.0) } else { px(96.0) };
+        let measure = move |line: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            flag.set(false);
+            let (view, mut offset) = (scroll.bounds(), scroll.offset());
+            let bottom = view.bottom() - covered;
+            if line.top() < view.top() {
+                offset.y += view.top() - line.top();
+            } else if line.bottom() > bottom {
+                offset.y -= line.bottom() - bottom;
+            } else {
+                return;
+            }
+            scroll.set_offset(offset);
+            window.on_next_frame(|window, _| window.refresh());
+        };
+        canvas(measure, |_, _, _, _| {}).absolute().inset_0().size_full()
+    }
+}
+
+impl Hub {
+    /// The lines of a tree. With one group without a name, only what is in it.
+    pub fn branches(
+        &self,
+        groups: Vec<Group>,
+        filter: &str,
+        is_open: bool,
+        colors: Colors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut drawing = Drawing {
+            hub: self,
+            filter: format!("{filter}/"),
+            is_open,
+            colors,
+            cursor_shown: self.tree.focus.is_focused(window) && window.last_input_was_keyboard(),
+            height: f32::from(window.viewport_size().height),
+            y: 0.0,
+            lines: Vec::new(),
+            moving: false,
+            still: cx.reduce_motion(),
+        };
+        let mut out = div().w_full().flex().flex_col().gap(px(8.0));
+        for group in groups {
+            out = out.child(drawing.group(group, cx));
+            drawing.y += 8.0;
+        }
+        if drawing.moving {
+            window.request_animation_frame();
+        }
+        self.tree.lines.replace(drawing.lines);
+        let top = self.tree.top.clone();
+        let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            let new = f32::from(bounds.top());
+            // The lines far from the window were left out for another position.
+            if (top.replace(new) - new).abs() > NEAR / 2.0 {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        };
+        div()
+            .id("tree")
+            .relative()
+            .w_full()
+            .role(Role::Tree)
+            .aria_label(tr!("Connections"))
+            .track_focus(&self.tree.focus)
+            .tab_index(0)
+            .on_key_down(cx.listener(|hub, event: &KeyDownEvent, _, cx| hub.press(event, cx)))
+            .child(canvas(measure, |_, _, _, _| {}).absolute().top_0().left_0().size_0())
+            .child(out)
+            .into_any_element()
+    }
+
+    fn click(&mut self, line: &Line, count: usize, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.tree.focus, cx);
+        match &line.item {
+            Some(item) if count == 2 => self.open_tab(item, Part::Overview, cx),
+            Some(_) if modifiers.shift => self.tree.mark_until(&line.id),
+            Some(_) if modifiers.control || !self.tree.marked.is_empty() => self.tree.mark(&line.id),
+            Some(_) => {
+                self.tree.anchor = Some(line.id.clone());
+                self.select(Some(line.id.clone()), cx);
+            }
+            None => {
+                if let Some((key, open)) = &line.fold {
+                    self.tree.set(key.clone(), !open);
+                }
+            }
+        }
+        self.tree.cursor = Some(line.id.clone());
+        cx.notify();
+    }
+
+    fn press(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let lines = self.tree.lines.borrow().clone();
+        let at = self.tree.cursor.as_ref().and_then(|id| lines.iter().position(|l| l.id == *id));
+        let line = at.map(|at| lines[at].clone());
+        let fold = line.as_ref().and_then(|l| l.fold.clone());
+        let key = event.keystroke.key.as_str();
+        let next = match (key, at) {
+            ("down" | "up" | "home", None) => Some(0),
+            ("down", Some(at)) => Some(at + 1),
+            ("up", Some(at)) => at.checked_sub(1),
+            ("home", _) => Some(0),
+            ("end", _) => lines.len().checked_sub(1),
+            ("left", _) if fold.as_ref().is_none_or(|(_, open)| !open) => {
+                let parent = line.as_ref().and_then(|l| l.parent.as_ref());
+                parent.and_then(|p| lines.iter().position(|l| l.id == *p))
+            }
+            ("left" | "right", _) => {
+                let (Some((key, open)), wanted) = (fold, key == "right") else { return };
+                if open == wanted { at.map(|at| at + 1) } else { return self.fold_line(key, wanted, cx) }
+            }
+            ("enter", _) => {
+                match (line.and_then(|l| l.item), fold) {
+                    (Some(item), _) => self.open_tab(&item, Part::Overview, cx),
+                    (None, Some((key, open))) => self.fold_line(key, !open, cx),
+                    (None, None) => {}
+                }
+                return cx.stop_propagation();
+            }
+            ("space", _) => {
+                if let Some(line) = line.filter(|l| l.item.is_some()) {
+                    self.tree.mark(&line.id);
+                    cx.notify();
+                }
+                return cx.stop_propagation();
+            }
+            ("a", _) if event.keystroke.modifiers.control => {
+                self.mark_all(cx);
+                return cx.stop_propagation();
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        let Some(line) = next.and_then(|at| lines.get(at)) else { return };
+        self.tree.cursor = Some(line.id.clone());
+        self.tree.reveal.set(true);
+        if event.keystroke.modifiers.shift {
+            self.tree.mark_until(&line.id);
+        } else if line.item.is_some() && self.tree.marked.is_empty() {
+            self.select(Some(line.id.clone()), cx);
+        }
+        cx.notify();
+    }
+
+    fn fold_line(&mut self, key: String, open: bool, cx: &mut Context<Self>) {
+        self.tree.set(key, open);
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+impl Drawing<'_> {
+    fn group(&mut self, group: Group, cx: &mut Context<Hub>) -> Div {
+        let colors = self.colors;
+        let frame = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .py(px(4.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(colors.stroke)
+            .bg(colors.card);
+        if group.name.is_empty() {
+            let (below, _) = self.below(group.systems, &group.id, 0, 1.0, cx);
+            return frame.children(below);
+        }
+        let (key, open, shown) = self.fold(&group.id, true);
+        let line = Line { id: group.id.clone(), fold: Some((key, open)), parent: None, item: None };
+        let has_cursor = self.cursor_shown && self.hub.tree.cursor.as_ref() == Some(&line.id);
+        let clicked = line.clone();
+        let header = div()
+            .id(SharedString::from(group.id.clone()))
+            .role(Role::TreeItem)
+            .aria_label(group.name.clone())
+            .aria_expanded(open)
+            .relative()
+            .h(px(40.0))
+            .mx(px(4.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(4.0))
+            .hover(|s| s.bg(colors.hover))
+            .when(has_cursor, |d| d.border_1().border_color(colors.primary))
+            .when(has_cursor && self.hub.tree.reveal.get(), |d| d.child(self.reveal()))
+            .child(div().size(px(20.0)).flex_none().child(chevron(shown, colors.secondary)))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(group.name))
+            .child(div().text_size(px(12.0)).text_color(colors.secondary).child(group.count.to_string()))
+            .on_click(cx.listener(move |hub, event: &gpui::ClickEvent, window, cx| {
+                hub.click(&clicked, event.click_count(), event.modifiers(), window, cx);
+            }));
+        self.lines.push(line);
+        self.y += 50.0;
+        let (below, _) = self.below(group.systems, &group.id, 0, shown, cx);
+        frame.child(header).children(below)
+    }
+}
+
+/// Points right when closed and down when open.
+fn chevron(open: f32, color: Hsla) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
+        let (sin, cos) = (open * std::f32::consts::FRAC_PI_2).sin_cos();
+        let center = bounds.center();
+        let corner = |x: f32, y: f32| point(center.x + px(x * cos - y * sin), center.y + px(x * sin + y * cos));
+        let mut path = PathBuilder::stroke(px(1.2));
+        path.move_to(corner(-2.0, -4.0));
+        path.line_to(corner(2.0, 0.0));
+        path.line_to(corner(-2.0, 4.0));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    canvas(|_, _, _| {}, paint).size_full()
+}
+
+#[cfg(test)]
+mod tests {
+    use shellgate_core::Spot;
+
+    use super::*;
+
+    #[test]
+    fn a_group_counts_only_its_own_systems() {
+        let branch = |name: &str, kind, count, children| Branch {
+            spot: Spot { id: name.into(), name: name.into(), kind },
+            item: None,
+            count,
+            children,
+        };
+        let server = |name| branch(name, Some(Kind::Server), 0, Vec::new());
+        let inner = branch("Shop", None, 1, vec![server("b")]);
+        let empty = branch("Clients", None, 1, vec![inner]);
+        let groups = groups(vec![branch("Work", None, 2, vec![empty, server("a")])]);
+        let seen: Vec<_> = groups.iter().map(|g| (g.name.as_ref(), g.count, g.systems.len())).collect();
+        assert_eq!(seen, [("Work", 1, 1), ("Work › Clients › Shop", 1, 1)]);
+    }
+}
