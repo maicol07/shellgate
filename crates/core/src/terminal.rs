@@ -8,6 +8,7 @@ use crate::{
     catalog::{Catalog, Item, ResolveError},
     hop::{Hop, Route},
     paths::PathsError,
+    script::{Entrance, Script},
     workspace::Workspace,
 };
 
@@ -29,8 +30,14 @@ pub enum TerminalError {
 }
 
 /// Runs a command, or an interactive shell, in the current terminal.
-pub fn launch(catalog: &mut Catalog, id: &str, command: &[String], tty: bool) -> Result<ExitStatus, TerminalError> {
-    let route = catalog.route(id)?;
+pub fn launch(
+    catalog: &mut Catalog,
+    id: &str,
+    entrance: &Entrance,
+    command: &[String],
+    tty: bool,
+) -> Result<ExitStatus, TerminalError> {
+    let route = entrance.apply(catalog.route(id)?)?;
     let argv = if command.is_empty() { route.shell_command() } else { route.run_command(command, tty) };
     if command.is_empty() {
         catalog.mark_used(id)?;
@@ -88,8 +95,14 @@ fn local(catalog: &Catalog, argv: Vec<String>) -> Result<Command, TerminalError>
 /// The tab runs `shellgate exec <id>`: the real command never goes through
 /// Windows Terminal or PowerShell, which would alter its quoting. The tab does
 /// not inherit this environment, so the workspace is passed as an argument.
-pub fn open_in_terminal(workspace: &Workspace, item: &Item) -> Result<(), TerminalError> {
-    new_tab(workspace, item, &["exec", &item.id])
+pub fn open_in_terminal(workspace: &Workspace, item: &Item, entrance: &Entrance) -> Result<(), TerminalError> {
+    new_tab(workspace, item, &[&["exec", &item.id], &entrance.arguments()[..]].concat())
+}
+
+/// Runs a script on a connection in a new tab, which stays open at the end. The user has already seen the text, and
+/// the tab refuses to run another one.
+pub fn run_in_terminal(workspace: &Workspace, item: &Item, script: &Script) -> Result<(), TerminalError> {
+    new_tab(workspace, item, &["run", &script.id, &item.id, "--approved", &script.digest(), "--wait"])
 }
 
 /// Clones the repository of a connection in a new tab, in `folder` if there is one.

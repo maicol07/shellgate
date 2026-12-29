@@ -75,7 +75,7 @@ const DEFAULT_SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash || exe
 impl Route {
     /// The local command that opens an interactive shell.
     pub fn shell_command(&self) -> Vec<String> {
-        let shell = match (&self.shell, self.elevated) {
+        let shell = match (&self.shell, self.needs_sudo()) {
             (Some(shell), true) => Some(prefixed(&["sudo"], shell)),
             (None, true) => Some(strings(&["sudo", "-i"])),
             (shell, false) => shell.clone(),
@@ -85,22 +85,28 @@ impl Route {
 
     /// The local command that runs `command` in the last system.
     pub fn run_command(&self, command: &[String], tty: bool) -> Vec<String> {
-        let command = if self.elevated { prefixed(&["sudo"], command) } else { command.to_vec() };
+        let command = if self.needs_sudo() { prefixed(&["sudo"], command) } else { command.to_vec() };
         self.wrap(Some(command), tty)
+    }
+
+    /// Images rarely have `sudo`, and Docker can enter as root by itself.
+    fn needs_sudo(&self) -> bool {
+        self.elevated && !matches!(self.hops.last(), Some(Hop::Docker { .. }))
     }
 
     fn wrap(&self, command: Option<Vec<String>>, tty: bool) -> Vec<String> {
         self.hops
             .iter()
             .rev()
-            .fold(command, |inner, hop| Some(hop.wrap(inner, tty)))
+            .enumerate()
+            .fold(command, |inner, (i, hop)| Some(hop.wrap(inner, tty, self.elevated && i == 0)))
             .unwrap_or_else(|| strings(&["powershell.exe", "-NoLogo"]))
     }
 }
 
 impl Hop {
     /// Turns a command (or the default shell) into one that runs it a level deeper.
-    fn wrap(&self, inner: Option<Vec<String>>, tty: bool) -> Vec<String> {
+    fn wrap(&self, inner: Option<Vec<String>>, tty: bool, as_root: bool) -> Vec<String> {
         match self {
             Hop::Ssh { alias } => {
                 let mut out = strings(&["ssh", if tty { "-t" } else { "-T" }, alias]);
@@ -112,7 +118,11 @@ impl Hop {
             }
             Hop::Docker { context, container } => {
                 let flags = if tty { "-it" } else { "-i" };
-                let out = strings(&["docker", "--context", context, "exec", flags, container]);
+                let mut out = strings(&["docker", "--context", context, "exec", flags]);
+                if as_root {
+                    out.extend(strings(&["--user", "0"]));
+                }
+                out.push(container.clone());
                 prefixed_owned(out, inner.unwrap_or_else(|| strings(&["sh", "-c", DEFAULT_SHELL])))
             }
             Hop::Wsl { distribution, user } => {
@@ -197,6 +207,12 @@ mod tests {
     #[test]
     fn default_shells() {
         assert_eq!(Route { hops: vec![ssh()], ..Default::default() }.shell_command(), strings(&["ssh", "-t", "web"]));
+        let docker = Hop::Docker { context: "default".into(), container: "web".into() };
+        let inside = Route { hops: vec![ssh(), docker], elevated: true, shell: None };
+        assert_eq!(
+            inside.run_command(&strings(&["id"]), false).last().unwrap(),
+            &quote::join(&strings(&["docker", "--context", "default", "exec", "-i", "--user", "0", "web", "id"]))
+        );
         let root = Route { hops: vec![ssh()], elevated: true, shell: None };
         assert_eq!(root.shell_command(), strings(&["ssh", "-t", "web", "--", "'sudo' '-i'"]));
     }

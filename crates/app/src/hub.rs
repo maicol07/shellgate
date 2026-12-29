@@ -261,7 +261,7 @@ impl Hub {
         self.error = match (&item.blocked, &self.catalog) {
             (Some(reason), _) => Some(text::blocked(reason)),
             (None, Some(catalog)) => {
-                open_in_terminal(catalog.workspace(), item).map_err(|e| e.to_string().into()).err()
+                open_in_terminal(catalog.workspace(), item, &Default::default()).map_err(|e| e.to_string().into()).err()
             }
             (None, None) => None,
         };

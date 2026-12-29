@@ -17,10 +17,12 @@ mod paths;
 mod process;
 mod quote;
 mod repo;
+mod script;
 mod ssh_config;
 mod store;
 mod sync;
 mod terminal;
+mod tunnel;
 mod vault;
 mod workspace;
 
@@ -43,7 +45,9 @@ pub use repo::{
     Difference, Location, Origin as ProjectOrigin, Project, RepoError, Repository, compare, distributions, has_origins,
     link_folder, origins,
 };
+pub use script::{Entrance, Script, visible};
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, remote_url, sync};
-pub use terminal::{TerminalError, clone_in_terminal, launch, open_in_terminal, run_here};
+pub use terminal::{TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal};
+pub use tunnel::{Port, Tunnel, TunnelError, declared_ports, page};
 pub use vault::{Vault, VaultError};
 pub use workspace::{Language, Settings, Workspace, WorkspaceError, running_agents, xpipe_dir};

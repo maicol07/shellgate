@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -11,6 +11,7 @@ use crate::{
     paths::PathsError,
     repo::{self, Repository},
     store::Store,
+    tunnel,
     workspace::Source,
 };
 
@@ -58,6 +59,8 @@ pub struct Vault {
     pub key: VaultKey,
     /// See [`repo::links`].
     pub repositories: BTreeMap<String, Repository>,
+    /// See [`tunnel::saved`].
+    pub ports: BTreeMap<String, BTreeSet<u16>>,
 }
 
 pub struct Entry {
@@ -112,6 +115,7 @@ impl Vault {
             unreadable: Vec::new(),
             key,
             repositories: repo::links(dir),
+            ports: tunnel::saved(dir),
         };
         for (id, path) in children(&dir.join("categories"))? {
             if let Some(category) = read::<CategoryFile>(&vault.key, &path.join("category.json")) {

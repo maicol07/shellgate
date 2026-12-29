@@ -15,7 +15,7 @@ use crate::{
     operate::Action,
     password::Password,
     paths::{self, PathsError},
-    repo::Repository,
+    repo::{self, Repository},
     ssh_config::{self, Host},
     store::{Identity, Login, Store},
     sync,
@@ -289,7 +289,11 @@ impl Catalog {
         self.vaults.iter().map(|v| v.unreadable.len()).sum()
     }
 
-    fn entries(&self) -> impl Iterator<Item = (&String, &Entry)> {
+    pub(crate) fn vaults(&self) -> impl Iterator<Item = &Vault> {
+        self.vaults.iter()
+    }
+
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&String, &Entry)> {
         self.vaults.iter().flat_map(|v| &v.entries)
     }
 
@@ -536,7 +540,7 @@ impl Catalog {
     }
 
     /// The vault that keeps the link of a connection. What only this PC knows goes in the vault of the user.
-    fn link_vault(&self, id: &str) -> Option<&Vault> {
+    pub(crate) fn link_vault(&self, id: &str) -> Option<&Vault> {
         let owner = self.place(id).map_or_else(|| id.into(), |p| p.source().to_string());
         let own = || self.vaults.iter().find(|v| v.writable && v.own);
         match self.vault_of(id).or_else(|| self.vault_of(&owner)) {
@@ -572,7 +576,10 @@ impl Catalog {
     /// Links a connection to a repository on every device, or removes the link.
     pub fn link(&self, id: &str, repository: Option<&Repository>) -> Result<(), EditError> {
         let vault = self.link_vault(id).filter(|v| v.writable).ok_or(EditError::ReadOnly)?;
-        edit::set_repository(&vault.dir, id, repository)
+        edit::update_extra(&vault.dir, repo::LINKS, |links| match repository {
+            Some(repository) => drop(links.insert(id.into(), repo::link_value(repository))),
+            None => drop(links.remove(id)),
+        })
     }
 
     /// Whether [`Catalog::link`] works.
@@ -694,7 +701,7 @@ impl Catalog {
         instance.map(|i| i.addresses().map(String::as_str).collect()).unwrap_or_default()
     }
 
-    fn vault_of(&self, id: &str) -> Option<&Vault> {
+    pub(crate) fn vault_of(&self, id: &str) -> Option<&Vault> {
         self.vaults.iter().find(|v| v.entries.contains_key(id))
     }
 
@@ -706,7 +713,7 @@ impl Catalog {
     ///
     /// Whoever writes to a shared vault must not reach the connections and the
     /// identities of another one.
-    fn refer(&self, from: &str, id: &str) -> Result<&Entry, ResolveError> {
+    pub(crate) fn refer(&self, from: &str, id: &str) -> Result<&Entry, ResolveError> {
         match (self.vault_of(from), self.vault_of(id)) {
             (Some(a), Some(b)) if std::ptr::eq(a, b) || (a.own && b.own) => self.entry(id),
             (_, None) => Err(ResolveError::MissingReference),
@@ -1733,6 +1740,20 @@ mod tests {
 
         let moved = catalog_in(dir.path(), &[("a", ssh("evil", None))], "", c.workspace.clone());
         assert!(moved.ssh_hosts()[0].password.is_none(), "another host must not receive the password");
+    }
+
+    #[test]
+    fn another_vault_cannot_replace_a_script() {
+        let (mine, team) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let script = |text: &str| json!({ "type": "script", "runnableScript": true, "textSource": { "type": "inPlace", "text": text } });
+        catalog_in(mine.path(), &[("a", script("mine"))], "", Workspace::default());
+        catalog_in(team.path(), &[("a", script("copy")), ("b", script("team"))], "", Workspace::default());
+        let vaults = [Vault { own: true, ..vault(mine.path()) }, vault(team.path())];
+        let c = Catalog::new(Workspace::default(), vaults.into(), "", HashMap::new(), HashMap::new());
+        let scripts = c.scripts();
+        let found: Vec<_> = scripts.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(found, ["mine", "team"], "the copy must not hide the one of the user");
+        assert_ne!(scripts[0].digest(), scripts[1].digest());
     }
 
     #[test]

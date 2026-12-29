@@ -8,10 +8,10 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use shellgate_core::{
-    ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Expected, FileKind, Files, Item,
-    KEYRING, Location, Log, Named, Outcome, Progress, Project, RepoError, Repository, Settings, Side, Stale, Why,
-    Workspace, askpass, check, clone, compare, copy_dir, copy_file, forget_password, ides, launch, link_folder,
-    open_in_terminal, origins, refresh, steps, store_password, sync,
+    ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
+    Item, KEYRING, Location, Log, Named, Outcome, Progress, Project, RepoError, Repository, Settings, Side, Stale,
+    Tunnel, Why, Workspace, askpass, check, clone, compare, copy_dir, copy_file, declared_ports, forget_password, ides,
+    launch, link_folder, open_in_terminal, origins, page, refresh, run_here, steps, store_password, sync, visible,
 };
 
 /// Opens shells on remote and nested systems.
@@ -41,13 +41,17 @@ enum Action {
     Open {
         /// Name, part of the name, or id
         connection: String,
+        #[command(flatten)]
+        entrance: As,
     },
     /// Open a connection here, or run a command in it
     Exec {
         /// Name, part of the name, or id
         connection: String,
+        #[command(flatten)]
+        entrance: As,
         /// Command to run instead of a shell
-        #[arg(last = true)]
+        #[arg(last = true, conflicts_with = "shell")]
         command: Vec<String>,
     },
     /// Ask AWS, Kubernetes and Docker what they contain now
@@ -79,6 +83,41 @@ enum Action {
         count: u32,
         #[command(flatten)]
         target: Target,
+    },
+    /// Reach a port of a connection from this PC, until Ctrl+C. Without a port, list those known
+    Tunnel {
+        /// Name, part of the name, or id
+        connection: String,
+        port: Option<u16>,
+        /// Port of this PC, instead of the same one or a free one
+        #[arg(long, requires = "port")]
+        local: Option<u16>,
+        /// Open it in the browser
+        #[arg(long, requires = "port")]
+        browse: bool,
+        /// Remember the port in the vault, without opening it
+        #[arg(long, requires = "port")]
+        save: bool,
+        /// Forget a remembered port
+        #[arg(long, requires = "port", conflicts_with = "save")]
+        forget: bool,
+    },
+    /// Run a script of the vault on a connection. Without names, list the scripts
+    Run {
+        /// Name, part of the name, or id
+        script: Option<String>,
+        /// Name, part of the name, or id
+        #[arg(requires = "script")]
+        connection: Option<String>,
+        /// Confirm that you have read the text
+        #[arg(long)]
+        yes: bool,
+        /// Run only the text that the app has shown, by its digest
+        #[arg(long, hide = true, conflicts_with = "yes")]
+        approved: Option<String>,
+        /// Wait for Enter at the end
+        #[arg(long)]
+        wait: bool,
     },
     /// List the files of a directory
     Dir {
@@ -172,6 +211,23 @@ enum Action {
     SshConfig,
 }
 
+/// How to enter a system other than Windows.
+#[derive(clap::Args)]
+struct As {
+    /// Enter as root with sudo
+    #[arg(long)]
+    sudo: bool,
+    /// Shell to start instead of the usual one
+    #[arg(long)]
+    shell: Option<String>,
+}
+
+impl From<As> for Entrance {
+    fn from(As { sudo, shell }: As) -> Self {
+        Self { sudo, shell }
+    }
+}
+
 #[derive(clap::Args)]
 struct Target {
     /// Name, part of the name, or id
@@ -216,11 +272,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Other systems must not control the terminal with what they answer.
-fn visible(text: &str) -> String {
-    text.replace(|c: char| c.is_control() && c != '\n' && c != '\t', "\u{FFFD}")
-}
-
 fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
     if let Action::Workspace { action } = cli.command {
         return workspaces(action).map(|()| ExitCode::SUCCESS);
@@ -244,15 +295,16 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
                 eprintln!("{} entries are not readable with this vault key", catalog.unreadable());
             }
         }
-        Action::Open { connection } => {
+        Action::Open { connection, entrance } => {
+            let entrance = entrance.into();
             let item = catalog.find(&connection)?;
-            catalog.route(&item.id)?;
-            open_in_terminal(&workspace, &item)?;
+            Entrance::apply(&entrance, catalog.route(&item.id)?)?;
+            open_in_terminal(&workspace, &item, &entrance)?;
         }
-        Action::Exec { connection, command } => {
+        Action::Exec { connection, entrance, command } => {
             let item = catalog.find(&connection)?;
             let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-            let status = launch(&mut catalog, &item.id, &command, tty)?;
+            let status = launch(&mut catalog, &item.id, &entrance.into(), &command, tty)?;
             return Ok(ExitCode::from(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1)));
         }
         Action::Check { connection } => return check_steps(&catalog, &catalog.find(&connection)?),
@@ -265,6 +317,31 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         Action::Restart(target) => act(&catalog, &target, Operation::Restart)?,
         Action::Update(target) => act(&catalog, &target, Operation::Update)?,
         Action::Scale { count, target } => act(&catalog, &target, Operation::Scale(count))?,
+        Action::Tunnel { connection, port, local, browse, save, forget } => {
+            let id = catalog.find(&connection)?.id;
+            match port {
+                None => list_ports(&catalog, &id)?,
+                Some(port) if save || forget => catalog.save_port(&id, port, save)?,
+                Some(port) => tunnel(&catalog, &id, port, local, browse)?,
+            }
+        }
+        Action::Run { script: Some(script), connection: Some(connection), yes, approved, wait } => {
+            let status = run_script(&catalog, &script, &connection, yes, approved.as_deref());
+            if wait {
+                match &status {
+                    Ok(code) => println!("\nThe script ended with code {code}. Press Enter to close."),
+                    Err(error) => println!("\n{}. Press Enter to close.", visible(&error.to_string())),
+                }
+                std::io::stdin().lock().read_line(&mut String::new())?;
+            }
+            return status.map(ExitCode::from);
+        }
+        Action::Run { .. } => {
+            for script in catalog.scripts() {
+                let shell = script.shell.as_deref().unwrap_or("any");
+                println!("{}  {} ({})", script.id, visible(&script.name), visible(shell));
+            }
+        }
         Action::Dir { path, sudo } => {
             let (files, path, _) = place(&Arc::new(catalog), &path, sudo)?;
             let listing = files.list(&path)?;
@@ -347,6 +424,66 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn list_ports(catalog: &Catalog, id: &str) -> Result<(), Box<dyn Error>> {
+    for port in catalog.ports(id) {
+        println!("{:>5}  {}", port.number, visible(port.service.as_deref().unwrap_or("saved")));
+    }
+    for port in declared_ports(catalog, id)? {
+        println!("{port:>5}  declared by the container");
+    }
+    Ok(())
+}
+
+fn tunnel(catalog: &Catalog, id: &str, port: u16, local: Option<u16>, browse: bool) -> Result<(), Box<dyn Error>> {
+    let mut tunnel = Tunnel::open(catalog, id, port, local)?;
+    println!("localhost:{}", tunnel.local);
+    if browse {
+        std::process::Command::new("explorer.exe").arg(page(port, tunnel.local)).spawn()?;
+    }
+    if tunnel.is_direct() {
+        println!("this PC reaches it without a tunnel");
+        return Ok(());
+    }
+    while tunnel.is_open() {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    Err("the connection ended".into())
+}
+
+/// Runs a script here, and gives its exit code.
+fn run_script(
+    catalog: &Catalog,
+    script: &str,
+    connection: &str,
+    yes: bool,
+    approved: Option<&str>,
+) -> Result<u8, Box<dyn Error>> {
+    let mut scripts = catalog.scripts();
+    let name = script.to_lowercase();
+    match scripts.iter().any(|s| s.id == script || s.name.to_lowercase() == name) {
+        true => scripts.retain(|s| s.id == script || s.name.to_lowercase() == name),
+        false => scripts.retain(|s| s.name.to_lowercase().contains(&name)),
+    }
+    let [script] = scripts.as_slice() else {
+        return Err(format!("{} scripts match \"{script}\"", scripts.len()).into());
+    };
+    let item = catalog.find(connection)?;
+    let route = catalog.route(&item.id)?;
+    let command = script.command(&route)?;
+    if approved.is_some_and(|digest| digest != script.digest()) {
+        return Err("the script has changed since you read it".into());
+    }
+    if !yes && approved.is_none() {
+        println!("{}", visible(&script.text));
+        let place = if item.production { ", a production system" } else { "" };
+        let warning = "whoever can write in the vault can change this script";
+        return Err(format!("{warning}: read the text above and add --yes to run it on {}{place}", item.name).into());
+    }
+    let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let status = run_here(catalog, &route, route.run_command(&command, tty))?;
+    Ok(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1))
 }
 
 fn project(catalog: &Catalog, connection: &str) -> Result<Project, Box<dyn Error>> {

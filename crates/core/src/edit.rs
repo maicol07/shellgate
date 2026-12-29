@@ -2,13 +2,12 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     crypto::is_encrypted,
     json,
     paths::{self, PathsError},
-    repo::{self, Repository},
     ssh_config,
     sync::Lock,
 };
@@ -148,17 +147,13 @@ pub fn delete(vault: &Path, id: &str) -> Result<(), EditError> {
     std::fs::remove_dir_all(&dir).map_err(|source| EditError::File { file: id.into(), source })
 }
 
-/// Links a connection to a repository, or removes the link.
-pub fn set_repository(vault: &Path, id: &str, repository: Option<&Repository>) -> Result<(), EditError> {
+/// Changes one of the files that only Shellgate has in a vault.
+pub fn update_extra(vault: &Path, name: &str, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), EditError> {
     let _lock = lock(vault)?;
-    let file = vault.join(repo::LINKS);
-    let mut links = if file.exists() { read(&file)? } else { json!({}) };
-    let entries = links.as_object_mut().expect("`read` gives objects");
-    match repository {
-        Some(repository) => drop(entries.insert(id.into(), repo::link_value(repository))),
-        None => drop(entries.remove(id)),
-    }
-    write(&file, &links)
+    let file = vault.join(name);
+    let mut value = if file.exists() { read(&file)? } else { json!({}) };
+    change(value.as_object_mut().expect("`read` gives objects"));
+    write(&file, &value)
 }
 
 fn patch_ssh(store: &mut Value, old: &SshDraft, new: &SshDraft) {
