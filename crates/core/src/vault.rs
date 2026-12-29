@@ -54,7 +54,7 @@ pub struct Vault {
     pub own: bool,
     pub dir: PathBuf,
     pub entries: HashMap<String, Entry>,
-    pub categories: HashMap<String, String>,
+    pub categories: HashMap<String, Category>,
     /// Entries that cannot be read: other roles, or damaged files.
     pub unreadable: Vec<String>,
     pub key: VaultKey,
@@ -90,8 +90,12 @@ struct EntryFile {
 }
 
 #[derive(Deserialize)]
-struct CategoryFile {
-    name: String,
+#[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub name: String,
+    /// The first ones, "All connections" and the like, have none.
+    #[serde(rename = "parentUuid", default)]
+    pub parent: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -122,8 +126,8 @@ impl Vault {
             icons: icon::load(dir),
         };
         for (id, path) in children(&dir.join("categories"))? {
-            if let Some(category) = read::<CategoryFile>(&vault.key, &path.join("category.json")) {
-                vault.categories.insert(id, category.name);
+            if let Some(category) = read::<Category>(&vault.key, &path.join("category.json")) {
+                vault.categories.insert(id, category);
             }
         }
         for (id, path) in children(&dir.join("stores"))? {

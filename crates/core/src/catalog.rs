@@ -20,7 +20,7 @@ use crate::{
     store::{Identity, Login, Store},
     sync,
     tree::Spot,
-    vault::{Entry, Vault, VaultError},
+    vault::{Category, Entry, Vault, VaultError},
     workspace::Workspace,
 };
 
@@ -1104,7 +1104,7 @@ impl Catalog {
             group: "~/.ssh/config".into(),
             detail: String::new(),
             path: vec![host.into()],
-            place: vec![category("~/.ssh/config")],
+            place: vec![Spot { id: "category/ssh-config".into(), name: "~/.ssh/config".into(), kind: None }],
             tags: Vec::new(),
             notes: None,
             last_used: self.recent.get(&id).copied(),
@@ -1250,13 +1250,26 @@ impl Catalog {
             .map(|(e, kind)| Spot { id: e.id.clone(), name: e.name.clone(), kind: Some(kind) })
             .collect();
         let outermost = systems.next_back().map_or(entry, |(e, _)| e);
-        spots.push(category(self.category(outermost).map_or("", |c| c)));
+        spots.extend(self.categories(&outermost.category));
         spots.reverse();
         spots
     }
 
-    fn category(&self, entry: &Entry) -> Option<&String> {
-        self.vaults.iter().find_map(|v| v.categories.get(&entry.category))
+    fn category(&self, id: &str) -> Option<&Category> {
+        self.vaults.iter().find_map(|v| v.categories.get(id))
+    }
+
+    /// A category and the ones above it, without those that hold a whole vault.
+    fn categories(&self, id: &str) -> Vec<Spot> {
+        let spot = |id: &str, name: &str| Spot { id: format!("category/{id}"), name: name.into(), kind: None };
+        let Some(mut category) = self.category(id) else { return vec![spot("", "")] };
+        let mut spots = vec![spot(id, &category.name)];
+        while let Some(id) = category.parent.as_deref().filter(|_| spots.len() < MAX_DEPTH) {
+            let Some(above) = self.category(id).filter(|c| c.parent.is_some()) else { break };
+            spots.push(spot(id, &above.name));
+            category = above;
+        }
+        spots
     }
 
     fn has_files(&self, id: &str) -> bool {
@@ -1303,7 +1316,7 @@ impl Catalog {
             Kind::Container => nearest(&["ssh", "sshConfigHost", "wsl", "local"]),
             Kind::Aws => nearest(&["awsProfile"]),
             Kind::Shell => parents.first().map(|p| p.name.clone()),
-            _ => self.category(entry).cloned(),
+            _ => self.category(&entry.category).map(|c| c.name.clone()),
         };
         let detail = match &entry.store {
             Store::Ssh { host, port, identity, .. } => {
@@ -1392,10 +1405,6 @@ fn kind_of(type_name: &str) -> Option<Kind> {
         "rdpSimple" | "vncDirect" => Kind::Other,
         _ => return None,
     })
-}
-
-fn category(name: &str) -> Spot {
-    Spot { id: format!("category/{name}"), name: name.into(), kind: None }
 }
 
 fn without_digest(image: &str) -> String {
@@ -1562,7 +1571,9 @@ mod tests {
         };
         write("vaultversion", "25.4".into());
         write("vaultkey", KEY_FILE.into());
-        write("categories/c/category.json", json!({"name": "Default"}).to_string());
+        write("categories/all/category.json", json!({"name": "All connections"}).to_string());
+        write("categories/up/category.json", json!({"name": "Work", "parentUuid": "all"}).to_string());
+        write("categories/c/category.json", json!({"name": "Default", "parentUuid": "up"}).to_string());
         let key = VaultKey::load(&dir.join("vaultkey")).unwrap();
         for (name, store) in stores {
             let mut store = store.clone();
@@ -1732,12 +1743,12 @@ mod tests {
         assert_eq!(shown("old").state.unwrap().text, "missing");
         assert_eq!((shown("cache").group.as_str(), shown("db").editable), ("Manager · shop", true));
         let place = |name: &str| shown(name).place.into_iter().map(|s| s.name).collect::<Vec<_>>();
-        assert_eq!(place("cache"), ["Default", "Manager", "shop"]);
-        assert_eq!(place("web.2"), ["Default", "Manager", "web"]);
-        assert_eq!(place("Manager"), ["Default"]);
+        assert_eq!(place("cache"), ["Work", "Default", "Manager", "shop"]);
+        assert_eq!(place("web.2"), ["Work", "Default", "Manager", "web"]);
+        assert_eq!(place("Manager"), ["Work", "Default"]);
         let items = c.items();
         let trees = crate::tree(&items, |i| i.kind == Kind::Container);
-        let manager = trees[0].children.iter().find(|b| b.spot.name == "Manager").unwrap();
+        let manager = trees[0].children[0].children.iter().find(|b| b.spot.name == "Manager").unwrap();
         assert!(manager.item.is_some_and(|i| i.name == "Manager"), "above a wanted one, though not wanted itself");
         let shop = manager.children.iter().find(|b| b.spot.name == "shop").unwrap();
         assert_eq!((shop.item.map(|i| i.kind), shop.count, shop.children.len()), (Some(Kind::Service), 2, 2));
