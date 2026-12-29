@@ -1046,6 +1046,18 @@ impl Catalog {
         }
     }
 
+    /// Adds a tag to several entries, or removes it if all of them have it.
+    pub fn toggle_tag(&self, ids: &[String], tag: &str) -> Result<(), EditError> {
+        let drafts = ids.iter().map(|id| Some((id, self.draft(id)?))).collect::<Option<Vec<_>>>();
+        let drafts = drafts.ok_or(EditError::ReadOnly)?;
+        let on = !drafts.iter().all(|(_, d)| d.tags.iter().any(|t| t == tag));
+        drafts.into_iter().try_for_each(|(id, mut draft)| {
+            draft.tags.retain(|t| t != tag);
+            draft.tags.extend(on.then(|| tag.to_string()));
+            self.save(Some(id), &draft).map(drop)
+        })
+    }
+
     pub fn delete(&self, id: &str) -> Result<(), EditError> {
         self.delete_all(&[id.to_string()])
     }
@@ -1800,6 +1812,17 @@ mod tests {
         let c = Catalog::new(Workspace::default(), vec![vault(dir.path())], "", HashMap::new(), HashMap::new());
         assert_eq!(c.draft(&id).unwrap(), new);
         assert!(c.find("Web").unwrap().production && c.route(&id).is_ok());
+
+        let both = ["Web".to_string(), "Bastion".into()];
+        let tags = || {
+            let c = Catalog::new(Workspace::default(), vec![vault(dir.path())], "", HashMap::new(), HashMap::new());
+            (c.draft("Web").unwrap().tags, c.draft("Bastion").unwrap().tags)
+        };
+        c.toggle_tag(&both, "x").unwrap();
+        assert_eq!(tags(), (vec!["prod".into(), "x".into()], vec!["x".to_string()]));
+        let c = Catalog::new(Workspace::default(), vec![vault(dir.path())], "", HashMap::new(), HashMap::new());
+        c.toggle_tag(&both, "x").unwrap();
+        assert_eq!(tags(), (vec!["prod".to_string()], Vec::new()));
     }
 
     #[test]
