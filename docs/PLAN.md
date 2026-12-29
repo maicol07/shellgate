@@ -67,9 +67,9 @@ XPipe uses a shared repository with one key per role, taken from the password ma
 Shellgate's choices:
 
 - **A separate repository** from the personal vault, never shared categories of the same repository.
-- **No secrets in the team vault.** A connection says which identity it needs; every member maps it to their own locally. Shared credentials use an `op://` reference to a shared 1Password vault: access and revocation stay there.
+- **No secrets in the team vault.** A connection says which identity it needs; every member maps it to their own locally. For shared credentials every member chooses an `op://` reference to a shared 1Password vault: access and revocation stay there.
 - **Explicit publishing.** Connections are copied one at a time, with a preview. Only the fields of an allowed list go through; passwords, keys, personal user, local paths, notes and state stay out. A check before the push blocks what looks like a secret.
-- **Other people's changes are not trusted.** Scripts, `ProxyCommand` and extra SSH options coming from the team can run code on the PC: they need a local approval at every change.
+- **Other people's changes are not trusted.** Scripts, `ProxyCommand` and extra SSH options coming from the team can run code on the PC: scripts need a local approval at every change, the options are refused.
 - **Limits:** names and hosts can be read by whoever has access to the repository, and the author of the commits is visible. Permissions are those of GitHub or GitLab.
 
 ## Requested features
@@ -242,6 +242,15 @@ Code complete. What is enabled stays on this PC (`agents.json`, with the record 
 Check: an agent reads the logs of an enabled connection, does not see the others and does not write without confirmation.
 
 ### 7. Team vault
+Code complete.
+
+- A separate repository in the format of the vaults, without `vaultkey`, marked by `shellgate/team.json`. It is created with `shellgate team create` or from the settings, and joined by adding it as a vault. It was never opened with XPipe.
+- Sharing copies an SSH connection and its gateways, after a preview: name, address, tags, name of the identity, repository, saved ports and Docker contexts. The ids come from the team and from the original, so sharing again updates the same copy; the notes of the team stay.
+- `shellgate/identities.json` has only names. What each one is on this PC (a personal identity, without its password, or a user name) is in the settings. A password for a team is chosen apart, and goes only to the systems seen when it was chosen.
+- Before the commit and before the push: only the expected files, no login, extra SSH option or encrypted value, nothing with the form of a key or of a token, no path of the user's home. Before the push every commit is checked, not only the last one. The clone remembers the id of its team (`.git/shellgate-team`), so that the repository can neither turn the checks off by removing the marker nor pass for another team.
+- Limits: a password written in plain words in the notes has no form to recognize. A secret already in a commit made by hand blocks the push until the commit is removed.
+- Tried with two profiles and a bare repository on one PC: sharing, history without personal data, identity to choose, changed address without the password, script to approve, secret refused. Not tried: two real accounts, GitHub or GitLab.
+
 Check: two accounts and two PCs. In the team repository, history included, there is no secret nor personal test data. A script changed by the other member does not start without approval.
 
 ## Added features
@@ -293,5 +302,5 @@ Approved on 28/12/2026. Each is completed in the phase shown.
 - Components: `gpui-winui`.
 - EC2 over SSH, and over SSM where already configured.
 - Windows only until phase 5.
-- The team vault holds only `op://` references, never secrets.
+- The team vault holds names of identities, never secrets.
 - Shellgate uses the SSH agent already in use, it does not include one.

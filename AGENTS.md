@@ -24,6 +24,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - A tunnel listens only on `127.0.0.1` and must not outlive the program.
 - An icon is downloaded only when the user picks it; the image goes in the vault, never an address to contact. Those in the vault go through `icon::load`, which limits their size.
 - The OLE calls in `exchange.rs` are never made inside a GPUI `update`: Windows may call the window back.
+- Team vaults (`team.rs`): only what `Catalog::publication` allows gets in, and `team::problem` checks it again before every commit and push. A new field that can be shared goes in the preview too. A personal password is never used for a system of a team.
 - MCP: an agent sees only the connections in `Workspace::agent_connections`; it must not even know that the others exist. Lists and logs are free, everything else goes through `Call::ask` (the `shellgate-app --approve` window, valid for the digest of the request); nothing is changed in production. Every action is recorded before it starts.
 - TUI: keys, buttons, bottom bar, help and menu come from the same `Command`; slow work goes through `App::work`; text from other systems goes through `visible`.
 - Shellgate's own folders are readable only by the user (`paths::protect`): OpenSSH refuses a configuration that others can change.
