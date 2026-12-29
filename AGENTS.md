@@ -34,5 +34,6 @@ Hub desktop per aprire shell e file su sistemi remoti annidati, compatibile con 
     cargo clippy --all-targets
     cargo run -p shellgate -- ls
     cargo build && target/debug/shellgate-app.exe
+    installer/build.ps1            # installer in target/installer, con Inno Setup
 
 `shellgate-app` cerca `shellgate.exe` nella propria cartella: compilare l'intero workspace. `SHELLGATE_VAULT` indica un vault diverso.

@@ -221,10 +221,12 @@ Collegamento a GitHub e GitLab, clone e apertura negli IDE su Windows e WSL, tun
 - Più sistemi: la stessa riga di `sh` (PowerShell su questo PC) su 8 sistemi per volta, con due minuti di tempo; senza terminale né domande, quindi `sudo` funziona solo se non chiede la password.
 - "Apri ambiente": terminale, ultimo IDE usato se c'è un clone, porte salvate; si apre nel browser solo ciò che risponde come un sito.
 - Icone: dal repository (GitHub, GitLab) o da un sito, porta aperta compresa; si scelgono a mano. L'immagine, ridotta a 64 px, sta in `shellgate/icons.json`: gli altri dispositivi non contattano nessuno. Un progetto GitLab privato non dà l'icona, perché la richiesta è senza accesso.
+- Ponte dell'agente: in WSL un socket di `systemd` avvia `shellgate agent-relay`, che parla con l'agente del workspace attivo. Niente `socat` né `npiperelay`; le distribuzioni senza `systemd` sono rifiutate. Le shell aperte da Shellgate lo usano da sole, le altre con `SSH_AUTH_SOCK` nel profilo.
+- Installer: Inno Setup, per il solo utente e senza amministratore; aggiunge `shellgate` al `PATH`. Non è firmato, quindi SmartScreen avvisa; nessun aggiornamento automatico.
 
 Verifica: lo stesso servizio si clona e si apre da JetBrains, VS Code e OpenIDEA, su Windows e su NixOS. Poi una settimana di lavoro senza aprire XPipe.
 
-Stato al 29/12/2026: scritti repository, cloni e IDE; tunnel, scelta della shell e script; comando su più sistemi, "Apri ambiente" e icone. Mancano installer e ponte dell'agente verso WSL.
+Stato al 29/12/2026: scritti repository, cloni e IDE; tunnel, scelta della shell e script; comando su più sistemi, "Apri ambiente" e icone; ponte dell'agente verso WSL e installer. Restano le prove su sistemi veri e la settimana senza XPipe.
 - Il collegamento sta nel vault, in `shellgate/repositories.json` (id della connessione, indirizzo), e si sincronizza. Un container eredita quello del suo progetto Compose, un task quello del suo servizio.
 - Dove sono i cloni, il sistema scelto per ogni connessione e l'ultimo IDE stanno in `%APPDATA%\shellgate\clones.json`, solo su questo PC. Il sistema predefinito (Windows o una distribuzione WSL) è nelle impostazioni.
 - Un clone esistente si collega scegliendo la cartella, anche `\\wsl.localhost\…`; altrimenti viene cercato nelle cartelle dei progetti della home, confrontando i remote. Si clona solo se non c'è.
