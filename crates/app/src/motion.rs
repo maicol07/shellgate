@@ -16,6 +16,7 @@ use crate::hub::Hub;
 pub const PANE_WIDTH: f32 = 340.0;
 const OPEN: Duration = Duration::from_millis(250);
 const CLOSE: Duration = Duration::from_millis(167);
+const FADE: Duration = Duration::from_millis(150);
 /// How far a page rises while it appears.
 const RISE: f32 = 24.0;
 /// In this time a scroll covers two thirds of what is left.
@@ -95,6 +96,31 @@ pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Something between hidden, 0, and shown, 1. It turns back from where it is.
+#[derive(Default)]
+pub struct Fade {
+    from: f32,
+    target: f32,
+    since: Option<Instant>,
+}
+
+impl Fade {
+    pub fn value(&self, now: Instant) -> f32 {
+        let t = self.since.map_or(1.0, |s| now.duration_since(s).as_secs_f32() / FADE.as_secs_f32());
+        // Exactly the target, or whoever waits for it would never stop.
+        if t < 1.0 { self.from + (self.target - self.from) * ease_out(t) } else { self.target }
+    }
+
+    /// Goes towards `target`, at once if it must stay `still`.
+    pub fn aim(&mut self, target: f32, still: bool, now: Instant) {
+        if still {
+            *self = Self { from: target, target, since: None };
+        } else if self.target != target {
+            *self = Self { from: self.value(now), target, since: Some(now) };
+        }
+    }
+}
+
 /// A page that comes in whenever `id` changes.
 pub fn enter(id: impl Into<SharedString>, page: impl IntoElement) -> impl IntoElement {
     let content = div().relative().size_full().child(page);
@@ -169,6 +195,29 @@ pub fn is_reduced() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fade_turns_back_without_a_jump() {
+        let start = Instant::now();
+        let mut fade = Fade::default();
+        fade.aim(1.0, false, start);
+        assert_eq!(fade.value(start), 0.0);
+        let half = start + FADE / 3;
+        let shown = fade.value(half);
+        assert!(shown > 0.0 && shown < 1.0, "{shown}");
+        fade.aim(0.0, false, half);
+        assert_eq!(fade.value(half), shown);
+        assert_eq!(fade.value(half + FADE), 0.0);
+        for ms in 1..150 {
+            let (mut fade, turn) = (Fade::default(), start + Duration::from_millis(ms));
+            fade.aim(1.0, false, start);
+            fade.aim(0.0, false, turn);
+            fade.aim(1.0, false, turn + Duration::from_millis(ms / 2));
+            assert_eq!(fade.value(turn + 2 * FADE), 1.0);
+        }
+        fade.aim(1.0, true, half);
+        assert_eq!(fade.value(half), 1.0);
+    }
 
     #[test]
     fn a_glide_covers_the_whole_distance_and_ends() {

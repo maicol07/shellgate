@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AccessibleAction, AnyElement, App, Bounds, ContentMask, Context, Div, FocusHandle, Hsla, IntoElement, KeyDownEvent,
-    Modifiers, MouseButton, ParentElement, PathBuilder, Pixels, Role, SharedString, Styled, Window, canvas, div, fill,
-    point, prelude::*, px, size,
+    AccessibleAction, AnyElement, App, Bounds, Canvas, ContentMask, Context, Div, FocusHandle, Hitbox, HitboxBehavior,
+    Hsla, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Role,
+    SharedString, Styled, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use gpui_winui::{Button, CheckBox, ScrollViewHandle};
 use shellgate_core::{Branch, Entrance, Item, Kind};
@@ -18,7 +18,7 @@ use shellgate_core::{Branch, Entrance, Item, Kind};
 use crate::{
     hub::{Colors, Hub, picture, production, tag, tile, two_lines},
     live,
-    motion::ease_out,
+    motion::{Fade, ease_out},
     tabs::Part,
 };
 
@@ -50,7 +50,16 @@ pub struct Tree {
     /// Where the first line was in the window.
     top: Rc<Cell<f32>>,
     bar: Rc<RefCell<Option<Bar>>>,
+    /// The lines that are not at rest, by id.
+    lights: Rc<RefCell<HashMap<String, Light>>>,
     pub scroll: ScrollViewHandle,
+}
+
+/// What the mouse and the selection make appear on a line.
+#[derive(Default)]
+struct Light {
+    back: Fade,
+    check: Fade,
 }
 
 /// The bar of the selected line, which goes from one to the next.
@@ -129,6 +138,7 @@ impl Tree {
             lines: Rc::default(),
             top: Rc::default(),
             bar: Rc::default(),
+            lights: Rc::default(),
             scroll: ScrollViewHandle::new(),
         }
     }
@@ -251,6 +261,7 @@ impl Drawing<'_> {
         let is_marked = tree.marked.contains(&line.id);
         let is_selected = is_marked || self.hub.selected.as_ref() == Some(&line.id);
         let has_cursor = self.cursor_shown && tree.cursor.as_ref() == Some(&line.id);
+        let check_shown = self.check_shown(&line.id);
         let check = line.item.as_ref().map(|item| {
             let (hub, id) = (cx.entity(), line.id.clone());
             let check = CheckBox::new(SharedString::from(format!("mark/{id}")))
@@ -266,8 +277,7 @@ impl Drawing<'_> {
                     })
                 });
             // A click on it is not one on the line.
-            let check = div().id("mark").on_click(|_, _, cx| cx.stop_propagation()).child(check);
-            if tree.marked.is_empty() { check.opacity(0.0).group_hover("line", |s| s.opacity(1.0)) } else { check }
+            div().id("mark").on_click(|_, _, cx| cx.stop_propagation()).opacity(check_shown).child(check)
         });
         let arrow = line.fold.as_ref().map(|(key, open)| {
             let (key, open) = (key.clone(), *open);
@@ -289,7 +299,6 @@ impl Drawing<'_> {
         });
         let mut row = div()
             .id(SharedString::from(line.id.clone()))
-            .group("line")
             .role(Role::TreeItem)
             .aria_label(SharedString::from(name.to_string()))
             .aria_level(depth + 1)
@@ -299,6 +308,7 @@ impl Drawing<'_> {
             .flex_none()
             .h(px(ROW))
             .px(px(4.0))
+            .child(self.light(&line.id, is_selected, check_shown).left(px(4.0)).right(px(4.0)))
             .child(
                 div()
                     .size_full()
@@ -308,9 +318,7 @@ impl Drawing<'_> {
                     .pl(px(4.0 + INDENT * depth as f32))
                     .pr(px(8.0))
                     .rounded(px(4.0))
-                    .when(is_selected, |d| d.bg(colors.hover))
                     .when(has_cursor, |d| d.border_1().border_color(colors.primary))
-                    .hover(|s| s.bg(colors.hover))
                     .child(div().w(px(20.0)).h(px(32.0)).flex_none().children(check))
                     .child(div().size(px(24.0)).flex_none().children(arrow))
                     .children(self.content(line, name, kind, count, cx)),
@@ -371,6 +379,48 @@ impl Drawing<'_> {
             out.push(button.child(terminal).into_any_element());
         }
         out
+    }
+
+    fn check_shown(&self, id: &str) -> f32 {
+        self.hub.tree.lights.borrow().get(id).map_or(0.0, |l| l.check.value(Instant::now()))
+    }
+
+    /// The background of the line it is in, when it is selected or under the mouse.
+    /// It also decides how much of the check box the next picture shows.
+    fn light(&self, id: &str, is_selected: bool, check_shown: f32) -> Canvas<Hitbox> {
+        let (lights, id, color, still) = (self.hub.tree.lights.clone(), id.to_string(), self.colors.hover, self.still);
+        let has_marks = !self.hub.tree.marked.is_empty();
+        let paint = move |place: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
+            // Windows tells when the mouse leaves the window, but not with a move.
+            let is_over = move |window: &Window| window.is_window_hovered() && hitbox.is_hovered(window);
+            let (is_hovered, now) = (is_over(window), Instant::now());
+            let target = |is_shown: bool| if is_shown { 1.0 } else { 0.0 };
+            let (back, check) = (target(is_selected || is_hovered), target(has_marks || is_hovered));
+            let view = window.current_view();
+            // Compared with what was painted: a scroll also changes the line under the mouse.
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase.capture() && is_over(window) != is_hovered {
+                    cx.notify(view);
+                }
+            });
+            let mut lights = lights.borrow_mut();
+            let light = lights.entry(id.clone()).or_default();
+            light.back.aim(back, still, now);
+            light.check.aim(check, still, now);
+            let shown = light.back.value(now);
+            if shown > 0.0 {
+                window.paint_quad(fill(place, color.opacity(shown)).corner_radii(px(4.0)));
+            }
+            if shown != back || check_shown != check {
+                window.request_animation_frame();
+            } else if back == 0.0 && check == 0.0 {
+                lights.remove(&id);
+            }
+        };
+        canvas(|place, window, _| window.insert_hitbox(place, HitboxBehavior::Normal), paint)
+            .absolute()
+            .top_0()
+            .bottom_0()
     }
 
     /// Marks the line it is in as selected, coming from the one that was before.
@@ -600,7 +650,7 @@ impl Drawing<'_> {
             .items_center()
             .gap(px(8.0))
             .rounded(px(4.0))
-            .hover(|s| s.bg(colors.hover))
+            .child(self.light(&group.id, false, self.check_shown(&group.id)).left_0().right_0())
             .when(has_cursor, |d| d.border_1().border_color(colors.primary))
             .when(has_cursor && self.hub.tree.reveal.get(), |d| d.child(self.reveal()))
             .child(div().size(px(20.0)).flex_none().child(chevron(shown, colors.secondary)))
