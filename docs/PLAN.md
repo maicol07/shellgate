@@ -82,7 +82,7 @@ Shellgate's choices:
 | EFS | Network file systems already mounted on an instance or in a pod are suggested in the path box | AWS does not support EFS on Windows; no automatic mount, no list from `aws efs` |
 | Docker Compose and Swarm | The server's `docker` CLI over SSH: containers grouped by stack, Swarm services, nodes and tasks, logs, restart, scale, update | The shell in a task needs SSH access to its node; services and nodes are visible only from a manager |
 | CLI | `shellgate ls`, `open`, `exec`, `cp`, `tunnel`, `code`, with `--json` | |
-| TUI | `shellgate tui`, with `ratatui`, mouse and keyboard: the same features as the app, files included | Icons are chosen but not shown; no drag and drop |
+| TUI | `shellgate` alone, with `ratatui`, mouse and keyboard: the same features as the app, files included | Icons are chosen but not shown; no drag and drop |
 | MCP | `shellgate mcp` over stdio, with `rmcp`. Off until a connection is enabled; read-only by default; reading file contents, commands and writes ask for confirmation in a Shellgate window; record of the actions; never secrets in the answers | The output of remote servers can contain hostile instructions: that is why the confirmation is not left to the AI agent |
 | SSH agent | Chosen per identity with `IdentityAgent`: Windows OpenSSH, 1Password, Pageant, a custom pipe or socket; bridge to WSL | Shellgate does not keep keys |
 | Repositories | See below | |

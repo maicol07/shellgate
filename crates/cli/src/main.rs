@@ -21,7 +21,7 @@ use shellgate_core::{
     relay_agent, repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
-/// Opens shells on remote and nested systems.
+/// Opens shells on remote and nested systems. Without a command, it starts the interface for this terminal.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -32,7 +32,7 @@ struct Cli {
     #[arg(long, short)]
     workspace: Option<String>,
     #[command(subcommand)]
-    command: Action,
+    command: Option<Action>,
 }
 
 #[derive(Subcommand)]
@@ -251,7 +251,8 @@ enum Action {
         #[arg(long)]
         clear: bool,
     },
-    /// Open the interface in this terminal, for the mouse and the keyboard
+    /// The same as no command
+    #[command(hide = true)]
     Tui,
     /// Serve the connections enabled for AI agents through MCP, on the standard input and output
     Mcp,
@@ -329,30 +330,31 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
-    match cli.command {
+    let command = cli.command.unwrap_or(Action::Tui);
+    match command {
         Action::AgentRelay => return Ok(relay_agent().map(|()| ExitCode::SUCCESS)?),
         Action::WslAgent { distribution, remove } => return wsl_agent(distribution, remove),
         _ => {}
     }
-    if let Action::Workspace { action } = cli.command {
+    if let Action::Workspace { action } = command {
         return workspaces(action).map(|()| ExitCode::SUCCESS);
     }
     let workspace = Workspace::choose(cli.vault, cli.workspace.as_deref())?;
-    if let Action::Sync { prefer } = cli.command {
+    if let Action::Sync { prefer } = command {
         return sync_all(&workspace, prefer);
     }
-    if let Action::Tui = cli.command {
+    if let Action::Tui = command {
         if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-            return Err("this needs a terminal".into());
+            return Err("the interface needs a terminal. For the commands: shellgate --help".into());
         }
         survive_ctrl_c()?;
         return tui::run(workspace).map(|()| ExitCode::SUCCESS);
     }
-    if let Action::Mcp = cli.command {
+    if let Action::Mcp = command {
         return mcp::serve(workspace).map(|()| ExitCode::SUCCESS);
     }
     let mut catalog = Catalog::load(&workspace)?;
-    match cli.command {
+    match command {
         Action::Ls { filter, json } => {
             let filter = filter.unwrap_or_default().to_lowercase();
             let mut items = catalog.items();
