@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AccessibleAction, AnyElement, App, Bounds, Context, Div, FocusHandle, Hsla, IntoElement, KeyDownEvent, Modifiers,
-    MouseButton, ParentElement, PathBuilder, Pixels, Role, SharedString, Styled, Window, canvas, div, point,
-    prelude::*, px,
+    AccessibleAction, AnyElement, App, Bounds, ContentMask, Context, Div, FocusHandle, Hsla, IntoElement, KeyDownEvent,
+    Modifiers, MouseButton, ParentElement, PathBuilder, Pixels, Role, SharedString, Styled, Window, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 use gpui_winui::{Button, CheckBox, ScrollViewHandle};
 use shellgate_core::{Branch, Entrance, Item, Kind};
@@ -25,6 +25,9 @@ use crate::{
 const ROW: f32 = 48.0;
 const INDENT: f32 = 24.0;
 const UNFOLD: Duration = Duration::from_millis(200);
+/// The height of the bar of the selected line.
+const BAR: f32 = 16.0;
+const SLIDE: Duration = Duration::from_millis(350);
 /// Lines further than this from the window are only a space.
 const NEAR: f32 = 400.0;
 
@@ -46,7 +49,31 @@ pub struct Tree {
     lines: Rc<RefCell<Vec<Line>>>,
     /// Where the first line was in the window.
     top: Rc<Cell<f32>>,
+    bar: Rc<RefCell<Option<Bar>>>,
     pub scroll: ScrollViewHandle,
+}
+
+/// The bar of the selected line, which goes from one to the next.
+struct Bar {
+    filter: String,
+    id: String,
+    /// Where it was drawn, from the top of the tree.
+    y: f32,
+    /// Where it comes from, if another line had it.
+    from: Option<f32>,
+    since: Instant,
+}
+
+/// The top and the bottom of the bar: one end leaves first and the other follows.
+fn slide(from: Option<f32>, to: f32, t: f32) -> (f32, f32) {
+    let (top, bottom) = from.map_or((to + BAR / 2.0, to + BAR / 2.0), |y| (y, y + BAR));
+    let (first, last) = (ease_out((t * 2.0).min(1.0)), ease_out((t * 1.5 - 0.5).max(0.0)));
+    let (up, down) = match from {
+        Some(from) if from < to => (last, first),
+        Some(_) => (first, last),
+        None => (first, first),
+    };
+    (top + (to - top) * up, bottom + (to + BAR - bottom) * down)
 }
 
 #[derive(Clone)]
@@ -101,6 +128,7 @@ impl Tree {
             anchor: None,
             lines: Rc::default(),
             top: Rc::default(),
+            bar: Rc::default(),
             scroll: ScrollViewHandle::new(),
         }
     }
@@ -287,10 +315,7 @@ impl Drawing<'_> {
                     .child(div().size(px(24.0)).flex_none().children(arrow))
                     .children(self.content(line, name, kind, count, cx)),
             )
-            .when(is_selected && !is_marked, |d| {
-                let bar = div().absolute().left(px(4.0)).top(px(16.0)).w(px(3.0)).h(px(16.0));
-                d.child(bar.rounded_full().bg(colors.accent))
-            });
+            .when(is_selected && !is_marked, |d| d.child(self.bar(&line.id)));
         if has_cursor && tree.reveal.get() {
             row = row.child(self.reveal());
         }
@@ -348,6 +373,38 @@ impl Drawing<'_> {
         out
     }
 
+    /// Marks the line it is in as selected, coming from the one that was before.
+    fn bar(&self, id: &str) -> impl IntoElement + use<> {
+        let (tree, color, still) = (&self.hub.tree, self.colors.accent, self.still);
+        let (last, top, filter, id) = (tree.bar.clone(), tree.top.clone(), self.filter.clone(), id.to_string());
+        let paint = move |place: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
+            let y = f32::from(place.top()) - top.get();
+            let mut last = last.borrow_mut();
+            let (from, since) = match last.take() {
+                Some(bar) if bar.id == id => (bar.from, bar.since),
+                bar => (bar.filter(|b| b.filter == filter).map(|b| b.y), Instant::now()),
+            };
+            let t = if still { 1.0 } else { since.elapsed().as_secs_f32() / SLIDE.as_secs_f32() }.min(1.0);
+            *last = Some(Bar { filter, id, y, from, since });
+            let (start, end) = slide(from, y, t);
+            let at = |y: f32, height: f32| {
+                let origin = point(place.left(), px(top.get() + y));
+                Bounds { origin, size: size(place.size.width, px(height)) }
+            };
+            // Only on the two lines, not on what is between them.
+            for line in from.into_iter().chain([y]) {
+                let bounds = at(line - (ROW - BAR) / 2.0, ROW);
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    window.paint_quad(fill(at(start, end - start), color).corner_radii(px(1.5)));
+                });
+            }
+            if t < 1.0 {
+                window.request_animation_frame();
+            }
+        };
+        canvas(|_, _, _| {}, paint).absolute().left(px(4.0)).top(px((ROW - BAR) / 2.0)).w(px(3.0)).h(px(BAR))
+    }
+
     /// Scrolls until the line it is in can be seen.
     fn reveal(&self) -> impl IntoElement + use<> {
         let (flag, scroll) = (self.hub.tree.reveal.clone(), self.hub.tree.scroll.scroll_handle().clone());
@@ -401,6 +458,11 @@ impl Hub {
         }
         if drawing.moving {
             window.request_animation_frame();
+        }
+        // With nothing selected, the next bar does not come from the last one.
+        let has_bar = |l: &Line| self.selected.as_ref() == Some(&l.id) && !self.tree.marked.contains(&l.id);
+        if !drawing.lines.iter().any(has_bar) {
+            self.tree.bar.take();
         }
         self.tree.lines.replace(drawing.lines);
         let top = self.tree.top.clone();
@@ -576,6 +638,18 @@ mod tests {
     use shellgate_core::Spot;
 
     use super::*;
+
+    #[test]
+    fn the_bar_stretches_from_a_line_to_the_next() {
+        assert_eq!(slide(Some(0.0), 48.0, 0.0), (0.0, 16.0));
+        assert_eq!(slide(Some(0.0), 48.0, 1.0), (48.0, 64.0));
+        for (from, to) in [(0.0, 48.0), (48.0, 0.0)] {
+            let (top, bottom) = slide(Some(from), to, 0.3);
+            assert!(top >= 0.0 && bottom <= 64.0 && bottom - top > BAR, "{top} {bottom}");
+        }
+        assert_eq!(slide(None, 48.0, 0.0), (56.0, 56.0));
+        assert_eq!(slide(None, 48.0, 1.0), (48.0, 64.0));
+    }
 
     #[test]
     fn a_group_counts_only_its_own_systems() {
