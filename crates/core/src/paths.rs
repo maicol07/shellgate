@@ -9,6 +9,8 @@ pub enum PathsError {
     Missing(&'static str),
     #[error("cannot write {}: {source}", path.display())]
     Write { path: PathBuf, source: std::io::Error },
+    #[error("cannot keep the other users out of {}: {reason}", path.display())]
+    Protect { path: PathBuf, reason: String },
 }
 
 pub fn home() -> Result<PathBuf, PathsError> {
@@ -24,6 +26,24 @@ pub fn data_dir() -> Result<PathBuf, PathsError> {
 pub fn cache_dir() -> Result<PathBuf, PathsError> {
     let base = std::env::var_os("LOCALAPPDATA").ok_or(PathsError::Missing("LOCALAPPDATA"))?;
     Ok(PathBuf::from(base).join("shellgate"))
+}
+
+/// Leaves the folders of Shellgate to this user, SYSTEM and the administrators.
+///
+/// Other programs open `%APPDATA%` to accounts of their own, such as those of a
+/// sandbox. OpenSSH refuses a configuration that they can change, and rightly so.
+#[cfg(windows)]
+pub fn protect() -> Result<(), PathsError> {
+    for path in [data_dir()?, cache_dir()?] {
+        std::fs::create_dir_all(&path).map_err(|source| PathsError::Write { path: path.clone(), source })?;
+        crate::private::protect(&path).map_err(|reason| PathsError::Protect { path, reason })?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn protect() -> Result<(), PathsError> {
+    Ok(())
 }
 
 /// Replaces a file in one step, so that a concurrent reader never sees half of it.

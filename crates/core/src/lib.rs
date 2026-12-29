@@ -18,6 +18,8 @@ mod many;
 mod operate;
 mod password;
 mod paths;
+#[cfg(windows)]
+mod private;
 mod process;
 mod quote;
 mod repo;

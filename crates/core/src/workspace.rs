@@ -98,6 +98,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Result<Self, WorkspaceError> {
+        paths::protect()?;
         let path = file()?;
         match std::fs::read(&path) {
             Ok(text) => {
@@ -159,6 +160,7 @@ fn file() -> Result<PathBuf, PathsError> {
 impl Workspace {
     /// The vault or workspace named by the caller, `SHELLGATE_VAULT`, or the active workspace.
     pub fn choose(vault: Option<PathBuf>, name: Option<&str>) -> Result<Self, WorkspaceError> {
+        paths::protect()?;
         if let Some(name) = name {
             let settings = Settings::load()?;
             let found = settings.workspaces.into_iter().find(|w| w.name.eq_ignore_ascii_case(name));
