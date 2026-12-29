@@ -11,6 +11,7 @@ use crate::{
     paths::{self, PathsError},
     ssh_config,
     sync::remote_url,
+    team::{Mapped, Publication},
 };
 
 /// Name of the workspace that exists without any configuration.
@@ -68,6 +69,8 @@ pub struct Workspace {
     pub passwords: BTreeMap<String, String>,
     /// The systems, as `user@host:port`, that may receive each of those passwords.
     pub password_targets: BTreeMap<String, Vec<String>>,
+    /// What the identities of the teams are on this PC, by id.
+    pub identities: BTreeMap<String, Mapped>,
     /// A vault given on the command line, read-only.
     #[serde(skip)]
     pub only: Option<PathBuf>,
@@ -169,6 +172,13 @@ impl Workspace {
         match vault.or_else(|| std::env::var_os("SHELLGATE_VAULT").map(PathBuf::from)) {
             Some(dir) => Ok(Self { name: dir.to_string_lossy().into_owned(), only: Some(dir), ..Default::default() }),
             None => Ok(Settings::load()?.active().clone()),
+        }
+    }
+
+    /// Uses the identities of who publishes for the ones that the team will see.
+    pub fn map(&mut self, publication: &Publication) {
+        for (id, mapped) in &publication.mapped {
+            self.identities.entry(id.clone()).or_insert_with(|| mapped.clone());
         }
     }
 

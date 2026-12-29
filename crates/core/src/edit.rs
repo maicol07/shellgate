@@ -22,6 +22,10 @@ pub enum EditError {
     Invalid(&'static str),
     #[error("the gateway would lead back to this connection")]
     Loop,
+    #[error("a connection of a team names an identity of the team, not a user")]
+    Personal,
+    #[error("the gateway or the identity is in another vault")]
+    OtherVault,
     #[error("other entries depend on it: {}", .0.join(", "))]
     InUse(Vec<String>),
     #[error("cannot change {file}: {source}")]
@@ -85,26 +89,36 @@ impl Draft {
     }
 }
 
-/// Creates an SSH connection and returns its id.
-pub fn create(vault: &Path, draft: &Draft, now: &str) -> Result<String, EditError> {
+/// Creates an SSH connection.
+pub fn create(vault: &Path, id: &str, draft: &Draft, now: &str) -> Result<(), EditError> {
     let Some(ssh) = &draft.ssh else { return Err(EditError::Malformed("a connection without a host".into())) };
     let _lock = lock(vault)?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let entry = json!({
-        "uuid": id, "name": draft.name, "categoryUuid": draft.category, "breakOutCategoryUuid": null,
-        "color": null, "icon": null, "template": false, "pinToTop": false, "orderIndex": 0, "created": now,
-        "tags": draft.tags,
-    });
+    let entry = entry(id, &draft.name, &draft.category, &draft.tags, now);
     let store = json!({
         "type": "ssh", "gateway": ssh.gateway, "useGatewayWithProxyJump": null, "host": ssh.host, "port": ssh.port,
         "identity": login(&ssh.login), "dontInteractWithSystem": false, "forwardX11": false,
         "disableShellInitTimeout": null, "additionalOptions": null,
     });
-    let dir = vault.join("stores").join(&id);
+    let dir = vault.join("stores").join(id);
     write(&dir.join("store.json"), &store)?;
     write_notes(&dir, &draft.notes)?;
-    write(&dir.join("entry.json"), &entry)?;
-    Ok(id)
+    write(&dir.join("entry.json"), &entry)
+}
+
+/// Writes the store of an entry, and makes the entry if it does not exist.
+pub fn put(vault: &Path, id: &str, name: &str, category: &str, store: &Value, now: &str) -> Result<(), EditError> {
+    let _lock = lock(vault)?;
+    let dir = vault.join("stores").join(id);
+    write(&dir.join("store.json"), store)?;
+    let file = dir.join("entry.json");
+    if file.exists() { Ok(()) } else { write(&file, &entry(id, name, category, &[], now)) }
+}
+
+fn entry(id: &str, name: &str, category: &str, tags: &[String], now: &str) -> Value {
+    json!({
+        "uuid": id, "name": name, "categoryUuid": category, "breakOutCategoryUuid": null, "color": null, "icon": null,
+        "template": false, "pinToTop": false, "orderIndex": 0, "created": now, "tags": tags,
+    })
 }
 
 /// Writes only the fields that differ between the two drafts.

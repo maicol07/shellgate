@@ -12,10 +12,11 @@ use std::{
 use serde_json::{Map, Value};
 
 use crate::{
+    catalog::{now, rfc3339},
     crypto::is_encrypted,
     json,
     paths::{self, PathsError},
-    process, vault,
+    process, team, vault,
 };
 
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -42,6 +43,10 @@ pub enum SyncError {
     UnsupportedVersion(String),
     #[error("{0} was changed on both sides and cannot be merged")]
     Unmergeable(String),
+    #[error("nothing was sent to the team: \"{name}\" contains {what}")]
+    Secret { name: String, what: &'static str },
+    #[error("this repository already contains a vault: add it as it is")]
+    AlreadyAVault,
     #[error(transparent)]
     Paths(#[from] PathsError),
 }
@@ -131,6 +136,37 @@ impl Repo<'_> {
         Ok(())
     }
 
+    /// Refuses to send to a team what must stay on this PC. See [`team::problem`].
+    fn check(&self, files: &str) -> Result<(), SyncError> {
+        for file in files.split('\0').filter(|f| !f.is_empty()) {
+            if let Some(what) = team::problem(self.0, file) {
+                return Err(SyncError::Secret { name: self.name_here(file), what });
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks every version of every file that a push would send, also in the commits made by hand.
+    fn check_outgoing(&self, upstream: &str) -> Result<(), SyncError> {
+        for commit in self.git(&["rev-list", &format!("{upstream}..HEAD")])?.lines() {
+            // Of a merge, only what is in neither side: the rest is in its own commit.
+            let list =
+                ["diff-tree", "-r", "-c", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", commit];
+            for file in self.git(&list)?.split('\0').filter(|f| !f.is_empty()) {
+                let is_deleted = self.git(&["--literal-pathspecs", "ls-tree", "-z", commit, "--", file])?.is_empty();
+                let output = self.run(&["show", &format!("{commit}:{file}")], LOCAL_TIMEOUT)?;
+                if !is_deleted && !output.success() {
+                    return Err(SyncError::Git { step: "show".into(), message: last_lines(&output.stderr) });
+                }
+                let content = (!is_deleted).then_some(&output.stdout[..]);
+                if let Some(what) = team::problem_in(self.0, file, content) {
+                    return Err(SyncError::Secret { name: format!("{file}, commit {}", &commit[..8]), what });
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn json(&self, stage: u8, path: &str) -> Result<Option<Value>, SyncError> {
         let output = self.run(&["show", &format!(":{stage}:{path}")], LOCAL_TIMEOUT)?;
         Ok(output.success().then(|| serde_json::from_slice(&output.stdout).ok()).flatten())
@@ -213,6 +249,15 @@ impl Repo<'_> {
     fn write(&self, path: &str, text: &str) -> Result<(), SyncError> {
         paths::write_atomic(&self.0.join(path), text)?;
         self.git(&["add", "--", path]).map(drop)
+    }
+
+    /// The name of the entry that a file of the folder belongs to.
+    fn name_here(&self, path: &str) -> String {
+        let entry = path.rsplit_once('/').map(|(folder, _)| self.0.join(folder).join("entry.json"));
+        entry
+            .and_then(|e| serde_json::from_slice::<Value>(&std::fs::read(e).ok()?).ok())
+            .and_then(|v| v.get("name")?.as_str().map(String::from))
+            .unwrap_or_else(|| path.into())
     }
 
     fn name_of(&self, path: &str) -> String {
@@ -312,18 +357,46 @@ pub fn clone(remote: &str, dir: &Path) -> Result<(), SyncError> {
     if dir.join(".git").is_dir() {
         return Ok(());
     }
+    download(remote, dir)?;
+    if vault::version(dir).is_none() {
+        discard(dir)?;
+        return Err(SyncError::NotAVault);
+    }
+    Ok(team::remember(dir)?)
+}
+
+/// Makes the vault of a team in a repository that does not have one yet.
+pub fn create_team(name: &str, remote: &str, dir: &Path) -> Result<(), SyncError> {
+    if dir.join(".git").is_dir() {
+        return Err(SyncError::AlreadyAVault);
+    }
+    download(remote, dir)?;
+    let create = || {
+        if vault::version(dir).is_some() {
+            return Err(SyncError::AlreadyAVault);
+        }
+        team::write_new(dir, name, &rfc3339(now()))?;
+        let repo = Repo(dir);
+        repo.commit_local()?;
+        let branch = repo.git(&["symbolic-ref", "--short", "HEAD"])?;
+        let target = format!("HEAD:refs/heads/{}", branch.trim());
+        repo.git_within(&["push", "-q", "origin", &target], NETWORK_TIMEOUT).map(drop)
+    };
+    create().or_else(|error| discard(dir).and(Err(error)))
+}
+
+/// Removes a clone made a moment ago, with nothing of the user in it.
+fn discard(dir: &Path) -> Result<(), SyncError> {
+    Ok(std::fs::remove_dir_all(dir).map_err(|source| PathsError::Write { path: dir.into(), source })?)
+}
+
+fn download(remote: &str, dir: &Path) -> Result<(), SyncError> {
     let parent = dir.parent().unwrap_or(dir);
     std::fs::create_dir_all(parent).map_err(|source| PathsError::Write { path: parent.into(), source })?;
     let target = dir.to_string_lossy();
     // A repository can contain symbolic links to files outside of it.
     let args = ["clone", "-q", "-c", "core.symlinks=false", "--", remote, &target];
-    let cloned = Repo(parent).git_within(&args, NETWORK_TIMEOUT);
-    if cloned.is_ok() && vault::version(dir).is_none() {
-        // The clone is ours and was made a moment ago.
-        std::fs::remove_dir_all(dir).map_err(|source| PathsError::Write { path: dir.into(), source })?;
-        return Err(SyncError::NotAVault);
-    }
-    cloned.map(drop)
+    Repo(parent).git_within(&args, NETWORK_TIMEOUT).map(drop)
 }
 
 /// Ids of the entries that a repository synchronizes; none if it is not one.
@@ -359,11 +432,18 @@ pub fn sync(dir: &Path, choices: &[(Conflict, Side)]) -> Result<Outcome, SyncErr
             {
                 received |= !repo.test(&["diff", "--quiet", "HEAD", &upstream])?;
                 repo.git(&["merge", "-q", "--ff-only", &upstream])?;
+                team::remember(dir)?;
                 return Ok(Outcome::Synced { received, sent: false });
             }
             let version = repo.git(&["show", &format!("{upstream}:vaultversion")])?;
             if !vault::is_writable(&version) {
                 return Err(SyncError::UnsupportedVersion(version.trim().into()));
+            }
+            team::remember(dir)?;
+            if team::is_shared(dir) {
+                // Before the commit: afterwards it would stay in the history.
+                repo.git(&["add", "-A", "--", "."])?;
+                repo.check(&repo.git(&["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD"])?)?;
             }
             repo.commit_local()?;
             if !repo.test(&["merge-base", "--is-ancestor", &upstream, "HEAD"])? {
@@ -372,6 +452,9 @@ pub fn sync(dir: &Path, choices: &[(Conflict, Side)]) -> Result<Outcome, SyncErr
                     return Ok(Outcome::Conflicts(conflicts));
                 }
                 received = true;
+            }
+            if team::is_shared(dir) {
+                repo.check_outgoing(&upstream)?;
             }
         }
         let output = repo.run(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")], NETWORK_TIMEOUT)?;
@@ -388,7 +471,7 @@ pub fn sync(dir: &Path, choices: &[(Conflict, Side)]) -> Result<Outcome, SyncErr
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use serde_json::json;
 
@@ -439,7 +522,7 @@ mod tests {
         Lab { _root: root, a, b }
     }
 
-    fn identify(dir: &Path) {
+    pub fn identify(dir: &Path) {
         for (key, value) in [("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
             Repo(dir).git(&["config", key, value]).unwrap();
         }

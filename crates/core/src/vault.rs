@@ -12,6 +12,7 @@ use crate::{
     paths::PathsError,
     repo::{self, Repository},
     store::Store,
+    team::{Team, TeamError},
     tunnel,
     workspace::Source,
 };
@@ -32,6 +33,8 @@ pub enum VaultError {
     Key(#[from] KeyError),
     #[error(transparent)]
     Paths(#[from] PathsError),
+    #[error("{}: {source}", path.display())]
+    Team { path: PathBuf, source: TeamError },
 }
 
 /// The XPipe version that wrote the vault.
@@ -52,6 +55,8 @@ pub struct Vault {
     pub writable: bool,
     /// See [`Source::own`].
     pub own: bool,
+    /// Present for the vaults shared with [`crate::team`].
+    pub team: Option<Team>,
     pub dir: PathBuf,
     pub entries: HashMap<String, Entry>,
     pub categories: HashMap<String, Category>,
@@ -112,10 +117,12 @@ impl Vault {
         if major(&version).is_none_or(|v| v < OLDEST_VERSION) {
             return Err(VaultError::TooOld(version.trim().to_string()));
         }
-        let key = VaultKey::load(&dir.join("vaultkey"))?;
+        let team = Team::of(dir).map_err(|source| VaultError::Team { path: dir.clone(), source })?;
+        let key = if team.is_some() { VaultKey::NONE } else { VaultKey::load(&dir.join("vaultkey"))? };
         let mut vault = Vault {
             writable: *writable && is_writable(&version),
-            own: *own,
+            own: *own && team.is_none(),
+            team,
             dir: dir.clone(),
             entries: HashMap::new(),
             categories: HashMap::new(),
@@ -155,6 +162,10 @@ impl Entry {
 fn children(dir: &Path) -> Result<Vec<(String, PathBuf)>, VaultError> {
     let error = |source| VaultError::Read { path: dir.to_path_buf(), source };
     let mut out = Vec::new();
+    // Git does not keep the folder of a vault without entries.
+    if !dir.exists() {
+        return Ok(out);
+    }
     for child in std::fs::read_dir(dir).map_err(error)? {
         let path = child.map_err(error)?.path();
         // The ids of XPipe. They end up in commands, so nothing else is accepted.

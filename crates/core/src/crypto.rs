@@ -26,7 +26,8 @@ pub enum KeyError {
     Malformed,
 }
 
-pub struct VaultKey(Aes256Gcm);
+/// `None` opens only what is not encrypted.
+pub struct VaultKey(Option<Aes256Gcm>);
 
 #[derive(Deserialize)]
 struct Encrypted {
@@ -41,6 +42,8 @@ struct Secret {
 }
 
 impl VaultKey {
+    pub const NONE: Self = Self(None);
+
     pub fn load(file: &Path) -> Result<Self, KeyError> {
         let text = std::fs::read_to_string(file)?;
         let mut lines = text.lines();
@@ -51,13 +54,13 @@ impl VaultKey {
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into(id.as_bytes(), &salt, &mut key)
             .map_err(|_| KeyError::Malformed)?;
-        Ok(Self(Aes256Gcm::new_from_slice(&key).expect("the key is 32 bytes")))
+        Ok(Self(Some(Aes256Gcm::new_from_slice(&key).expect("the key is 32 bytes"))))
     }
 
     fn decrypt(&self, value: &str) -> Option<Vec<u8>> {
         let bytes = decode(value)?;
         let (iv, data) = bytes.split_at_checked(IV_LEN)?;
-        self.0.decrypt(&Nonce::try_from(iv).ok()?, data).ok()
+        self.0.as_ref()?.decrypt(&Nonce::try_from(iv).ok()?, data).ok()
     }
 
     /// Returns plain values as they are and decrypts encrypted ones. `None`
@@ -95,7 +98,7 @@ pub mod tests {
             let encrypt = |data: &[u8]| {
                 let iv = [7u8; IV_LEN];
                 let mut out = iv.to_vec();
-                out.extend(self.0.encrypt(&Nonce::from(iv), data).unwrap());
+                out.extend(self.0.as_ref().unwrap().encrypt(&Nonce::from(iv), data).unwrap());
                 BASE64.encode(out)
             };
             let principal = "be815152-05d2-4094-84d3-f0eea9200d5f";

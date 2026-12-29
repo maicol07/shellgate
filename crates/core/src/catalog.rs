@@ -19,6 +19,7 @@ use crate::{
     ssh_config::{self, Host},
     store::{Identity, Login, Store},
     sync,
+    team::{self, Mapped},
     tree::Spot,
     vault::{Category, Entry, Vault, VaultError},
     workspace::Workspace,
@@ -185,6 +186,29 @@ pub enum ResolveError {
     NoShell,
     #[error("it is a bucket: it has files, but no shell")]
     OnlyFiles,
+    #[error("the team asks for the identity \"{0}\": choose what it is on this PC")]
+    Unmapped(String),
+}
+
+/// How a connection logs in.
+struct Access<'a> {
+    /// What the settings of this PC call it.
+    id: &'a str,
+    user: Option<&'a str>,
+    /// The entry with the key, and the key.
+    key: Option<(&'a str, &'a Value)>,
+    password: Option<&'a Value>,
+}
+
+impl<'a> Access<'a> {
+    fn new(id: &'a str, login: &'a Login) -> Self {
+        Self {
+            id,
+            user: login.username.as_deref().filter(|u| !u.is_empty()),
+            key: login.ssh_identity.as_ref().filter(|i| !i.is_null()).map(|i| (id, i)),
+            password: login.password.as_ref(),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -226,7 +250,7 @@ impl Catalog {
         let mut vaults: Vec<Vault> = Vec::new();
         for source in workspace.sources()? {
             let mut vault = Vault::load(&source)?;
-            if !source.writable && !vaults.is_empty() {
+            if !source.writable && vaults.iter().any(|v| v.team.is_none()) {
                 // What XPipe synchronizes comes from the clones, deletions included.
                 let synced = sync::tracked_entries(&source.dir);
                 vault.keep(|id| !synced.contains(id));
@@ -247,16 +271,28 @@ impl Catalog {
 
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
-        Self::new(Workspace::default(), Vec::new(), "", HashMap::new(), HashMap::new())
+        Self::of(Workspace::default(), Vec::new())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(workspace: Workspace, vaults: Vec<Vault>) -> Self {
+        Self::new(workspace, vaults, "", HashMap::new(), HashMap::new())
     }
 
     fn new(
         workspace: Workspace,
-        vaults: Vec<Vault>,
+        mut vaults: Vec<Vault>,
         user_config: &str,
         recent: HashMap<String, u64>,
         live: HashMap<String, Snapshot>,
     ) -> Self {
+        // Of two vaults that say to be the same team, only the first one gets the identities.
+        let mut teams = HashSet::new();
+        for team in vaults.iter_mut().filter_map(|v| v.team.as_mut()) {
+            if !teams.insert(team.id) {
+                team.identities.clear();
+            }
+        }
         let config_hosts = ssh_config::host_names(user_config);
         let mut catalog = Self {
             workspace,
@@ -724,7 +760,7 @@ impl Catalog {
     /// identities of another one.
     pub(crate) fn refer(&self, from: &str, id: &str) -> Result<&Entry, ResolveError> {
         match (self.vault_of(from), self.vault_of(id)) {
-            (Some(a), Some(b)) if std::ptr::eq(a, b) || (a.own && b.own) => self.entry(id),
+            (Some(a), Some(b)) if reaches(a, b) => self.entry(id),
             (_, None) => Err(ResolveError::MissingReference),
             _ => Err(ResolveError::OtherVault),
         }
@@ -767,8 +803,8 @@ impl Catalog {
                 if !route.hops.is_empty() {
                     return Err(ResolveError::UnsupportedOption("WSL on a remote system"));
                 }
-                let user = self.login(id, identity.as_ref())?.and_then(|(_, l)| l.username.clone());
-                let user = user.map(|u| checked("user name", &u, ssh_config::is_user)).transpose()?;
+                let user = self.login(id, identity.as_ref())?.and_then(|l| l.user);
+                let user = user.map(|u| checked("user name", u, ssh_config::is_user)).transpose()?;
                 route.hops.push(Hop::Wsl { distribution: safe("distribution name", distribution)?, user });
                 Ok(route)
             }
@@ -796,12 +832,14 @@ impl Catalog {
         }
     }
 
-    /// The login of the entry `id`, and the id that local settings use for it.
-    fn login<'a>(
-        &'a self,
-        id: &'a str,
-        identity: Option<&'a Identity>,
-    ) -> Result<Option<(&'a str, &'a Login)>, ResolveError> {
+    /// The login of the entry `id`.
+    fn login<'a>(&'a self, id: &'a str, identity: Option<&'a Identity>) -> Result<Option<Access<'a>>, ResolveError> {
+        let team = self.vault_of(id).and_then(|v| v.team.as_ref());
+        if let (Some(team), Some(Identity::Ref { r#ref })) = (team, identity)
+            && team.identities.contains_key(r#ref)
+        {
+            return self.mapped(r#ref).map(Some).ok_or_else(|| ResolveError::Unmapped(team.shown(r#ref)));
+        }
         let (id, store) = match identity {
             None => return Ok(None),
             Some(Identity::Ref { r#ref }) => (r#ref.as_str(), &self.refer(id, r#ref)?.store),
@@ -809,8 +847,31 @@ impl Catalog {
             Some(Identity::Other) => return Err(ResolveError::UnsupportedOption("identity type")),
         };
         match store {
-            Store::LocalIdentity(login) | Store::SyncedIdentity(login) => Ok(Some((id, login))),
+            // It would be a key or a password chosen by someone else.
+            Store::LocalIdentity(login) | Store::SyncedIdentity(login)
+                if team.is_some() && team::is_personal(login) =>
+            {
+                Err(ResolveError::UnsupportedOption("a login written in the vault of a team"))
+            }
+            Store::LocalIdentity(login) | Store::SyncedIdentity(login) => Ok(Some(Access::new(id, login))),
             _ => Err(ResolveError::UnsupportedOption("identity type")),
+        }
+    }
+
+    /// What an identity of a team is on this PC. The password of a personal
+    /// identity is never used for the systems of a team.
+    fn mapped<'a>(&'a self, id: &'a str) -> Option<Access<'a>> {
+        match self.workspace.identities.get(id)? {
+            Mapped::User(user) => Some(Access { id, user: Some(user), key: None, password: None }),
+            Mapped::Identity(own) => {
+                self.vault_of(own).filter(|v| v.team.is_none())?;
+                let identity = match &self.entry(own).ok()?.store {
+                    Store::LocalIdentity(login) | Store::SyncedIdentity(login) => Access::new(own, login),
+                    Store::Ssh { identity, .. } => self.login(own, identity.as_ref()).ok()??,
+                    _ => return None,
+                };
+                Some(Access { id, password: None, ..identity })
+            }
         }
     }
 
@@ -851,17 +912,19 @@ impl Catalog {
         };
         let login = self.login(id, identity.as_ref())?;
         let user = login
-            .and_then(|(_, l)| l.username.as_deref())
-            .filter(|u| !u.is_empty())
+            .as_ref()
+            .and_then(|l| l.user)
             // `ssh` would use the name of the Windows user, which no image has.
             .or_else(|| place.as_ref().map(|_| instance.and_then(|i| i.user.as_deref()).unwrap_or("ec2-user")))
             .map(|u| checked("user name", u, ssh_config::is_user))
             .transpose()?;
-        let key = login.map(|(id, l)| self.key(id, l)).transpose()?.unwrap_or_default();
+        let key = login.as_ref().and_then(|l| l.key);
+        let agents = [login.as_ref().map(|l| l.id), key.map(|(id, _)| id)];
+        let key = key.map(|(id, strategy)| self.key(id, strategy)).transpose()?.unwrap_or_default();
         let settings = &self.workspace;
         let host = checked("host name", host, ssh_config::is_host)?;
         let target = target(user.as_deref(), &host, *port);
-        let agent = login.and_then(|(id, _)| settings.agents.get(id)).or(settings.agent.as_ref());
+        let agent = agents.into_iter().flatten().find_map(|id| settings.agents.get(id)).or(settings.agent.as_ref());
         Ok(Host {
             alias: self.aliases[id].clone(),
             host,
@@ -870,16 +933,15 @@ impl Catalog {
             identity_file: key.file,
             passphrase: key.passphrase,
             agent: agent.map(|a| checked("agent pipe", a, ssh_config::is_pipe)).transpose()?,
-            password: login.and_then(|(id, l)| self.password(id, l, &target)),
+            password: login.and_then(|l| self.password(&l, &target)),
             jump,
         })
     }
 
-    /// What `ssh` needs to know about the key of a login.
-    fn key(&self, id: &str, login: &Login) -> Result<Key, ResolveError> {
-        let Some(strategy) = login.ssh_identity.clone().filter(|i| !i.is_null()) else { return Ok(Key::default()) };
+    /// What `ssh` needs to know about the key of the entry `id`.
+    fn key(&self, id: &str, strategy: &Value) -> Result<Key, ResolveError> {
         let vault = self.vault_of(id).ok_or(ResolveError::MissingReference)?;
-        let strategy = vault.key.open(strategy).ok_or(ResolveError::MissingReference)?;
+        let strategy = vault.key.open(strategy.clone()).ok_or(ResolveError::MissingReference)?;
         let text = |name: &str| strategy.get(name).and_then(Value::as_str);
         match text("type") {
             Some("none" | "passwordManagerAgent" | "otherExternal") => Ok(Key::default()),
@@ -912,7 +974,7 @@ impl Catalog {
     ///
     /// Otherwise whoever can write to the vault could point a connection to a
     /// server of their own and receive the password.
-    fn password(&self, id: &str, login: &Login, target: &str) -> Option<Password> {
+    fn password(&self, &Access { id, password, .. }: &Access, target: &str) -> Option<Password> {
         let settings = &self.workspace;
         if settings.passwords.contains_key(id)
             && !settings.password_targets.get(id).is_some_and(|t| t.iter().any(|t| t == target))
@@ -920,7 +982,7 @@ impl Catalog {
             return None;
         }
         let local = settings.passwords.get(id).and_then(|s| Password::from_setting(s, id));
-        local.or_else(|| Password::from_strategy(&self.vault_of(id)?.key.open(login.password.clone()?)?))
+        local.or_else(|| Password::from_strategy(&self.vault_of(id)?.key.open(password?.clone())?))
     }
 
     /// The systems, as `user@host:port`, that would receive the password of an identity.
@@ -932,8 +994,8 @@ impl Catalog {
                 else {
                     return None;
                 };
-                let (used, _) = self.login(id, login.as_ref()).ok()??;
-                let host = (used == identity).then(|| self.ssh_host(id, 0).ok())??;
+                let used = self.login(id, login.as_ref()).ok()??;
+                let host = (used.id == identity).then(|| self.ssh_host(id, 0).ok())??;
                 Some(target(host.user.as_deref(), &host.host, host.port))
             })
             .collect();
@@ -960,27 +1022,65 @@ impl Catalog {
         chain
     }
 
-    /// The identities that connections can use, by name.
+    /// The identities of the user and of the teams, by name.
     pub fn identities(&self) -> Vec<Named> {
-        self.named(|e| matches!(e.store, Store::LocalIdentity(_) | Store::SyncedIdentity(_)))
+        let teams = self.team_identities().into_iter().map(|(named, _)| named);
+        sorted(self.named(|_| true, is_identity).chain(teams))
     }
 
-    /// The SSH connections that can be a gateway, by name.
+    /// The identities and the connections with a login that an identity of a team can be.
+    pub fn personal_logins(&self) -> Vec<Named> {
+        let has_login = |e: &Entry| match &e.store {
+            Store::Ssh { identity: Some(Identity::InPlace { identity_store }), .. } => {
+                matches!(&**identity_store, Store::LocalIdentity(l) | Store::SyncedIdentity(l) if team::is_personal(l))
+            }
+            _ => is_identity(e),
+        };
+        sorted(self.named(|v| v.team.is_none(), has_login))
+    }
+
+    /// The identities that a connection can use, or a new one without `id`.
+    pub fn identities_for(&self, id: Option<&str>) -> Vec<Named> {
+        let Some(vault) = self.target(id) else { return Vec::new() };
+        match &vault.team {
+            Some(team) => sorted(team.identities.iter().map(|(id, name)| Named { id: id.clone(), name: name.clone() })),
+            None => sorted(self.named(|v| reaches(vault, v), is_identity)),
+        }
+    }
+
+    /// The SSH connections, by name.
     pub fn gateways(&self) -> Vec<Named> {
-        self.named(|e| matches!(e.store, Store::Ssh { .. }))
+        sorted(self.named(|_| true, |e| matches!(e.store, Store::Ssh { .. })))
     }
 
-    fn named(&self, keep: fn(&Entry) -> bool) -> Vec<Named> {
-        let named = self.entries().filter(|(_, e)| keep(e));
-        let mut out: Vec<Named> = named.map(|(id, e)| Named { id: id.clone(), name: e.name.clone() }).collect();
-        out.sort_by_cached_key(|n| (n.name.to_lowercase(), n.id.clone()));
-        out
+    /// Those that can be the gateway of a connection, or of a new one without `id`.
+    pub fn gateways_for(&self, id: Option<&str>) -> Vec<Named> {
+        let Some(vault) = self.target(id) else { return Vec::new() };
+        sorted(self.named(|v| reaches(vault, v), |e| matches!(e.store, Store::Ssh { .. })))
     }
 
-    /// Where new connections go: the default category if it is synchronized,
-    /// or the one with most SSH connections.
+    fn named(&self, from: impl Fn(&Vault) -> bool, keep: fn(&Entry) -> bool) -> impl Iterator<Item = Named> {
+        let entries = self.vaults.iter().filter(move |v| from(v)).flat_map(|v| &v.entries);
+        entries.filter(move |(_, e)| keep(e)).map(|(id, e)| Named { id: id.clone(), name: e.name.clone() })
+    }
+
+    /// The vault of a connection, or the one for a new connection. That one is
+    /// the vault of a team only for who has no other: to share is a choice.
+    fn target(&self, id: Option<&str>) -> Option<&Vault> {
+        match id {
+            Some(id) => self.vault_of(id),
+            None if self.vaults.iter().all(|v| v.team.is_some()) => self.vaults.iter().find(|v| v.writable),
+            None => self.vaults.iter().find(|v| v.writable && v.team.is_none()),
+        }
+    }
+
+    /// Where new connections go.
     pub fn new_category(&self) -> Option<String> {
-        let vault = self.vaults.iter().find(|v| v.writable)?;
+        self.category_of(self.target(None)?)
+    }
+
+    /// The default category if it is synchronized, or the one with most SSH connections.
+    pub(crate) fn category_of(&self, vault: &Vault) -> Option<String> {
         if vault.categories.contains_key(DEFAULT_CATEGORY) {
             return Some(DEFAULT_CATEGORY.into());
         }
@@ -988,7 +1088,8 @@ impl Catalog {
         for entry in vault.entries.values().filter(|e| matches!(e.store, Store::Ssh { .. })) {
             *used.entry(&entry.category).or_default() += 1;
         }
-        used.into_iter().max_by_key(|(_, count)| *count).map(|(id, _)| id.clone())
+        let first = || vault.categories.keys().min().filter(|_| vault.team.is_some());
+        used.into_iter().max_by_key(|(_, count)| *count).map(|(id, _)| id).or_else(first).cloned()
     }
 
     /// The fields of an entry that can be changed, if any.
@@ -1008,7 +1109,7 @@ impl Catalog {
                 Some(Identity::Ref { r#ref }) => LoginDraft::Identity(r#ref.clone()),
                 _ => {
                     let login = self.login(id, identity.as_ref()).ok().flatten();
-                    LoginDraft::User(login.and_then(|(_, l)| l.username.clone()).unwrap_or_default())
+                    LoginDraft::User(login.and_then(|l| l.user).unwrap_or_default().into())
                 }
             },
         });
@@ -1032,16 +1133,23 @@ impl Catalog {
         {
             return Err(EditError::Loop);
         }
-        match id {
-            Some(id) => {
-                let old = self.draft(id).ok_or(EditError::ReadOnly)?;
-                let vault = self.vault_of(id).ok_or(EditError::ReadOnly)?;
-                edit::update(&vault.dir, id, &old, draft)?;
-                Ok(id.into())
+        let vault = self.target(id).ok_or(EditError::ReadOnly)?;
+        let old = id.map(|id| self.draft(id).ok_or(EditError::ReadOnly)).transpose()?;
+        let before = old.as_ref().and_then(|d| d.ssh.as_ref());
+        let is_elsewhere = |id: &str| self.vault_of(id).is_some_and(|v| !reaches(vault, v));
+        if let Some(ssh) = draft.ssh.as_ref().filter(|s| before != Some(s)) {
+            match &ssh.login {
+                LoginDraft::User(user) if vault.team.is_some() && !user.is_empty() => return Err(EditError::Personal),
+                LoginDraft::Identity(identity) if is_elsewhere(identity) => return Err(EditError::OtherVault),
+                _ if gateway.is_some_and(is_elsewhere) => return Err(EditError::OtherVault),
+                _ => {}
             }
-            None => {
-                let vault = self.vaults.iter().find(|v| v.writable).ok_or(EditError::ReadOnly)?;
-                edit::create(&vault.dir, draft, &rfc3339(now()))
+        }
+        match (id, old) {
+            (Some(id), Some(old)) => edit::update(&vault.dir, id, &old, draft).map(|()| id.into()),
+            _ => {
+                let id = uuid::Uuid::new_v4().to_string();
+                edit::create(&vault.dir, &id, draft, &rfc3339(now())).map(|()| id)
             }
         }
     }
@@ -1067,13 +1175,14 @@ impl Catalog {
         self.entries().any(|(_, e)| refers_to(&e.raw, id))
     }
 
-    /// Two entries with the same destination are duplicates.
+    /// Two entries with the same destination are duplicates, unless one is the copy for a team.
     pub(crate) fn destination(&self, id: &str) -> Option<String> {
         let entry = self.entry(id).ok()?;
         if let Store::Ssh { gateway, .. } = &entry.store {
             let host = self.ssh_host(id, 0).ok()?;
             let target = target(host.user.as_deref(), &host.host, host.port);
-            return Some(format!("{target} through {}", gateway.as_deref().unwrap_or_default()));
+            let team = self.team_of(id).unwrap_or_default();
+            return Some(format!("{target} through {} {team}", gateway.as_deref().unwrap_or_default()));
         }
         // Only what opens the same thing in the same way.
         self.route(id).ok().map(|_| entry.raw.to_string())
@@ -1333,7 +1442,7 @@ impl Catalog {
         let detail = match &entry.store {
             Store::Ssh { host, port, identity, .. } => {
                 let login = self.login(id, identity.as_ref()).ok().flatten();
-                let user = login.and_then(|(_, l)| l.username.clone()).filter(|u| !u.is_empty());
+                let user = login.and_then(|l| l.user);
                 let port = port.filter(|p| *p != 22).map(|p| format!(":{p}")).unwrap_or_default();
                 format!("{}{host}{port}", user.map(|u| format!("{u}@")).unwrap_or_default())
             }
@@ -1525,6 +1634,21 @@ fn is_plain_id(id: &str) -> bool {
     id.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
 }
 
+fn is_identity(entry: &Entry) -> bool {
+    matches!(entry.store, Store::LocalIdentity(_) | Store::SyncedIdentity(_))
+}
+
+fn sorted(named: impl Iterator<Item = Named>) -> Vec<Named> {
+    let mut named: Vec<Named> = named.collect();
+    named.sort_by_cached_key(|n| (n.name.to_lowercase(), n.id.clone()));
+    named
+}
+
+/// Whether the entries of `from` can refer to those of `to`.
+fn reaches(from: &Vault, to: &Vault) -> bool {
+    std::ptr::eq(from, to) || (from.own && to.own)
+}
+
 fn refers_to(value: &Value, id: &str) -> bool {
     match value {
         Value::String(s) => s == id,
@@ -1552,7 +1676,7 @@ pub fn now() -> u64 {
 }
 
 /// The form of the times in the vault.
-fn rfc3339(seconds: u64) -> String {
+pub fn rfc3339(seconds: u64) -> String {
     Timestamp::from_second(seconds as i64).unwrap_or_default().to_string()
 }
 

@@ -27,6 +27,7 @@ mod script;
 mod ssh_config;
 mod store;
 mod sync;
+mod team;
 mod terminal;
 mod tree;
 mod tunnel;
@@ -57,7 +58,8 @@ pub use repo::{
     link_folder, origins,
 };
 pub use script::{Entrance, Script, visible};
-pub use sync::{Conflict, Outcome, Side, SyncError, clone, remote_url, sync};
+pub use sync::{Conflict, Outcome, Side, SyncError, clone, create_team, remote_url, sync};
+pub use team::{Mapped, Part, Publication, TeamError};
 pub use terminal::{TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal};
 pub use tree::{Branch, Spot, tree};
 pub use tunnel::{Port, Tunnel, TunnelError, declared_ports, page, web_page};

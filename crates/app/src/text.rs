@@ -3,7 +3,7 @@
 use gpui::SharedString;
 use shellgate_core::{
     Action, AskError, BridgeError, Difference, EditError, Failure, FilesError, IconError, Kind, LiveError, Reason,
-    RepoError, ResolveError, SyncError, TunnelError,
+    RepoError, ResolveError, SyncError, TeamError, TunnelError,
 };
 
 pub fn kind(kind: Kind) -> SharedString {
@@ -41,6 +41,9 @@ pub fn blocked(error: &ResolveError) -> SharedString {
         ResolveError::Stopped => tr!("It is not running."),
         ResolveError::NoNode(node) => tr!("It runs on node %{node}, which no SSH connection reaches.", node = node),
         ResolveError::NoShell => tr!("This is a set of containers: open one of them."),
+        ResolveError::Unmapped(name) => {
+            tr!("The team asks for the identity “%{name}”: choose what it is on this PC.", name = name)
+        }
         ResolveError::OnlyFiles => tr!("It is a bucket: it has files, but no shell."),
         ResolveError::OtherVault => tr!("It depends on a connection of another vault."),
         ResolveError::Unsafe(field) => {
@@ -108,8 +111,24 @@ pub fn sync_error(error: &SyncError) -> SharedString {
             tr!("The vault has format %{version}, which this version cannot write.", version = version)
         }
         SyncError::Unmergeable(file) => tr!("Changed on both sides and impossible to merge: %{file}.", file = file),
+        SyncError::Secret { name, what } => {
+            tr!("Nothing was sent to the team: “%{name}” contains %{what}.", name = name, what = tr!(*what))
+        }
+        SyncError::AlreadyAVault => tr!("This repository already contains a vault: add it as a vault."),
         SyncError::Git { step, message } => format!("git {step}: {message}").into(),
         SyncError::Start(_) | SyncError::Lock(_) | SyncError::Paths(_) => error.to_string().into(),
+    }
+}
+
+pub fn team_error(error: &TeamError) -> SharedString {
+    match error {
+        TeamError::NotShareable => tr!("Only SSH connections can be shared with a team."),
+        TeamError::AlreadyShared => tr!("It is already in the vault of a team."),
+        TeamError::Gateway => tr!("Its gateway is not an SSH connection of the vault."),
+        TeamError::Secret(what) => tr!("It contains %{what}.", what = tr!(*what)),
+        TeamError::Resolve(error) => blocked(error),
+        TeamError::Edit(error) => edit_error(error),
+        TeamError::Marker => error.to_string().into(),
     }
 }
 
@@ -128,6 +147,8 @@ pub fn edit_error(error: &EditError) -> SharedString {
             tr!("%{field}: empty, or with characters that are not allowed.", field = field)
         }
         EditError::Loop => tr!("The chosen gateway would lead back to this connection."),
+        EditError::Personal => tr!("A connection of a team names an identity of the team, not a user."),
+        EditError::OtherVault => tr!("The gateway or the identity is in another vault."),
         EditError::InUse(names) => tr!("Other entries use it: %{names}.", names = names.join(", ")),
         EditError::File { .. } | EditError::Malformed(_) | EditError::Paths(_) => error.to_string().into(),
     }
