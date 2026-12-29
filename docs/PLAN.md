@@ -122,7 +122,8 @@ Windows 11's Fluent language, with its own layout, icons and gate-shaped path.
 | Content and cards | Semi-transparent layers over Mica | Normal colours |
 | Fallback | Solid tint | Older Windows, or the user's choice |
 
-- Controls: `TitleBar` with `AutoSuggestBox`, `NavigationView` (nested items, compact mode, Settings at the bottom), `Expander` for groups, `InfoBar` for errors, `RadioButtons` and `ToggleSwitch` in the settings. The gate-shaped path is the only component entirely ours.
+- Layout: the navigation has only pages. The connections are arranged by place (`tree` in the core, shared with the TUI): category of the vault, server or cluster or AWS account, stack, container. The kinds are filters above the list, which keep the places around what they show. The details have the main actions first, then sections that close; the settings are split into pages.
+- Controls: `TitleBar` with `AutoSuggestBox`, `NavigationView` (compact mode, Settings at the bottom), `Expander` for categories and sections, `TreeView` for the systems, `ToggleButton` for the filters, `InfoBar` for errors, `RadioButtons` and `ToggleSwitch` in the settings. The gate-shaped path is the only component entirely ours.
 - Fallback: `fluent-gpui-components` (0BSD), not published on crates.io.
 - Motion (`motion.rs`): pages and side pane enter in 250 ms and leave in 167 ms, decelerating; the wheel glides, touchpads are left alone.
 - `App::reduce_motion` follows the Windows setting; theme and accent colour too.

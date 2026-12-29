@@ -92,51 +92,58 @@ impl Hub {
                 .into_any_element(),
             _ => self.terminal_button(&item, cx).into_any_element(),
         };
-        let scripts = self.scripts_button(&item, cx);
-        let environment = self.environment_button(&item, cx);
-        pane = pane.child(div().flex().flex_wrap().gap(px(8.0)).child(open).children(environment).children(scripts));
-        let command = format!("shellgate exec {}", item.id);
-        let notes = item.notes.as_ref().and_then(|n| field(tr!("Notes"), n, colors));
-        pane = pane
-            .children(field(text::detail(item.kind), &item.detail, colors))
-            .children(field(tr!("Tags"), &item.tags.join(", "), colors))
-            .children(field(tr!("Last used"), &used(&item), colors))
-            .children(notes);
-        pane = pane.children(self.project_section(&item, colors, cx));
-        pane = pane.children(self.ports_section(&item, colors, cx));
-        if !item.actions.is_empty() {
-            pane = pane.child(self.action_buttons(&item, cx));
-        }
-        let log = item.logs.then(|| {
-            let item = item.clone();
-            let show = cx.listener(move |hub, _, _, cx| hub.show_log(&item, cx));
-            div().flex_none().child(Button::new("log").stretch(true).content(tr!("Live log")).on_click(show))
-        });
         let files = item.files.then(|| {
             let item = item.clone();
             let browse = cx.listener(move |hub, _, _, cx| hub.show_files_of(&item, cx));
-            div().flex_none().child(Button::new("files").stretch(true).content(tr!("Browse files")).on_click(browse))
+            Button::new("files").content(tr!("Files")).on_click(browse)
         });
-        let icon = self.icon_section(&item, colors, cx);
+        let log = item.logs.then(|| {
+            let item = item.clone();
+            let show = cx.listener(move |hub, _, _, cx| hub.show_log(&item, cx));
+            Button::new("log").content(tr!("Live log")).on_click(show)
+        });
+        let main = div().flex().flex_wrap().gap(px(8.0)).child(open).children(files).children(log);
+        pane = pane.child(main.children(self.environment_button(&item, cx)).children(self.scripts_button(&item, cx)));
+        if !item.actions.is_empty() {
+            pane = pane.child(self.action_buttons(&item, cx));
+        }
+        let column = || div().w_full().flex().flex_col().gap(px(12.0));
+        let project = self.project_section(&item, colors, cx);
+        let project = project.map(|p| self.fold("details/project", tr!("Project"), true, p, cx));
+        let ports = self.ports_section(&item, colors, cx);
+        let ports = ports.map(|p| self.fold("details/ports", tr!("Ports"), true, p, cx));
+        let facts: Vec<gpui::Div> = [
+            field(text::detail(item.kind), &item.detail, colors),
+            field(tr!("Tags"), &item.tags.join(", "), colors),
+            field(tr!("Last used"), &used(&item), colors),
+            item.notes.as_ref().and_then(|n| field(tr!("Notes"), n, colors)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let facts = (!facts.is_empty())
+            .then(|| self.fold("details/facts", tr!("Information"), true, column().children(facts), cx));
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
         let diagnose = Button::new("diagnose")
             .stretch(true)
             .disabled(blocked || running)
             .content(tr!("Check the path"))
             .on_click(cx.listener(|hub, _, _, cx| hub.diagnose(cx)));
+        let command = format!("shellgate exec {}", item.id);
         let copy = Button::new("copy")
             .stretch(true)
             .disabled(blocked)
             .content(tr!("Copy command"))
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
         // A stretched button also fills its parent's height, so each one gets its own.
-        pane.children(files)
-            .children(log)
+        let more = column()
             .child(div().flex_none().child(diagnose))
             .child(div().flex_none().child(copy))
-            .children(icon)
-            .child(self.agents_section(&item, cx))
-            .into_any_element()
+            .children(self.icon_section(&item, colors, cx))
+            .child(self.agents_section(&item, cx));
+        let more = self.fold("details/tools", tr!("Tools"), false, more, cx);
+        let folds = div().flex().flex_col().gap(px(4.0));
+        pane.child(folds.children(facts).children(project).children(ports).child(more)).into_any_element()
     }
 
     fn diagnose(&mut self, cx: &mut Context<Self>) {

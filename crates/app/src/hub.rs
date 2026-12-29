@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
@@ -11,16 +12,16 @@ use gpui::{
     Styled, WeakEntity, Window, div, prelude::*, px, relative,
 };
 use gpui_winui::{
-    AutoSuggestBox, Button, Expander, FontIcon, InfoBar, InfoBarSeverity, KeyboardAccelerator, ListView,
+    AutoSuggestBox, Button, Expander, FontIcon, HorizontalAlignment, InfoBar, InfoBarSeverity, KeyboardAccelerator,
     NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, ProgressRing, ScrollViewer, TitleBar,
-    TitleBarContentAlignment, active_theme,
+    TitleBarContentAlignment, ToggleButton, TreeView, TreeViewNode, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::{Color, keys},
 };
 use shellgate_core::{
-    Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, distributions, ides,
-    open_in_terminal, remote_url, sync,
+    Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, distributions,
+    ides, open_in_terminal, remote_url, sync, tree,
 };
 
 use crate::{
@@ -36,19 +37,24 @@ use crate::{
     motion::{Pane, Wheel, clip, enter},
     ports::Ports,
     project::ProjectView,
-    settings::NewVault,
+    settings::{NewVault, Section},
     text,
 };
 
 const KINDS: [Kind; 8] =
     [Kind::Server, Kind::Container, Kind::Service, Kind::Kubernetes, Kind::Aws, Kind::Shell, Kind::Local, Kind::Other];
-const ALL: &str = "all";
+const LIST: &str = "list";
 const SETTINGS: &str = "settings";
 const FILES: &str = "files";
 const CLEANUP: &str = "cleanup";
 const MANY: &str = "many";
 const ROW_HEIGHT: f32 = 48.0;
+/// What a tree puts around its lines, and before those of each level.
+const TREE_MARGIN: f32 = 60.0;
+const TREE_INDENT: f32 = 16.0;
 const RECENT: usize = 3;
+/// With more connections than these, a filter alone does not unfold them all.
+const FEW: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -78,6 +84,8 @@ pub struct Hub {
     pub error: Option<SharedString>,
     section: Option<Kind>,
     page: Page,
+    /// The open section of the settings.
+    pub configuring: Option<Section>,
     pub new_vault: NewVault,
     pub form: Option<Form>,
     pub diagnosis: Option<Diagnosis>,
@@ -109,18 +117,16 @@ pub struct Hub {
     pub agents: Agents,
     pub browser: Browser,
     query: SharedString,
-    /// Groups whose state differs from the default of their kind.
-    toggled: HashSet<(Kind, String)>,
+    /// The categories that the user closed, by id.
+    closed: HashSet<String>,
+    /// The sections of the details that are not as they start.
+    folded: HashSet<&'static str>,
+    /// The width of the lists. A tree would make its lines only as wide as their content.
+    list_width: Rc<Cell<f32>>,
     pub selected: Option<String>,
     pane_open: bool,
     pub pane: Pane,
     wheel: Wheel,
-}
-
-struct Group {
-    kind: Kind,
-    name: String,
-    items: Rc<Vec<Item>>,
 }
 
 impl Hub {
@@ -140,6 +146,7 @@ impl Hub {
             error,
             section: None,
             page: Page::List,
+            configuring: None,
             new_vault: NewVault::default(),
             form: None,
             diagnosis: None,
@@ -163,7 +170,9 @@ impl Hub {
             agents: Agents::default(),
             browser: Browser::default(),
             query: "".into(),
-            toggled: HashSet::new(),
+            closed: HashSet::new(),
+            folded: HashSet::new(),
+            list_width: Rc::default(),
             selected: None,
             pane_open: true,
             pane: Pane::default(),
@@ -332,33 +341,14 @@ impl Hub {
         }
     }
 
-    fn visible(&self) -> impl Iterator<Item = &Item> {
-        let query = self.query.to_lowercase();
-        self.items.iter().filter(move |i| {
-            self.section.is_none_or(|s| s == i.kind)
-                && [&i.name, &i.group, &i.detail]
-                    .into_iter()
-                    .chain(&i.tags)
-                    .chain(&i.notes)
-                    .any(|t| t.to_lowercase().contains(&query))
-        })
-    }
-
-    fn groups(&self) -> Vec<Group> {
-        let items: Vec<&Item> = self.visible().collect();
-        items
-            .chunk_by(|a, b| a.kind == b.kind && a.group == b.group)
-            .map(|chunk| Group {
-                kind: chunk[0].kind,
-                name: chunk[0].group.clone(),
-                items: Rc::new(chunk.iter().map(|i| (*i).clone()).collect()),
-            })
-            .collect()
-    }
-
-    fn is_expanded(&self, group: &Group, count: usize) -> bool {
-        let default = !self.query.is_empty() || count == 1 || matches!(group.kind, Kind::Server | Kind::Local);
-        default != self.toggled.contains(&(group.kind, group.name.clone()))
+    /// Whether the search and the filter want a connection.
+    fn is_wanted(&self, item: &Item, query: &str) -> bool {
+        self.section.is_none_or(|s| s == item.kind)
+            && [&item.name, &item.group, &item.detail]
+                .into_iter()
+                .chain(&item.tags)
+                .chain(&item.notes)
+                .any(|t| t.to_lowercase().contains(query))
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -389,7 +379,7 @@ impl Hub {
                             let text = text.clone();
                             search.update(cx, |hub, cx| {
                                 hub.query = text;
-                                hub.toggled.clear();
+                                hub.closed.clear();
                                 cx.notify();
                             })
                         }),
@@ -398,17 +388,11 @@ impl Hub {
     }
 
     fn navigation(&self, content: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut menu = vec![
-            NavigationViewItem::new(ALL, tr!("All")).icon(glyphs::HOME),
+        let menu = [
+            NavigationViewItem::new(LIST, tr!("Connections")).icon(glyphs::HOME),
             NavigationViewItem::new(FILES, tr!("Files")).icon(glyphs::FOLDER),
             NavigationViewItem::new(MANY, tr!("Several systems")).icon(glyphs::BULLETED_LIST),
         ];
-        menu.extend(
-            KINDS
-                .into_iter()
-                .filter(|k| self.items.iter().any(|i| i.kind == *k))
-                .map(|kind| NavigationViewItem::new(format!("{kind:?}"), text::kind(kind)).icon(glyph(kind))),
-        );
         let (select, pane) = (cx.entity(), cx.entity());
         NavigationView::new("navigation")
             .back_button_visible(NavigationViewBackButtonVisible::Collapsed)
@@ -429,16 +413,14 @@ impl Hub {
                 NavigationViewItem::new(SETTINGS, tr!("Settings")).icon(glyphs::SETTINGS),
             ])
             .selected(Some(match self.page {
-                Page::Settings => SETTINGS.to_string(),
-                Page::Cleanup => CLEANUP.to_string(),
-                Page::Files => FILES.to_string(),
-                Page::Many => MANY.to_string(),
-                Page::List => self.section.map_or(ALL.to_string(), |k| format!("{k:?}")),
+                Page::Settings => SETTINGS,
+                Page::Cleanup => CLEANUP,
+                Page::Files => FILES,
+                Page::Many => MANY,
+                Page::List => LIST,
             }))
             .on_selection_changed(move |event, _, cx| {
-                let kind = KINDS.into_iter().find(|k| format!("{k:?}") == event.selected_key.as_ref());
                 select.update(cx, |hub, cx| {
-                    hub.section = kind;
                     hub.page = match event.selected_key.as_ref() {
                         SETTINGS => Page::Settings,
                         CLEANUP => Page::Cleanup,
@@ -446,7 +428,7 @@ impl Hub {
                         MANY => Page::Many,
                         _ => Page::List,
                     };
-                    hub.log = None;
+                    (hub.log, hub.configuring) = (None, None);
                     if hub.page == Page::Cleanup {
                         hub.search_stale(cx);
                     }
@@ -454,7 +436,6 @@ impl Hub {
                         hub.show_files(cx);
                     }
                     hub.select(None, cx);
-                    hub.toggled.clear();
                     cx.notify();
                 })
             })
@@ -462,10 +443,9 @@ impl Hub {
     }
 
     fn list(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let groups = self.groups();
-        let count = groups.len();
+        let query = self.query.to_lowercase();
+        let branches = tree(&self.items, |i| self.is_wanted(i, &query));
         let recent = self.recent();
-        let title = self.section.map_or(tr!("Connections"), text::kind);
         let has_vaults = !self.settings.active().vaults.is_empty();
         let mut actions = div().flex().items_center().gap(px(4.0));
         if self.syncing {
@@ -506,7 +486,7 @@ impl Hub {
                 hub.sync(cx);
             },
         )));
-        let mut page = page(title, Some(actions));
+        let mut page = page(tr!("Connections"), Some(actions));
         // The form shows its own errors.
         if self.form.is_none() {
             page = page.children(self.error_bar(cx));
@@ -528,17 +508,42 @@ impl Hub {
                 .child(div().flex().justify_center().p(px(48.0)).child(ProgressRing::new("loading")))
                 .into_any_element();
         }
-        page = page.children(self.open_tunnels(colors, cx));
+        page = page.children(self.open_tunnels(colors, cx)).child(self.filters(cx));
         if !recent.is_empty() {
             let cards = recent.into_iter().enumerate().map(|(i, item)| self.recent_card(i, item, colors, cx));
             page = page
                 .child(div().text_color(colors.secondary).child(tr!("Recent")))
                 .child(div().flex().gap(px(8.0)).pb(px(12.0)).children(cards));
         }
-        if groups.is_empty() && self.error.is_none() {
+        if branches.is_empty() && self.error.is_none() {
             page = page.child(div().text_color(colors.secondary).child(tr!("No connection matches the search.")));
         }
-        page.children(groups.into_iter().map(|g| self.group(g, count, colors, cx))).into_any_element()
+        let found = branches.iter().map(|b| b.count).sum::<usize>();
+        let is_open = !query.is_empty() || (self.section.is_some() && found <= FEW);
+        page.children(branches.into_iter().map(|b| self.category(b, is_open, colors, cx))).into_any_element()
+    }
+
+    /// The kinds of connection there are, to show one at a time.
+    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let filter = |kind: Option<Kind>, label: String| {
+            let id = SharedString::from(format!("filter/{kind:?}"));
+            let hub = cx.entity();
+            ToggleButton::new(id).checked(self.section == kind).content(SharedString::from(label)).on_change(
+                move |_, _, cx| {
+                    hub.update(cx, |hub, cx| {
+                        // A second click on a filter removes it.
+                        hub.section = kind.filter(|_| hub.section != kind);
+                        hub.closed.clear();
+                        cx.notify();
+                    })
+                },
+            )
+        };
+        let kinds = KINDS.into_iter().filter_map(|kind| {
+            let count = self.items.iter().filter(|i| i.kind == kind).count();
+            (count > 0).then(|| filter(Some(kind), format!("{}  {count}", text::kind(kind))))
+        });
+        div().flex().flex_wrap().gap(px(6.0)).pb(px(8.0)).child(filter(None, tr!("All").into())).children(kinds)
     }
 
     pub fn error_bar(&self, cx: &mut Context<Self>) -> Option<InfoBar> {
@@ -591,73 +596,136 @@ impl Hub {
         )
     }
 
-    fn group(&self, group: Group, count: usize, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let expanded = self.is_expanded(&group, count);
-        let id = SharedString::from(format!("{:?}/{}", group.kind, group.name));
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .child(FontIcon::new(glyph(group.kind)).font_size(16.0))
-            .child(if group.name.is_empty() { tr!("No group") } else { group.name.clone().into() })
-            .child(div().text_size(px(12.0)).text_color(colors.secondary).child(group.items.len().to_string()));
-        let key = (group.kind, group.name.clone());
-        let hub = cx.entity();
-        let mut expander = Expander::new(id.clone())
-            .accessibility_label(group.name.clone())
+    /// A category of the vault, with what is in it. `is_open` is for the systems.
+    fn category(
+        &self,
+        branch: Branch,
+        is_open: bool,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = branch.spot.id;
+        let name = if branch.spot.name.is_empty() { tr!("No group") } else { branch.spot.name.into() };
+        let expanded = !self.closed.contains(&id);
+        let header = div().flex().items_center().gap(px(12.0)).child(name.clone()).child(small(branch.count, colors));
+        let (hub, key) = (cx.entity(), id.clone());
+        let mut expander = Expander::new(SharedString::from(id.clone()))
+            .accessibility_label(name.clone())
             .header(header.into_any_element())
             .padding(Default::default())
             .expanded(expanded)
             .w_full()
-            .on_expanded_change(move |_, _, cx| {
-                let key = key.clone();
+            .on_expanded_change(move |on, _, cx| {
                 hub.update(cx, |hub, cx| {
-                    if !hub.toggled.remove(&key) {
-                        hub.toggled.insert(key);
-                    }
+                    match on {
+                        true => hub.closed.remove(&key),
+                        false => hub.closed.insert(key.clone()),
+                    };
                     cx.notify();
                 })
             });
         if expanded {
-            expander = expander.content(self.rows(id, group.items, colors, cx).into_any_element());
+            // The tree remembers what the user opens, for each filter.
+            let tree_id = format!("{id}/{:?}/{}", self.section, self.query.is_empty());
+            let nodes = branch.children.into_iter().map(|b| self.node(b, 0, is_open, colors, cx)).collect::<Vec<_>>();
+            expander = expander.content(self.systems(tree_id, name, nodes, cx).into_any_element());
         }
         expander
     }
 
-    fn rows(
+    fn node(
         &self,
-        id: SharedString,
-        items: Rc<Vec<Item>>,
+        branch: Branch,
+        depth: usize,
+        is_open: bool,
         colors: Colors,
         cx: &mut Context<Self>,
+    ) -> TreeViewNode {
+        let list = self.list_width.clone();
+        let width = move || px((list.get() - TREE_MARGIN - TREE_INDENT * depth as f32).max(0.0));
+        let Branch { spot, item, count, children } = branch;
+        let node = TreeViewNode::new(spot.id, spot.name.clone()).expanded(is_open);
+        let node = match item.cloned() {
+            Some(item) => {
+                let (hub, icons) = (cx.entity(), self.icons.clone());
+                node.content(move |_, _| {
+                    let line = row(&item, count, &icons, colors, hub.clone());
+                    div().w(width()).child(line).into_any_element()
+                })
+            }
+            None => node.content(move |_, _| {
+                let icon = spot.kind.map(|k| FontIcon::new(glyph(k)).font_size(16.0));
+                let line = div().h(px(ROW_HEIGHT)).flex().items_center().gap(px(12.0)).children(icon);
+                line.child(spot.name.clone()).child(small(count, colors)).into_any_element()
+            }),
+        };
+        node.children(children.into_iter().map(|b| self.node(b, depth + 1, is_open, colors, cx)))
+    }
+
+    fn systems(
+        &self,
+        id: String,
+        label: SharedString,
+        nodes: Vec<TreeViewNode>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let selected = items.iter().position(|i| Some(&i.id) == self.selected.as_ref());
-        let (rows, labels, chosen) = (items.clone(), items.clone(), items.clone());
-        let (row_hub, hub) = (cx.entity(), cx.entity());
-        let icons = self.icons.clone();
-        let enter = selected.map(|i| items[i].clone());
-        let list = ListView::new(SharedString::from(format!("{id}/rows")), items.len(), move |index, _, _| {
-            row(index, &rows[index], &icons, colors, row_hub.clone())
-        })
-        .selected(selected)
-        .item_label(move |index| labels[index].name.clone().into())
-        .on_selection_changed(move |event, _, cx| {
-            let id = event.selected.first().map(|i| chosen[*i].id.clone());
-            hub.update(cx, |hub, cx| {
-                hub.select(id, cx);
-                cx.notify();
-            })
-        })
-        .w_full()
-        .h(px(ROW_HEIGHT * items.len() as f32 + 8.0));
+        let hub = cx.entity();
+        let systems = TreeView::new(SharedString::from(id), nodes)
+            .accessibility_label(label)
+            .selected(self.selected.iter().map(|id| id.clone().into()))
+            .on_selection_changed(move |keys, _, cx| {
+                let id = keys.first().map(|k| k.to_string());
+                hub.update(cx, |hub, cx| {
+                    hub.select(id, cx);
+                    cx.notify();
+                })
+            });
+        let selected = self.items.iter().find(|i| Some(&i.id) == self.selected.as_ref()).cloned();
+        let width = self.list_width.clone();
+        let measure = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut App| {
+            let new = f32::from(bounds.size.width);
+            if width.replace(new) != new {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        };
         div()
+            .relative()
             .w_full()
+            .py(px(4.0))
+            .child(gpui::canvas(measure, |_, _, _, _| {}).absolute().top_0().left_0().w_full().h_0())
             .on_key_down(cx.listener(move |hub, event: &gpui::KeyDownEvent, _, cx| {
-                if let Some(item) = enter.as_ref().filter(|_| event.keystroke.key == "enter") {
+                if let Some(item) = selected.as_ref().filter(|_| event.keystroke.key == "enter") {
                     hub.open(item, &Entrance::default(), cx);
                 }
             }))
-            .child(list)
+            .child(systems)
+    }
+
+    /// A part of the details that can be closed.
+    pub fn fold(
+        &self,
+        id: &'static str,
+        title: SharedString,
+        starts_open: bool,
+        content: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Expander {
+        let expanded = starts_open != self.folded.contains(id);
+        let hub = cx.entity();
+        let expander = Expander::new(id)
+            .header(title)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .expanded(expanded)
+            .w_full()
+            .on_expanded_change(move |_, _, cx| {
+                hub.update(cx, |hub, cx| {
+                    if !hub.folded.remove(id) {
+                        hub.folded.insert(id);
+                    }
+                    cx.notify();
+                })
+            });
+        if expanded { expander.content(content.into_any_element()) } else { expander }
     }
 }
 
@@ -668,7 +736,7 @@ impl Render for Hub {
             |id: &'static str, page: AnyElement| ScrollViewer::new(id).size_full().child(page).into_any_element();
         let page = match (&self.log, self.page) {
             (Some(log), _) => log.render(colors, cx),
-            (None, Page::Settings) => scroll("settings", self.settings_page(colors, cx).into_any_element()),
+            (None, Page::Settings) => scroll("settings", self.settings_page(colors, cx)),
             (None, Page::Cleanup) => scroll("cleanup", self.cleanup_page(colors, cx).into_any_element()),
             (None, Page::Files) => self.files_page(colors, window, cx),
             (None, Page::Many) => self.many_page(colors, cx),
@@ -676,7 +744,7 @@ impl Render for Hub {
         };
         let shown = match (&self.log, self.page) {
             (Some(_), _) => "log".to_string(),
-            (None, Page::List) => format!("list/{:?}", self.section),
+            (None, Page::Settings) => format!("settings/{:?}", self.configuring),
             (None, page) => format!("{page:?}"),
         };
         // Logs have long lines.
@@ -732,9 +800,14 @@ impl Colors {
     }
 }
 
+fn small(count: usize, colors: Colors) -> gpui::Div {
+    div().text_size(px(12.0)).text_color(colors.secondary).child(count.to_string())
+}
+
+/// `count` is that of the connections below it.
 fn row(
-    index: usize,
     item: &Item,
+    count: usize,
     icons: &HashMap<String, Arc<Image>>,
     colors: Colors,
     hub: gpui::Entity<Hub>,
@@ -751,6 +824,8 @@ fn row(
         .child(picture(icons, item, 16.0))
         .child(two_lines(item.name.clone(), detail, colors))
         .child(div().flex_1())
+        // The state of a stack already says how many.
+        .children((count > 0 && item.state.is_none()).then(|| small(count, colors)))
         .children(live::state(item, colors))
         .children(item.production.then(|| production(colors)))
         .children(item.tags.iter().map(|t| div().text_size(px(12.0)).text_color(colors.secondary).child(t.clone())))
@@ -761,7 +836,7 @@ fn row(
         });
     if item.blocked.is_none() {
         row = row.child(
-            Button::new(("terminal", index))
+            Button::new(SharedString::from(format!("terminal/{}", item.id)))
                 .subtle()
                 .tab_stop(false)
                 .accessibility_label(tr!("Open a terminal on %{name}", name = item.name))

@@ -228,7 +228,7 @@ impl Hub {
         let button =
             |id: &'static str, label: SharedString| Button::new(id).stretch(true).disabled(view.busy).content(label);
         let row = |button: Button| div().flex_none().child(button);
-        let mut section = div().flex().flex_col().gap(px(8.0)).child(small(tr!("Project")));
+        let mut section = div().flex().flex_col().gap(px(8.0));
         // Only these can say where they come from.
         let is_container = has_origins(item);
         if let Some(repository) = &view.repository {

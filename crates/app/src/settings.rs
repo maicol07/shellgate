@@ -3,20 +3,69 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div,
+    prelude::*, px,
 };
-use gpui_winui::{Button, ComboBox, SystemBackdrop, TextBox, ToggleSwitch, WinUiRoot};
+use gpui_winui::{
+    Button, ComboBox, FontIcon, SystemBackdrop, TextBox, ToggleSwitch, WinUiRoot,
+    icons::{Glyph, glyphs},
+};
 use shellgate_core::{
     Language, Settings, Workspace, bridge_agent, clone, editors, remote_url, running_agents, unbridge_agent, xpipe_dir,
 };
 
 use crate::{
-    hub::{Colors, Hub, page, two_lines},
+    hub::{Colors, Hub, icon_button, page, two_lines},
     text,
 };
 
 /// Each language in its own words, so that everyone finds theirs.
 const LANGUAGES: [(Language, &str); 2] = [(Language::English, "English"), (Language::Italian, "Italiano")];
+
+/// A page of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Workspaces,
+    Ssh,
+    Projects,
+    Agents,
+    Appearance,
+}
+
+const SECTIONS: [Section; 5] =
+    [Section::Workspaces, Section::Ssh, Section::Projects, Section::Agents, Section::Appearance];
+
+impl Section {
+    fn title(self) -> SharedString {
+        match self {
+            Self::Workspaces => tr!("Workspaces and vaults"),
+            Self::Ssh => tr!("SSH agent"),
+            Self::Projects => tr!("Files and projects"),
+            Self::Agents => tr!("AI agents"),
+            Self::Appearance => tr!("Appearance"),
+        }
+    }
+
+    fn detail(self) -> SharedString {
+        match self {
+            Self::Workspaces => tr!("The active workspace, and new vaults"),
+            Self::Ssh => tr!("Who keeps the keys, for each identity and in WSL"),
+            Self::Projects => tr!("The editor, and where new clones go"),
+            Self::Agents => tr!("How to connect them, and what they did"),
+            Self::Appearance => tr!("Language and window tint"),
+        }
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Self::Workspaces => glyphs::LIBRARY,
+            Self::Ssh => glyphs::PERMISSIONS,
+            Self::Projects => glyphs::FOLDER,
+            Self::Agents => glyphs::ROBOT,
+            Self::Appearance => glyphs::PERSONALIZE,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct NewVault {
@@ -37,7 +86,53 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn settings_page(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn settings_page(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        let show = |section: Option<Section>| {
+            let hub = entity.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                hub.update(cx, |hub, cx| {
+                    hub.configuring = section;
+                    cx.notify();
+                })
+            }
+        };
+        let Some(section) = self.configuring else {
+            let rows = SECTIONS.map(|section| {
+                let label = two_lines(section.title(), section.detail(), colors).flex_1();
+                let content = div().w_full().flex().items_center().gap(px(16.0)).p(px(8.0));
+                let content = content
+                    .child(FontIcon::new(section.glyph()).font_size(20.0))
+                    .child(label)
+                    .child(FontIcon::new(glyphs::CHEVRON_RIGHT).font_size(12.0));
+                let id = SharedString::from(format!("settings/{section:?}"));
+                let button = Button::new(id).stretch(true).accessibility_label(section.title());
+                div().flex_none().child(button.content(content.into_any_element()).on_click(show(Some(section))))
+            });
+            return page(tr!("Settings"), None).children(self.error_bar(cx)).children(rows).into_any_element();
+        };
+        let cards = match section {
+            Section::Workspaces => self.workspace_settings(colors, cx),
+            Section::Ssh => self.ssh_settings(colors, cx),
+            Section::Projects => self.project_settings(colors, cx),
+            Section::Agents => self.agents_settings(colors),
+            Section::Appearance => self.appearance_settings(colors, cx),
+        };
+        let back = icon_button("settings-back", glyphs::BACK, tr!("Back to the settings")).on_click(show(None));
+        let title = div().flex().items_center().gap(px(8.0)).pb(px(8.0)).child(back);
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .p(px(24.0))
+            .child(title.child(div().text_size(px(28.0)).child(section.title())))
+            .children(self.error_bar(cx))
+            .children(cards)
+            .into_any_element()
+    }
+
+    fn workspace_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let active = self.settings.active();
         let names: Vec<String> = self.settings.workspaces.iter().map(|w| w.name.clone()).collect();
         let hub = cx.entity();
@@ -60,6 +155,11 @@ impl Hub {
             true => tr!("Read-only, from the XPipe vault on this PC"),
             false => self.remotes.iter().map(|r| without_login(r)).collect::<Vec<_>>().join(", ").into(),
         };
+        vec![card(two_lines(tr!("Active workspace"), vaults, colors), workspaces, colors), self.new_vault(colors, cx)]
+    }
+
+    fn ssh_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<gpui::Div> {
+        let active = self.settings.active();
         let agents = Rc::new(running_agents());
         let agent =
             agent_box("agent", tr!("OpenSSH default"), &agents, active.agent.as_ref(), cx, |workspace, agent| {
@@ -78,6 +178,14 @@ impl Hub {
             card(two_lines(identity.name, tr!("SSH agent of the identity"), colors), choose, colors)
         });
         let identities: Vec<gpui::Div> = identities.collect();
+        let mut cards =
+            vec![card(two_lines(tr!("Agent of the workspace"), agents_found(&agents), colors), agent, colors)];
+        cards.extend(identities);
+        cards.extend(self.bridges(colors, cx));
+        cards
+    }
+
+    fn appearance_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let hub = cx.entity();
         let mica = ToggleSwitch::new("mica")
             .is_on(self.settings.mica_alt)
@@ -100,6 +208,14 @@ impl Hub {
                 rust_i18n::set_locale(locale(language));
                 hub.update(cx, |hub, cx| hub.configure(|s| s.language = language, cx))
             });
+        let detail = tr!("Some messages of other programs stay in English");
+        vec![
+            card(two_lines(tr!("Language"), detail, colors), languages, colors),
+            card(two_lines("Mica Alt", tr!("Stronger window tint"), colors), mica, colors),
+        ]
+    }
+
+    fn project_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let known: Vec<&str> = editors().into_iter().map(|(name, _)| name).collect();
         let chosen = known.iter().position(|n| Some(*n) == self.settings.editor.as_deref()).unwrap_or(0);
         let hub = cx.entity();
@@ -124,32 +240,11 @@ impl Hub {
                 let Some(system) = index.and_then(|i| systems.get(i)).cloned() else { return };
                 hub.update(cx, |hub, cx| hub.configure(|s| s.distribution = system, cx))
             });
-        page(tr!("Settings"), None)
-            .children(self.error_bar(cx))
-            .child(section(tr!("Workspace")))
-            .child(card(two_lines(tr!("Active workspace"), vaults, colors), workspaces, colors))
-            .child(self.new_vault(colors, cx))
-            .child(section(tr!("SSH agent")))
-            .child(card(two_lines(tr!("Agent of the workspace"), agents_found(&agents), colors), agent, colors))
-            .children(identities)
-            .children(self.bridges(colors, cx))
-            .child(section(tr!("AI agents")))
-            .children(self.agents_settings(colors))
-            .child(section(tr!("Files")))
-            .child(card(two_lines(tr!("Editor"), tr!("For the files of other systems"), colors), editor, colors))
-            .child(section(tr!("Projects")))
-            .child(card(
-                two_lines(tr!("New clones"), tr!("For the projects without a choice of their own"), colors),
-                projects,
-                colors,
-            ))
-            .child(section(tr!("Appearance")))
-            .child(card(
-                two_lines(tr!("Language"), tr!("Some messages of other programs stay in English"), colors),
-                languages,
-                colors,
-            ))
-            .child(card(two_lines("Mica Alt", tr!("Stronger window tint"), colors), mica, colors))
+        let detail = tr!("For the projects without a choice of their own");
+        vec![
+            card(two_lines(tr!("Editor"), tr!("For the files of other systems"), colors), editor, colors),
+            card(two_lines(tr!("New clones"), detail, colors), projects, colors),
+        ]
     }
 
     /// A switch for each WSL distribution that can use the agent of Windows.
@@ -198,7 +293,7 @@ impl Hub {
         cx.notify();
     }
 
-    fn new_vault(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn new_vault(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
         let new = &self.new_vault;
         let edit = |id: &'static str, value: &str, cx: &mut Context<Self>, set: fn(&mut NewVault, String)| {
             let hub = cx.entity();
@@ -356,10 +451,6 @@ fn agent_box(
             let agent = index.checked_sub(1).and_then(|i| agents.get(i)).cloned();
             hub.update(cx, |hub, cx| hub.configure(|s| set(s.active_mut(), agent), cx))
         })
-}
-
-fn section(title: SharedString) -> impl IntoElement {
-    div().pt(px(16.0)).pb(px(4.0)).child(title)
 }
 
 pub fn card(label: gpui::Div, control: impl IntoElement, colors: Colors) -> gpui::Div {

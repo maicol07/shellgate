@@ -220,7 +220,7 @@ impl Hub {
             };
             rows.insert(port.number, source);
         }
-        let mut section = div().flex().flex_col().gap(px(8.0)).child(small(tr!("Ports")));
+        let mut section = div().flex().flex_col().gap(px(8.0));
         for (port, (source, is_saved)) in rows {
             let open = state.tunnels.iter().find(|t| t.id == item.id && t.port == port);
             let status = open.map_or(source, |t| format!("localhost:{}", t.tunnel.local).into());
