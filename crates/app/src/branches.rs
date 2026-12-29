@@ -12,7 +12,9 @@ use gpui::{
     Hsla, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Role,
     SharedString, Styled, Window, canvas, div, fill, point, prelude::*, px, size,
 };
-use gpui_winui::{Button, CheckBox, ScrollViewHandle};
+use gpui_winui::{
+    Button, CheckBox, Expander, HorizontalAlignment, ScrollViewHandle, theme::Thickness, visual_state::KeySpline,
+};
 use shellgate_core::{Branch, Entrance, Item, Kind};
 
 use crate::{
@@ -24,6 +26,11 @@ use crate::{
 
 const ROW: f32 = 48.0;
 const INDENT: f32 = 24.0;
+/// The height of the header of an `Expander`.
+const HEADER: f32 = 48.0;
+/// How an `Expander` slides its content, from `expander.rs` of the library.
+const EXPAND: (Duration, KeySpline) = (Duration::from_millis(333), KeySpline { p1: (0.0, 0.0), p2: (0.0, 1.0) });
+const COLLAPSE: (Duration, KeySpline) = (Duration::from_millis(167), KeySpline { p1: (1.0, 1.0), p2: (0.0, 1.0) });
 const UNFOLD: Duration = Duration::from_millis(200);
 /// The height of the bar of the selected line.
 const BAR: f32 = 16.0;
@@ -39,8 +46,8 @@ pub struct Tree {
     reveal: Rc<Cell<bool>>,
     /// What the user opened and closed, by filter and id.
     changed: HashMap<String, bool>,
-    /// What is opening or closing.
-    moving: HashMap<String, Instant>,
+    /// What is opening or closing, since the first picture of it.
+    moving: HashMap<String, Cell<Option<Instant>>>,
     /// The connections the user chose, to do the same thing to all of them.
     pub marked: BTreeSet<String>,
     /// Where a range of marks starts.
@@ -149,7 +156,7 @@ impl Tree {
     }
 
     fn set(&mut self, key: String, open: bool) {
-        self.moving.insert(key.clone(), Instant::now());
+        self.moving.insert(key.clone(), Cell::default());
         self.changed.insert(key, open);
     }
 
@@ -191,14 +198,24 @@ struct Drawing<'a> {
 impl Drawing<'_> {
     /// Whether it is open, and how much of it is shown.
     fn fold(&mut self, id: &str, is_open: bool) -> (String, bool, f32) {
+        let (key, open, t) = self.progress(id, is_open, |_| UNFOLD);
+        let shown = ease_out(t);
+        (key, open, if open { shown } else { 1.0 - shown })
+    }
+
+    /// Whether it is open, and how far it is in opening or closing.
+    fn progress(&mut self, id: &str, is_open: bool, time: impl Fn(bool) -> Duration) -> (String, bool, f32) {
         let key = format!("{}{id}", self.filter);
         let tree = &self.hub.tree;
         let open = tree.changed.get(&key).copied().unwrap_or(is_open);
         let since = tree.moving.get(&key).filter(|_| !self.still);
-        let t = since.map_or(1.0, |s| s.elapsed().as_secs_f32() / UNFOLD.as_secs_f32()).min(1.0);
+        let t = since.map_or(1.0, |since| {
+            let start = since.get().unwrap_or_else(Instant::now);
+            since.set(Some(start));
+            start.elapsed().as_secs_f32() / time(open).as_secs_f32()
+        });
         self.moving |= t < 1.0;
-        let shown = ease_out(t);
-        (key, open, if open { shown } else { 1.0 - shown })
+        (key, open, t.min(1.0))
     }
 
     fn is_near(&self) -> bool {
@@ -531,7 +548,7 @@ impl Hub {
             .aria_label(tr!("Connections"))
             .track_focus(&self.tree.focus)
             .tab_index(0)
-            .on_key_down(cx.listener(|hub, event: &KeyDownEvent, _, cx| hub.press(event, cx)))
+            .on_key_down(cx.listener(|hub, event: &KeyDownEvent, window, cx| hub.press(event, window, cx)))
             .child(canvas(measure, |_, _, _, _| {}).absolute().top_0().left_0().size_0())
             .child(out)
             .into_any_element()
@@ -557,7 +574,16 @@ impl Hub {
         cx.notify();
     }
 
-    fn press(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn press(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The header of a category has a focus of its own, and opens by itself.
+        if !self.tree.focus.is_focused(window) {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                return;
+            }
+            if matches!(event.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end") {
+                window.focus(&self.tree.focus, cx);
+            }
+        }
         let lines = self.tree.lines.borrow().clone();
         let at = self.tree.cursor.as_ref().and_then(|id| lines.iter().position(|l| l.id == *id));
         let line = at.map(|at| lines[at].clone());
@@ -620,49 +646,70 @@ impl Hub {
 impl Drawing<'_> {
     fn group(&mut self, group: Group, cx: &mut Context<Hub>) -> Div {
         let colors = self.colors;
-        let frame = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .py(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(colors.stroke)
-            .bg(colors.card);
         if group.name.is_empty() {
             let (below, _) = self.below(group.systems, &group.id, 0, 1.0, cx);
-            return frame.children(below);
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .py(px(4.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(colors.stroke)
+                .bg(colors.card)
+                .children(below);
         }
-        let (key, open, shown) = self.fold(&group.id, true);
+        let slide = |open: bool| if open { EXPAND } else { COLLAPSE };
+        let (key, open, t) = self.progress(&group.id, true, |open| slide(open).0);
+        let is_moving = t < 1.0;
+        let id = SharedString::from(key.clone());
         let line = Line { id: group.id.clone(), fold: Some((key, open)), parent: None, item: None };
         let has_cursor = self.cursor_shown && self.hub.tree.cursor.as_ref() == Some(&line.id);
-        let clicked = line.clone();
         let header = div()
-            .id(SharedString::from(group.id.clone()))
-            .role(Role::TreeItem)
-            .aria_label(group.name.clone())
-            .aria_expanded(open)
-            .relative()
-            .h(px(40.0))
-            .mx(px(4.0))
-            .px(px(8.0))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .rounded(px(4.0))
-            .child(self.light(&group.id, false, self.check_shown(&group.id)).left_0().right_0())
-            .when(has_cursor, |d| d.border_1().border_color(colors.primary))
-            .when(has_cursor && self.hub.tree.reveal.get(), |d| d.child(self.reveal()))
-            .child(div().size(px(20.0)).flex_none().child(chevron(shown, colors.secondary)))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(group.name))
-            .child(div().text_size(px(12.0)).text_color(colors.secondary).child(group.count.to_string()))
-            .on_click(cx.listener(move |hub, event: &gpui::ClickEvent, window, cx| {
-                hub.click(&clicked, event.click_count(), event.modifiers(), window, cx);
-            }));
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(group.name.clone()))
+            .child(div().text_size(px(12.0)).text_color(colors.secondary).child(group.count.to_string()));
+        let (hub, clicked) = (cx.entity(), line.clone());
+        let mut expander = Expander::new(id)
+            .header(header.into_any_element())
+            .accessibility_label(group.name)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .padding(Thickness::new(0.0, 4.0, 0.0, 4.0))
+            .expanded(open)
+            .w_full()
+            .on_expanded_change(move |_, window, cx| {
+                hub.update(cx, |hub, cx| hub.click(&clicked, 1, Modifiers::default(), window, cx));
+            });
         self.lines.push(line);
-        self.y += 50.0;
-        let (below, _) = self.below(group.systems, &group.id, 0, shown, cx);
-        frame.child(header).children(below)
+        self.y += HEADER;
+        let mut height = 0.0;
+        // The control slides its content by itself, and needs it until it is closed.
+        if open || is_moving {
+            let start = self.y;
+            self.y += 4.0;
+            let (below, rows) = self.below(group.systems, &group.id, 0, 1.0, cx);
+            // Of a long one only what fits in the window slides, or it would fly by.
+            let rows = if is_moving { rows.min(self.height) } else { rows };
+            let inside = div().w_full().h(px(rows)).when(is_moving, |d| d.overflow_hidden()).children(below);
+            expander = expander.content(inside.into_any_element());
+            // With the padding and the border of the control.
+            height = rows + 9.0;
+            if is_moving {
+                let slid = slide(open).1.easing().sample(t);
+                height *= if open { slid } else { 1.0 - slid };
+            }
+            self.y = start + height;
+        }
+        let cursor = has_cursor.then(|| {
+            let frame = div().absolute().top_0().left_0().w_full().h(px(HEADER));
+            let frame = frame.rounded(px(4.0)).border_1().border_color(colors.primary);
+            frame.when(self.hub.tree.reveal.get(), |d| d.child(self.reveal()))
+        });
+        // The control takes all its space at once: here what is below follows its edge.
+        let space = div().relative().w_full().flex_none().child(expander).children(cursor);
+        if is_moving { space.h(px(HEADER + height)).overflow_hidden() } else { space }
     }
 }
 
