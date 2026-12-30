@@ -11,9 +11,9 @@ use gpui::{
     SharedString, Styled, Task, WeakEntity, Window, div, prelude::*, px, relative, size,
 };
 use gpui_winui::{
-    AutoSuggestBox, Button, Expander, FontIcon, HorizontalAlignment, InfoBar, InfoBarSeverity, KeyboardAccelerator,
-    NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewMenuItem, ProgressRing,
-    ScrollViewer, ToggleButton, ToolTip, ToolTipExt, ToolTipPlacement, active_theme,
+    AutoSuggestBox, Button, Expander, FontIcon, HorizontalAlignment, InfoBar, InfoBarAction, InfoBarSeverity,
+    KeyboardAccelerator, NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewMenuItem,
+    ProgressRing, ScrollViewer, ToggleButton, ToolTip, ToolTipExt, ToolTipPlacement, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::{Color, ThemeVariant, keys},
@@ -489,6 +489,26 @@ impl Hub {
             page = page.children(self.error_bar(cx));
         }
         page = page.children(self.refresh_errors(&sources));
+        let is_chosen = self.catalog.as_ref().is_some_and(|c| c.workspace().only.is_none());
+        if !has_vaults && is_chosen {
+            let hub = cx.entity();
+            let connect = InfoBarAction::button(tr!("Open the settings"), move |_, cx| {
+                hub.update(cx, |hub, cx| {
+                    hub.page = Page::Settings;
+                    hub.select(None, cx);
+                    cx.notify();
+                })
+            });
+            page = page.child(
+                InfoBar::new("read-only")
+                    .severity(InfoBarSeverity::Informational)
+                    .title(tr!("Read-only vault"))
+                    .message(tr!("To change the connections, the categories and the services, add its git repository."))
+                    .action(connect)
+                    .closable(false)
+                    .open(true),
+            );
+        }
         let unreadable = self.catalog.as_ref().map_or(0, |c| c.unreadable());
         if unreadable > 0 {
             page = page.child(
