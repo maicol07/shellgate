@@ -10,7 +10,7 @@ use gpui_winui::{
     ToggleMenuFlyoutItem,
     icons::{Glyph, glyphs},
 };
-use shellgate_core::{Action, Entrance, Item};
+use shellgate_core::{Action, Catalog, Entrance, Item, Named};
 
 use crate::{branches::Line, details::exec_command, hub::Hub, text};
 
@@ -78,7 +78,10 @@ impl Hub {
                 cx.notify();
             })
         });
-        let Some(item) = &line.item else { return fold.into_iter().collect() };
+        let Some(item) = &line.item else {
+            let own = self.editable_category(line.id()).map(|c| self.category_entries(c, cx)).unwrap_or_default();
+            return fold.into_iter().chain(own).collect();
+        };
         let groups = [
             self.opening(item, cx),
             self.changing(item, cx),
@@ -93,6 +96,17 @@ impl Hub {
             out.extend(group);
         }
         out
+    }
+
+    fn category_entries(&self, category: Named, cx: &mut Context<Self>) -> Vec<MenuFlyoutItemBase> {
+        let id = category.id.clone();
+        let edit = entry(glyphs::EDIT, tr!("Edit category"), true, cx, move |hub, cx| hub.edit_category(&id, cx));
+        let delete = (!Catalog::is_default_category(&category.id)).then(|| {
+            entry(glyphs::DELETE, tr!("Delete category"), true, cx, move |hub, cx| {
+                hub.remove_category(category.clone(), cx)
+            })
+        });
+        std::iter::once(edit).chain(delete).collect()
     }
 
     fn opening(&self, item: &Item, cx: &mut Context<Self>) -> Vec<MenuFlyoutItemBase> {

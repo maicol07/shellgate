@@ -80,6 +80,23 @@ impl Hub {
         self.category.as_deref()?.strip_prefix("category/")
     }
 
+    pub fn edit_category(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.select(None, cx);
+        self.form = self.catalog.as_ref().and_then(|c| CategoryForm::edit(c, id)).map(Form::Category);
+        cx.notify();
+    }
+
+    pub fn remove_category(&mut self, category: Named, cx: &mut Context<Self>) {
+        self.removing = Some(Removal::Category(category));
+        cx.notify();
+    }
+
+    /// The category of a line of the list, if it can be changed.
+    pub fn editable_category(&self, line: &str) -> Option<Named> {
+        let id = line.strip_prefix("category/")?;
+        Some(Named { id: id.into(), name: self.catalog.as_ref()?.category_draft(id)?.name })
+    }
+
     /// What can be done with the categories, and with the one that is shown.
     pub fn category_buttons(&self, cx: &mut Context<Self>) -> Vec<IconButton> {
         let new = cx.listener(|hub, _, _, cx| {
@@ -91,19 +108,12 @@ impl Hub {
         let mut out = vec![icon_button("new-category", glyphs::NEW_FOLDER, tr!("New category")).on_click(new)];
         let shown = self.shown_category().and_then(|id| Some((id, self.catalog.as_ref()?.category_draft(id)?)));
         let Some((id, draft)) = shown else { return out };
-        let edit = cx.listener(|hub, _, _, cx| {
-            hub.select(None, cx);
-            let form = hub.shown_category().and_then(|id| CategoryForm::edit(hub.catalog.as_ref()?, id));
-            hub.form = form.map(Form::Category);
-            cx.notify();
-        });
+        let edited = id.to_string();
+        let edit = cx.listener(move |hub, _, _, cx| hub.edit_category(&edited, cx));
         out.push(icon_button("edit-category", glyphs::EDIT, tr!("Edit category")).on_click(edit));
         if !Catalog::is_default_category(id) {
             let category = Named { id: id.into(), name: draft.name };
-            let delete = cx.listener(move |hub, _, _, cx| {
-                hub.removing = Some(Removal::Category(category.clone()));
-                cx.notify();
-            });
+            let delete = cx.listener(move |hub, _, _, cx| hub.remove_category(category.clone(), cx));
             out.push(icon_button("delete-category", glyphs::DELETE, tr!("Delete category")).on_click(delete));
         }
         out

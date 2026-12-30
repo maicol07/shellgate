@@ -13,7 +13,8 @@ use gpui::{
     SharedString, Stateful, Styled, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use gpui_winui::{
-    CheckBox, Expander, HorizontalAlignment, ScrollViewHandle, theme::Thickness, visual_state::KeySpline,
+    Button, CheckBox, Expander, FontIcon, HorizontalAlignment, ScrollViewHandle, icons::glyphs, theme::Thickness,
+    visual_state::KeySpline,
 };
 use shellgate_core::{Branch, Item, Kind};
 
@@ -124,6 +125,10 @@ pub struct Line {
 }
 
 impl Line {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// A connection shown outside the tree.
     pub fn of(item: Item) -> Self {
         Self { id: item.id.clone(), fold: None, parent: None, item: Some(item), y: 0.0 }
@@ -754,6 +759,18 @@ impl Drawing<'_> {
             .gap(px(8.0))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(group.name.clone()))
             .child(total(group.count));
+        // Over the header and not in it, where a click would also fold the category.
+        let edit = self.hub.editable_category(&group.id).map(|category| {
+            let label = SharedString::from(format!("{}: {}", tr!("Edit category"), category.name));
+            let button = Button::new(SharedString::from(format!("edit/{}", group.id)))
+                .subtle()
+                .accessibility_label(label)
+                .content(FontIcon::new(glyphs::EDIT).font_size(16.0).into_any_element())
+                .on_click(cx.listener(move |hub, _, _, cx| hub.edit_category(&category.id, cx)));
+            // To the left of the arrow of the control.
+            let place = div().absolute().top_0().right(px(56.0)).h(px(HEADER)).flex().items_center();
+            place.child(div().occlude().child(button))
+        });
         let (hub, clicked) = (cx.entity(), line.clone());
         let mut expander = Expander::new(id)
             .header(header.into_any_element())
@@ -792,7 +809,7 @@ impl Drawing<'_> {
         });
         // The control takes all its space at once: here what is below follows its edge.
         let space = div().relative().top(px(shift)).opacity(opacity).w_full().flex_none().child(expander);
-        let space = space.children(cursor);
+        let space = space.children(edit).children(cursor);
         let space = self.hub.with_menu(space, menu, cx);
         if is_moving { space.h(px(HEADER + height)).overflow_hidden() } else { space }
     }
