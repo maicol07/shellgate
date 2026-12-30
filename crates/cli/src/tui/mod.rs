@@ -376,12 +376,14 @@ impl App {
                     (app.remotes, app.agents) = (remotes, agents);
                     app.workspace = catalog.workspace().clone();
                     (app.items, app.scripts, app.catalog) = (items, scripts, Some(Arc::new(catalog)));
-                    app.home.loaded(&app.items);
+                    app.home_loaded();
                     app.load_project();
                 }
                 Err(error) => {
                     // Never show the connections of another workspace.
                     (app.items, app.scripts, app.catalog) = (Vec::new(), Vec::new(), None);
+                    // There is nothing to search, and the keys of the other pages must work.
+                    app.home.searching_ends();
                     app.fail(error);
                 }
             }
@@ -654,6 +656,8 @@ impl App {
     }
 
     fn show_help(&mut self) {
+        // The keys of the list, not those of the search.
+        self.home.searching_ends();
         let list = |commands: Vec<Command>| {
             let row = |c: &Command| Row::note(format!("{:>7}", c.key_name()), c.label.clone());
             commands.iter().filter(|c| !c.keys.is_empty()).map(row).collect::<Vec<_>>()
@@ -800,7 +804,8 @@ impl App {
 
     fn draw_footer(&self, ui: &mut Ui, area: Rect) {
         ui.fill(area, LAYER);
-        let fixed = [Command::new(&["?"], "Help", App::show_help), Command::new(&["q"], "Quit", App::ask_quit)];
+        let (help, quit) = if self.is_searching() { ("F1", "^c") } else { ("?", "q") };
+        let fixed = [Command::new(&[help], "Help", App::show_help), Command::new(&[quit], "Quit", App::ask_quit)];
         let hint = |c: &Command| (c.key_name().width() + c.label.width() + 3) as u16;
         let end = area.right().saturating_sub(fixed.iter().map(hint).sum());
         let mut draw = |x: u16, command: &Command| {
@@ -913,6 +918,7 @@ mod tests {
         for page in ['1', '3', '4', '5'] {
             for dialog in ["", "?", "a", "n"] {
                 let mut app = app();
+                app.key(KeyEvent::from(KeyCode::Tab));
                 for key in [page].into_iter().chain(dialog.chars()) {
                     app.key(KeyEvent::from(KeyCode::Char(key)));
                 }
@@ -921,6 +927,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_search_has_the_focus_at_the_start() {
+        let mut app = app();
+        for key in "bo".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(key)));
+        }
+        let text = screen(&mut app, 120, 30);
+        assert!(text.contains("Go to the list") && !text.contains("漢"), "{text}");
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.chosen_item().map(|i| i.name.as_str()), Some("Box"));
+        app.key(KeyEvent::from(KeyCode::Char('5')));
+        assert!(screen(&mut app, 120, 30).contains("Settings of this PC"));
     }
 
     #[test]

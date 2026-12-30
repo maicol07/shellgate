@@ -73,7 +73,8 @@ impl Default for Home {
     fn default() -> Self {
         Self {
             query: search_field(),
-            searching: false,
+            // Most of the times the user already knows the name.
+            searching: true,
             section: None,
             toggled: HashSet::new(),
             recent_closed: false,
@@ -86,6 +87,10 @@ impl Default for Home {
 }
 
 impl Home {
+    pub fn searching_ends(&mut self) {
+        self.searching = false;
+    }
+
     pub fn input(&mut self) -> Option<&mut TextArea<'static>> {
         self.searching.then_some(&mut self.query)
     }
@@ -168,6 +173,18 @@ fn mark(is_open: Option<bool>) -> Span<'static> {
 }
 
 impl App {
+    pub fn home_loaded(&mut self) {
+        self.home.loaded(&self.items);
+        // What was typed while the vault was being read.
+        if self.home.chosen.is_none() && !self.home.query().is_empty() {
+            self.choose_line(self.first_found());
+        }
+    }
+
+    pub fn is_searching(&self) -> bool {
+        self.page == super::Page::Connections && self.home.searching
+    }
+
     fn lines(&self) -> Vec<Line<'_>> {
         let query = self.home.query();
         let mut lines = Vec::new();
@@ -299,6 +316,7 @@ impl App {
             match key.code {
                 KeyCode::Esc => (self.home.searching, self.home.query) = (false, search_field()),
                 KeyCode::Enter | KeyCode::Tab => self.home.searching = false,
+                KeyCode::F(_) => return false,
                 _ => {
                     if self.home.query.input(key) {
                         self.home.toggled.clear();
@@ -321,6 +339,13 @@ impl App {
     }
 
     pub fn home_commands(&self) -> Vec<Command> {
+        if self.home.searching {
+            // The other keys are text.
+            return vec![
+                Command::new(&["Enter"], "Go to the list", |app| app.home.searching = false),
+                Command::new(&["Esc"], "Clear", |app| (app.home.searching, app.home.query) = (false, search_field())),
+            ];
+        }
         let mut commands = Vec::new();
         let lines = self.lines();
         let line = lines.get(self.position(&lines));
