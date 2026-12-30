@@ -68,6 +68,8 @@ pub struct Route {
     /// `None` starts the default shell of the last system.
     pub shell: Option<Vec<String>>,
     pub elevated: bool,
+    /// What tells apart the SSH server of the first hop: see [`Host::target`](crate::ssh_config::Host::target).
+    pub server: Option<String>,
 }
 
 const DEFAULT_SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
@@ -208,12 +210,12 @@ mod tests {
     fn default_shells() {
         assert_eq!(Route { hops: vec![ssh()], ..Default::default() }.shell_command(), strings(&["ssh", "-t", "web"]));
         let docker = Hop::Docker { context: "default".into(), container: "web".into() };
-        let inside = Route { hops: vec![ssh(), docker], elevated: true, shell: None };
+        let inside = Route { hops: vec![ssh(), docker], elevated: true, ..Default::default() };
         assert_eq!(
             inside.run_command(&strings(&["id"]), false).last().unwrap(),
             &quote::join(&strings(&["docker", "--context", "default", "exec", "-i", "--user", "0", "web", "id"]))
         );
-        let root = Route { hops: vec![ssh()], elevated: true, shell: None };
+        let root = Route { hops: vec![ssh()], elevated: true, ..Default::default() };
         assert_eq!(root.shell_command(), strings(&["ssh", "-t", "web", "--", "'sudo' '-i'"]));
     }
 }

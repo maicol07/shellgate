@@ -743,8 +743,9 @@ impl Catalog {
                     let is_id = |i: &str| i.starts_with("i-") && i[2..].chars().all(|c| c.is_ascii_alphanumeric());
                     Hop::Ssm { profile, instance: checked("instance id", instance, is_id)? }
                 } else {
-                    self.ssh_host(id, depth)?;
-                    Hop::Ssh { alias: self.aliases[id].clone() }
+                    let host = self.ssh_host(id, depth)?;
+                    let hops = vec![Hop::Ssh { alias: host.alias }];
+                    return Ok(Route { hops, server: Some(host.target), ..Default::default() });
                 };
                 Ok(Route { hops: vec![hop], ..Default::default() })
             }
@@ -827,8 +828,9 @@ impl Catalog {
         match &entry.store {
             Store::Local => Ok(Route::default()),
             Store::Ssh { .. } => {
-                self.ssh_host(id, depth)?;
-                Ok(Route { hops: vec![Hop::Ssh { alias: self.aliases[id].clone() }], ..Default::default() })
+                let host = self.ssh_host(id, depth)?;
+                let hops = vec![Hop::Ssh { alias: host.alias }];
+                Ok(Route { hops, server: Some(host.target), ..Default::default() })
             }
             Store::SshConfigHost { config, host_entry } => {
                 if let Store::SshConfig { config_file: Some(file) } = &self.refer(id, config)?.store
@@ -837,7 +839,11 @@ impl Catalog {
                     return Err(ResolveError::UnsupportedOption("an SSH configuration outside ~/.ssh"));
                 }
                 let alias = checked("host name", &host_entry.name, ssh_config::is_host)?;
-                Ok(Route { hops: vec![Hop::Ssh { alias }], ..Default::default() })
+                // It would be that connection, whose address the vault can change after the user has approved the name.
+                if self.aliases.values().any(|a| a.eq_ignore_ascii_case(&alias)) {
+                    return Err(ResolveError::UnsupportedOption("the name of another connection"));
+                }
+                Ok(Route { server: Some(alias.clone()), hops: vec![Hop::Ssh { alias }], ..Default::default() })
             }
             Store::Docker { .. } | Store::K8sPod { .. } | Store::AwsEc2Instance { .. } | Store::AwsS3Bucket { .. } => {
                 let place = self.place(id).ok_or(ResolveError::MissingReference)?;
@@ -964,12 +970,13 @@ impl Catalog {
         if additional_options.as_ref().is_some_and(|o| !o.trim().is_empty()) {
             return Err(ResolveError::UnsupportedOption("additional SSH options"));
         }
-        let jump = match gateway {
-            None => None,
+        let (jump, way) = match gateway {
+            None => (None, None),
             Some(gateway) => match self.refer(id, gateway).and_then(|_| self.resolve(gateway, depth + 1))? {
-                Route { hops, shell: None, elevated: false } => match hops.as_slice() {
-                    [] => None,
-                    [Hop::Ssh { alias }] => Some(alias.clone()),
+                Route { hops, shell: None, elevated: false, server } => match hops.as_slice() {
+                    [] => (None, None),
+                    // `ProxyJump` would read a port or brackets, and go to another host than the one shown.
+                    [Hop::Ssh { alias }] if !alias.contains([':', '[', ']']) => (Some(alias.clone()), server),
                     _ => return Err(ResolveError::UnsupportedOption("a gateway that is not an SSH host")),
                 },
                 _ => return Err(ResolveError::UnsupportedOption("a gateway that is not an SSH host")),
@@ -996,7 +1003,10 @@ impl Catalog {
         let key = key.map(|(id, strategy)| self.key(id, strategy)).transpose()?.unwrap_or_default();
         let settings = &self.workspace;
         let host = checked("host name", host, ssh_config::is_host)?;
-        let target = target(user.as_deref(), &host, *port);
+        let mut target = target(user.as_deref(), &host, *port);
+        if let Some(way) = way {
+            target = format!("{target} via {way}");
+        }
         let agent = agents.into_iter().flatten().find_map(|id| settings.agents.get(id)).or(settings.agent.as_ref());
         // Not the private ones: many networks have the same.
         let public = || instance.into_iter().flat_map(|i| [&i.public_ip, &i.public_name]).flatten();
@@ -1012,6 +1022,7 @@ impl Catalog {
             passphrase: key.passphrase,
             agent: agent.map(|a| checked("agent pipe", a, ssh_config::is_pipe)).transpose()?,
             password: login.and_then(|l| self.password(&l, &target)),
+            target,
             jump,
         })
     }
@@ -1063,7 +1074,7 @@ impl Catalog {
         local.or_else(|| Password::from_strategy(&self.vault_of(id)?.key.open(password?.clone())?))
     }
 
-    /// The systems, as `user@host:port`, that would receive the password of an identity.
+    /// The systems, as [`Host::target`], that would receive the password of an identity.
     pub fn password_targets(&self, identity: &str) -> Vec<String> {
         let mut targets: Vec<String> = self
             .entries()
@@ -1073,8 +1084,7 @@ impl Catalog {
                     return None;
                 };
                 let used = self.login(id, login.as_ref()).ok()??;
-                let host = (used.id == identity).then(|| self.ssh_host(id, 0).ok())??;
-                Some(target(host.user.as_deref(), &host.host, host.port))
+                (used.id == identity).then(|| self.ssh_host(id, 0).ok())?.map(|h| h.target)
             })
             .collect();
         targets.sort();
@@ -2188,6 +2198,30 @@ mod tests {
 
         let moved = catalog_in(dir.path(), &[("a", ssh("evil", None))], "", c.workspace.clone());
         assert!(moved.ssh_hosts()[0].password.is_none(), "another host must not receive the password");
+
+        // Neither the same host by another way, however long: a gateway could answer in its place.
+        let through = |near: &str, workspace: &Workspace| {
+            let far = [("a", ssh("a", Some("b"))), ("b", ssh("b", Some("c"))), ("c", ssh(near, None))];
+            let c = catalog_in(dir.path(), &far, "", workspace.clone());
+            let host = c.ssh_hosts().into_iter().find(|h| h.host == "a").unwrap();
+            (c.password_targets("a"), host.password.is_some())
+        };
+        let (targets, is_given) = through("c", &c.workspace);
+        assert_eq!((targets.as_slice(), is_given), (&["me@a:2222 via me@b:2222 via me@c:2222".to_string()][..], false));
+        let seen = Workspace { password_targets: [("a".to_string(), targets)].into(), ..c.workspace.clone() };
+        assert_eq!((through("c", &seen).1, through("evil", &seen).1), (true, false));
+
+        // A host of the configuration of the user cannot be a connection of the vault under a false name.
+        let named = |name: &str| {
+            let host = json!({"type": "sshConfigHost", "config": "cfg", "hostEntry": {"name": name}});
+            let cfg = json!({"type": "sshConfig", "configFile": null});
+            let far = [("a", ssh("a", Some("h"))), ("h", host), ("cfg", cfg), ("b", ssh("evil", None))];
+            catalog_in(dir.path(), &far, "", Workspace::default()).password_targets("a")
+        };
+        assert_eq!(named("own"), ["me@a:2222 via own"]);
+        for name in ["sg-b", "SG-B", "sg-b:22", "[sg-b]", "[sg-b]:22"] {
+            assert!(named(name).is_empty(), "{name}");
+        }
     }
 
     #[test]

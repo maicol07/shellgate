@@ -74,7 +74,7 @@ pub struct Workspace {
     pub agents: BTreeMap<String, String>,
     /// `op://` references or `keyring`, by identity id.
     pub passwords: BTreeMap<String, String>,
-    /// The systems, as `user@host:port`, that may receive each of those passwords.
+    /// The systems, as [`crate::Catalog::password_targets`] gives them, that may receive each of those passwords.
     pub password_targets: BTreeMap<String, Vec<String>>,
     /// What the identities of the teams are on this PC, by id.
     pub identities: BTreeMap<String, Mapped>,

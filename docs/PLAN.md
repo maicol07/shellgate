@@ -184,7 +184,7 @@ Status on 28/12/2026: written.
 - Trials with the real repository, servers and 1Password are missing.
 - `ssh` receives passwords through `SSH_ASKPASS`: `shellgate` answers only if the question names the connection's user and host.
 - `op://` references count only if chosen on this PC: those written in the vault are ignored and `ssh` asks for the password.
-- A password chosen on this PC goes only to the `user@host:port` addresses shown when it is chosen. For a new or changed host, `shellgate password` is repeated.
+- A password chosen on this PC goes only to the `user@host:port` addresses shown when it is chosen, by the gateways shown with them (`via`). For a new or changed host or gateway, `shellgate password` is repeated.
 - An entry cannot use connections or identities of another vault. The local XPipe and the clone of its own repository are the exceptions.
 - Postponed: agent bridge to WSL (phase 5), editing of entirely encrypted entries, choosing the password from the app (now `shellgate password`). The Acrylic popup is not needed: search already filters the list.
 

@@ -246,7 +246,9 @@ impl Hub {
         let mut content = div().w_full().flex().flex_col().gap(px(12.0));
         if let Some((_, shared)) = approving {
             let secondary = |text: SharedString| div().text_color(colors.secondary).child(text);
-            let height = (24.0 * shared.targets.len() as f32).min(200.0);
+            // One with gateways takes more lines.
+            let lines: usize = shared.targets.iter().map(|t| 1 + t.len() / 60).sum();
+            let height = (24.0 * lines as f32).min(200.0);
             let targets = div().flex().flex_col().children(shared.targets.iter().map(|t| div().child(visible(t))));
             content = content
                 .child(secondary(tr!("Shellgate will read this from your 1Password:")))

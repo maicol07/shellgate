@@ -52,7 +52,7 @@ pub enum TeamError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedPassword {
     pub reference: String,
-    /// The systems that would receive it, as `user@host:port`. None until the user has said
+    /// The systems that would receive it, with their gateways. None until the user has said
     /// what the identity is.
     pub targets: Vec<String>,
     pub state: SharedState,

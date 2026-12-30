@@ -14,6 +14,9 @@ pub struct Host {
     /// Pipe of the SSH agent to ask, if not the usual one.
     pub agent: Option<String>,
     pub password: Option<Password>,
+    /// `user@host:port`, then the same for each gateway after a `via`. Whoever changes the way
+    /// to a server could put one of their own in its place.
+    pub target: String,
     /// Password of the key file.
     pub passphrase: Option<Password>,
     /// Other public names of the same system, that the user may have already connected to.
@@ -206,6 +209,7 @@ mod tests {
             jump: None,
             agent: None,
             password: None,
+            target: String::new(),
             passphrase: None,
             known_as: vec!["1.2.3.4".into(), "web.example".into()],
         };
@@ -235,6 +239,7 @@ mod tests {
             agent: Some(r"\\.\pipe\x".into()),
             password: password.clone(),
             passphrase: None,
+            target: String::new(),
             known_as: Vec::new(),
         };
         for prompt in ["me@a.example's password: ", "(me@a.example) Password: "] {

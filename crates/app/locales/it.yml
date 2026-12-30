@@ -526,6 +526,7 @@ _version: 1
 "additional SSH options": "opzioni SSH aggiuntive"
 "agent pipe": "pipe dell'agente"
 "an SSH configuration outside ~/.ssh": "una configurazione SSH fuori da ~/.ssh"
+"the name of another connection": "il nome di un'altra connessione"
 "an elevated shell as a source": "una shell elevata come sorgente"
 "another program": "un altro programma"
 "bucket name": "nome del bucket"
