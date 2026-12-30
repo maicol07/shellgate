@@ -38,6 +38,8 @@ pub struct Settings {
     pub mica_alt: bool,
     /// Whether to measure the systems reached over SSH and WSL without being asked. See [`crate::Meter`].
     pub auto_metrics: bool,
+    /// Whether the app asks again, without being told, the sources that the user has already asked once.
+    pub auto_refresh: bool,
     pub language: Language,
     /// The name of one of [`crate::editors`]; `None` is the first.
     pub editor: Option<String>,
@@ -99,6 +101,7 @@ impl Default for Settings {
             workspaces: vec![workspace],
             mica_alt: false,
             auto_metrics: true,
+            auto_refresh: true,
             language: Language::default(),
             editor: None,
             distribution: None,

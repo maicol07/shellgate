@@ -14,7 +14,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - Processes that can hang (network, agents) go through `process::run`, with a time limit.
 - Every vault value is untrusted input: it goes through `ssh_config::is_safe`, or a stricter check, before it reaches a command or a configuration file.
 - A reference between entries goes through `Catalog::refer`, which prevents the use of those of another vault.
-- AWS, Kubernetes and Docker are queried only when the user asks, or has asked before: they may request an approval. A refresh that needs AWS goes through `sso::sign_in` first, so that profiles with the same SSO session open one page only.
+- AWS, Kubernetes and Docker are queried only when the user asks, or has asked before: they may request an approval. A refresh that needs AWS goes through `sso::sign_in` first, so that profiles with the same SSO session open one page only. The automatic refresh (`Hub::refresh_old`) asks only the sources that have already answered once, and stops at the first error.
 - The key of a server is always checked by `ssh`. For an EC2 the keys that the user accepted for its other public names are accepted too (`Host::known_keys`), never those of its private address.
 - Metrics (`metrics.rs`) are read only while the overview of a tab is shown, and for a minute after, over one connection. They start by themselves only over SSH and WSL (`Meter::is_on_request`), and only if the setting allows it.
 - What is not supported is refused with a `ResolveError`, never ignored.

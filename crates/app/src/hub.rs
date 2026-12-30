@@ -233,6 +233,7 @@ impl Hub {
                         hub.load_project(cx);
                         hub.load_ports();
                         hub.fetch_logos(cx);
+                        hub.refresh_old(cx);
                         if hub.page == Page::Cleanup {
                             hub.search_stale(cx);
                         }

@@ -15,6 +15,8 @@ use crate::{
 
 /// Each refresh may start a program that gives credentials, so it is not more frequent.
 const EVERY: Duration = Duration::from_secs(300);
+/// How often to look for old answers: soon after the user comes back to the window.
+const LOOK: Duration = Duration::from_secs(15);
 /// When to look again after an action, whose effect is not immediate.
 const AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_secs(5), Duration::from_secs(15)];
 
@@ -32,21 +34,30 @@ pub struct Request {
 }
 
 impl Hub {
-    /// Keeps up to date the sources that the user has already refreshed once.
+    /// Asks again the sources with an old answer, if the setting allows it.
     ///
-    /// The others may ask for an approval, and nobody would know why.
+    /// Those that the user never refreshed may ask for an approval, and nobody would know why. Those that failed wait
+    /// for the user, or they would open a page in the browser every time.
+    pub fn refresh_old(&mut self, cx: &mut Context<Self>) {
+        let Some(catalog) = self.catalog.as_ref().filter(|_| self.settings.auto_refresh) else { return };
+        if cx.active_window().is_none() {
+            return;
+        }
+        let is_old = |id: &String| {
+            catalog.refreshed(id).is_some_and(|time| now().saturating_sub(time) >= EVERY.as_secs())
+                && self.live.get(id).is_none_or(|s| !s.running && s.error.is_none())
+        };
+        let sources: Vec<String> = catalog.sources().into_iter().map(|(id, _)| id).filter(is_old).collect();
+        if !sources.is_empty() {
+            self.refresh(sources, cx);
+        }
+    }
+
     pub fn refresh_forever(cx: &mut Context<Self>) {
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                cx.background_executor().timer(EVERY).await;
-                let alive = hub.update(cx, |hub, cx| {
-                    if cx.active_window().is_some() {
-                        let known = hub.live.iter().filter(|(_, s)| s.error.is_none());
-                        let sources = known.map(|(id, _)| id.clone()).collect();
-                        hub.refresh(sources, cx);
-                    }
-                });
-                if alive.is_err() {
+                cx.background_executor().timer(LOOK).await;
+                if hub.update(cx, |hub, cx| hub.refresh_old(cx)).is_err() {
                     return;
                 }
             }

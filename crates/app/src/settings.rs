@@ -131,6 +131,16 @@ impl Hub {
 
     fn background_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = cx.entity();
+        let refresh = ToggleSwitch::new("auto-refresh")
+            .is_on(self.settings.auto_refresh)
+            .on_content(tr!("On"))
+            .off_content(tr!("Off"))
+            .accessibility_label(tr!("Automatic refresh"))
+            .on_change(move |on, _, cx| hub.update(cx, |hub, cx| hub.configure(|s| s.auto_refresh = on, cx)));
+        let refreshed = tr!(
+            "The state of AWS, Kubernetes and Docker, at the start and every 5 minutes. Only for those that you have already refreshed once. AWS may open its sign-in page."
+        );
+        let hub = cx.entity();
         let metrics = ToggleSwitch::new("auto-metrics")
             .is_on(self.settings.auto_metrics)
             .on_content(tr!("On"))
@@ -140,7 +150,10 @@ impl Hub {
         let measured = tr!(
             "The overview of a system connects over SSH or WSL to measure it. For the others, and when this is off, there is a button."
         );
-        vec![card(glyphs::HEALTH, tr!("Automatic metrics"), measured, metrics, colors)]
+        vec![
+            card(glyphs::REFRESH, tr!("Automatic refresh"), refreshed, refresh, colors),
+            card(glyphs::HEALTH, tr!("Automatic metrics"), measured, metrics, colors),
+        ]
     }
 
     fn appearance_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
