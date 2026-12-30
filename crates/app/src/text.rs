@@ -171,6 +171,8 @@ pub fn edit_error(error: &EditError) -> SharedString {
                 "tag" => tr!("Tags"),
                 "host name" => tr!("Host"),
                 "port" => tr!("Port"),
+                "path" => tr!("Path"),
+                "protocol" => tr!("Protocol"),
                 _ => tr!("User"),
             };
             tr!("%{field}: empty, or with characters that are not allowed.", field = field)

@@ -20,6 +20,11 @@ pub struct CategoryForm {
 /// What the user is asked to confirm before it is deleted, besides the connections.
 pub enum Removal {
     Category(Named),
+    /// With the connection that has it.
+    Service {
+        host: String,
+        service: Named,
+    },
 }
 
 impl Part for CategoryForm {
@@ -110,6 +115,10 @@ impl Hub {
                 category.name.clone(),
                 tr!("Its connections and the categories in it are not deleted: they move to the category above."),
             ),
+            Some(Removal::Service { service, .. }) => (
+                service.name.clone(),
+                tr!("The service disappears from every device that uses the vault. The remote system does not change."),
+            ),
             None => Default::default(),
         };
         let hub = cx.entity();
@@ -126,6 +135,9 @@ impl Hub {
                         Some(Removal::Category(category)) => {
                             hub.category = None;
                             hub.change(move |c| c.delete_category(&category.id).map(|()| None), text::edit_error, cx);
+                        }
+                        Some(Removal::Service { host, service }) => {
+                            hub.change(move |c| c.delete(&service.id).map(|()| Some(host)), text::edit_error, cx);
                         }
                         None => {}
                     }

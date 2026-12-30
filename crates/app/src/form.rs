@@ -4,12 +4,13 @@ use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentEleme
 use gpui_winui::{Button, ComboBox, InfoBar, NumberBox, TextBox, TextWrapping};
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
-use crate::{category::CategoryForm, hub::Hub, text};
+use crate::{category::CategoryForm, hub::Hub, services::ServiceForm, text};
 
 /// What the side pane is changing.
 pub enum Form {
     Connection(Box<ConnectionForm>),
     Category(CategoryForm),
+    Service(ServiceForm),
 }
 
 /// One of the forms, for the controls that change it.
@@ -101,6 +102,7 @@ impl Form {
         match self {
             Self::Connection(form) => form.render(error, cx),
             Self::Category(form) => form.render(error, cx),
+            Self::Service(form) => form.render(error, cx),
         }
     }
 
@@ -114,6 +116,11 @@ impl Form {
                 Some(Form::Category(form)) => {
                     let (id, draft) = (form.id.clone(), form.finished());
                     hub.change(move |c| c.save_category(id.as_deref(), &draft).map(|()| None), text::edit_error, cx);
+                }
+                Some(Form::Service(form)) => {
+                    let (host, id, draft) = (form.host.clone(), form.id.clone(), form.finished());
+                    let work = move |c: &Catalog| c.save_service(&host, id.as_deref(), &draft).map(|()| Some(host));
+                    hub.change(work, text::edit_error, cx);
                 }
                 None => {}
             }));

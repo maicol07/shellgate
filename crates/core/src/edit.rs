@@ -170,6 +170,20 @@ pub fn delete(vault: &Path, id: &str) -> Result<(), EditError> {
     std::fs::remove_dir_all(&dir).map_err(|source| EditError::File { file: id.into(), source })
 }
 
+/// Changes the name of an entry and its store, each file only if it differs.
+pub fn update_store(vault: &Path, id: &str, name: &str, change: impl FnOnce(&mut Value)) -> Result<(), EditError> {
+    let _lock = lock(vault)?;
+    let dir = vault.join("stores").join(id);
+    let (old, mut entry) = (read(&dir.join("store.json"))?, read(&dir.join("entry.json"))?);
+    let mut store = old.clone();
+    change(&mut store);
+    if entry["name"] != name {
+        entry["name"] = json!(name);
+        write(&dir.join("entry.json"), &entry)?;
+    }
+    if store != old { write(&dir.join("store.json"), &store) } else { Ok(()) }
+}
+
 fn category_file(vault: &Path, id: &str) -> PathBuf {
     vault.join("categories").join(id).join("category.json")
 }

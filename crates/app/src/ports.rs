@@ -13,10 +13,15 @@ use gpui_winui::{
     icons::{Glyph, glyphs},
     paint::hsla,
 };
-use shellgate_core::{Entrance, Item, Kind, Tunnel, declared_ports, page, web_page};
+use shellgate_core::{
+    Entrance, Item, Kind, Named, PortService, Protocol, ServiceDraft, Tunnel, declared_ports, page, web_page,
+};
 
 use crate::{
+    category::Removal,
+    form::Form,
     hub::{Colors, Hub, two_lines},
+    services::ServiceForm,
     text,
 };
 
@@ -51,6 +56,8 @@ impl Ports {
 }
 
 /// Opens the site on a port, if there is one: databases and other services have none.
+///
+/// Never the path that a service says: it comes from the vault, and here nobody has seen it.
 fn browse(port: u16, local: u16, cx: &mut Context<Hub>) {
     let work = cx.background_spawn(async move { web_page(port, local) });
     cx.spawn(async move |_, cx: &mut AsyncApp| {
@@ -202,7 +209,7 @@ impl Hub {
         }
         let small = |text: SharedString| div().text_size(px(12.0)).text_color(colors.secondary).child(text);
         let typed = || (SharedString::default(), Some(false));
-        // Whether the user keeps the port. The services of XPipe are not ours to change.
+        // Whether the user keeps the port. The services have rows of their own.
         let mut rows: BTreeMap<u16, (SharedString, Option<bool>)> = BTreeMap::new();
         for port in state.declared.iter().flatten() {
             rows.insert(*port, (tr!("Declared by the container"), Some(false)));
@@ -214,29 +221,40 @@ impl Hub {
             rows.entry(*port).or_insert_with(typed);
         }
         for port in catalog.ports(&item.id) {
-            let source = match port.service {
-                Some(name) => (name.into(), None),
-                None => (tr!("Saved"), Some(true)),
-            };
-            rows.insert(port.number, source);
+            match port.service {
+                Some(_) => drop(rows.remove(&port.number)),
+                None => drop(rows.insert(port.number, (tr!("Saved"), Some(true)))),
+            }
         }
+        let services = catalog.services(&item.id).into_iter().map(|s| {
+            let scheme = match s.draft.protocol {
+                Protocol::Http => " · HTTP",
+                Protocol::Https => " · HTTPS",
+                Protocol::None | Protocol::Custom => "",
+            };
+            let about = format!("{}{scheme}", tr!("Port %{port}", port = s.draft.port));
+            (s.draft.port, s.draft.name.clone(), about.into(), None, Some(s))
+        });
+        let ports = rows.into_iter().map(|(port, (about, is_saved))| (port, port.to_string(), about, is_saved, None));
         let mut section = div().flex().flex_col().gap(px(8.0));
-        for (port, (source, is_saved)) in rows {
+        for (index, (port, name, source, is_saved, service)) in services.chain(ports).enumerate() {
             let open = state.tunnels.iter().find(|t| t.id == item.id && t.port == port);
-            let status = open.map_or(source, |t| format!("localhost:{}", t.tunnel.local).into());
-            let mut row =
-                div().flex().items_center().gap(px(4.0)).child(two_lines(port.to_string(), status, colors).flex_1());
+            let status = open.map_or(source, |t| address(t, service.as_ref().map(|s| &s.draft)).into());
+            let mut row = div().flex().items_center().gap(px(4.0)).child(two_lines(name, status, colors).flex_1());
             row = match open {
-                Some(open) => row.children(self.tunnel_buttons(open, cx)),
+                Some(open) => row.children(self.tunnel_buttons(open, service.as_ref().map(|s| &s.draft), index, cx)),
                 None if state.opening.contains(&(item.id.clone(), port)) => {
-                    row.child(ProgressRing::new(("port-opening", usize::from(port))).size(px(16.0)))
+                    row.child(ProgressRing::new(("port-opening", index)).size(px(16.0)))
                 }
                 None => row.child(
-                    Button::new(("port-open", usize::from(port)))
+                    Button::new(("port-open", index))
                         .content(tr!("Open"))
                         .on_click(cx.listener(move |hub, _, _, cx| hub.open_port(port, false, cx))),
                 ),
             };
+            if let Some(service) = service.filter(|s| s.editable) {
+                row = row.children(self.service_buttons(&item.id, service, index, cx));
+            }
             section = section.child(row.children(is_saved.map(|is_saved| {
                 let (glyph, label) = match is_saved {
                     true => (glyphs::UNPIN, tr!("Forget the port")),
@@ -273,6 +291,16 @@ impl Hub {
                 .child(div().flex_1().min_w(px(0.0)).child(number))
                 .child(Button::new("port-typed").disabled(typed.is_none()).content(tr!("Open")).on_click(open)),
         );
+        if catalog.takes_services(&item.id) {
+            let host = item.id.clone();
+            let add = Button::new("service-new").stretch(true).content(tr!("Add a service")).on_click(cx.listener(
+                move |hub, _, _, cx| {
+                    hub.form = Some(Form::Service(ServiceForm::new(host.clone())));
+                    cx.notify();
+                },
+            ));
+            section = section.child(div().flex_none().child(add));
+        }
         if matches!(item.kind, Kind::Container | Kind::Service) && state.declared.is_none() {
             let find = Button::new("ports-find")
                 .stretch(true)
@@ -291,8 +319,13 @@ impl Hub {
     /// Every open tunnel, for the top of the list of connections.
     pub fn open_tunnels(&self, colors: Colors, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let tunnels = &self.ports.tunnels;
-        let rows = tunnels.iter().map(|open| {
-            let address = tr!("Port %{port} on localhost:%{local}", port = open.port, local = open.tunnel.local);
+        let rows = tunnels.iter().enumerate().map(|(index, open)| {
+            let services = self.catalog.as_ref().map(|c| c.services(&open.id)).unwrap_or_default();
+            let service = services.iter().map(|s| &s.draft).find(|s| s.port == open.port);
+            let about = match service.filter(|s| !s.path.is_empty()) {
+                Some(_) => address(open, service).into(),
+                None => tr!("Port %{port} on localhost:%{local}", port = open.port, local = open.tunnel.local),
+            };
             div()
                 .flex()
                 .items_center()
@@ -303,27 +336,60 @@ impl Hub {
                 .border_1()
                 .border_color(colors.stroke)
                 .bg(colors.card)
-                .child(two_lines(open.name.clone(), address, colors).flex_1())
-                .children(self.tunnel_buttons(open, cx))
+                .child(two_lines(open.name.clone(), about, colors).flex_1())
+                .children(self.tunnel_buttons(open, service, index, cx))
         });
         let title = div().text_color(colors.secondary).child(tr!("Open ports"));
         (!tunnels.is_empty()).then(|| div().flex().flex_col().gap(px(8.0)).pb(px(12.0)).child(title).children(rows))
     }
 
-    fn tunnel_buttons(&self, open: &Open, cx: &mut Context<Self>) -> [Button; 3] {
-        // Unique among the open tunnels.
-        let key = usize::from(open.tunnel.local) << 16 | usize::from(open.port);
-        let (address, copied) = (page(open.port, open.tunnel.local), format!("localhost:{}", open.tunnel.local));
+    fn service_buttons(&self, host: &str, service: PortService, key: usize, cx: &mut Context<Self>) -> [Button; 2] {
+        let (host, named) = (host.to_string(), Named { id: service.id.clone(), name: service.draft.name.clone() });
+        let removed = host.clone();
+        [
+            small_button("service-edit", key, glyphs::EDIT, tr!("Edit service")).on_click(cx.listener(
+                move |hub, _, _, cx| {
+                    hub.form = Some(Form::Service(ServiceForm::edit(host.clone(), service.clone())));
+                    cx.notify();
+                },
+            )),
+            small_button("service-delete", key, glyphs::DELETE, tr!("Delete service")).on_click(cx.listener(
+                move |hub, _, _, cx| {
+                    hub.removing = Some(Removal::Service { host: removed.clone(), service: named.clone() });
+                    cx.notify();
+                },
+            )),
+        ]
+    }
+
+    /// `key` is the line, as two services can have the same port.
+    fn tunnel_buttons(
+        &self,
+        open: &Open,
+        service: Option<&ServiceDraft>,
+        key: usize,
+        cx: &mut Context<Self>,
+    ) -> [Button; 3] {
+        let local = open.tunnel.local;
+        let address = service.map_or_else(|| Some(page(open.port, local)), |s| s.page(local));
+        let copied = format!("localhost:{local}");
         let (id, port) = (open.id.clone(), open.port);
         [
             small_button("tunnel-browse", key, glyphs::GLOBE, tr!("Open in the browser"))
-                .on_click(move |_, _, cx| cx.open_url(&address)),
+                .disabled(address.is_none())
+                .on_click(move |_, _, cx| address.iter().for_each(|a| cx.open_url(a))),
             small_button("tunnel-copy", key, glyphs::COPY, tr!("Copy the address"))
                 .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
             small_button("tunnel-close", key, glyphs::STOP, tr!("Close the port"))
                 .on_click(cx.listener(move |hub, _, _, cx| hub.close_port(&id, port, cx))),
         ]
     }
+}
+
+/// What the button of the browser opens, to read it before.
+fn address(open: &Open, service: Option<&ServiceDraft>) -> String {
+    let local = open.tunnel.local;
+    service.and_then(|s| s.page(local)).unwrap_or_else(|| format!("localhost:{local}"))
 }
 
 fn small_button(id: &'static str, key: usize, glyph: Glyph, label: SharedString) -> Button {

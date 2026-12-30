@@ -25,6 +25,7 @@ mod motion;
 mod ports;
 mod project;
 mod scripts;
+mod services;
 mod settings;
 mod tabs;
 mod team;

@@ -27,6 +27,7 @@ mod process;
 mod quote;
 mod repo;
 mod script;
+mod services;
 mod ssh_config;
 mod sso;
 mod store;
@@ -64,6 +65,7 @@ pub use repo::{
     link_folder, origins,
 };
 pub use script::{Entrance, Script, visible};
+pub use services::{PortService, Protocol, ServiceDraft};
 pub use sso::is_signing_in;
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, create_team, remote_url, sync};
 pub use team::{Mapped, Part, Publication, TeamError};

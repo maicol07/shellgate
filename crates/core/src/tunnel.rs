@@ -52,7 +52,7 @@ pub enum TunnelError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {
     pub number: u16,
-    /// The name of the service of XPipe that describes it. Those are read-only here.
+    /// The name of the service of XPipe that describes it.
     pub service: Option<String>,
 }
 
@@ -395,13 +395,12 @@ pub fn saved(vault: &Path) -> BTreeMap<String, BTreeSet<u16>> {
 impl Catalog {
     /// The ports to offer for a connection: those saved by Shellgate and the services of XPipe.
     pub fn ports(&self, id: &str) -> Vec<Port> {
-        let saved = self.link_vault(id).and_then(|v| v.ports.get(id)).into_iter().flatten();
-        let mut ports: Vec<Port> = saved.map(|p| Port { number: *p, service: None }).collect();
-        for (service, entry) in self.entries().filter(|(_, e)| e.type_name.ends_with("Service")) {
-            let is_here = entry.raw["host"].as_str() == Some(id) && self.refer(service, id).is_ok();
-            let number = entry.raw["remotePort"].as_u64().and_then(|p| p.try_into().ok());
-            if let Some(number) = number.filter(|n| is_here && ports.iter().all(|p| p.number != *n)) {
-                ports.push(Port { number, service: Some(entry.name.clone()) });
+        let services = self.services(id).into_iter().map(|s| s.draft);
+        let mut ports: Vec<Port> = services.map(|s| Port { number: s.port, service: Some(s.name) }).collect();
+        ports.dedup_by_key(|p| p.number);
+        for number in self.link_vault(id).and_then(|v| v.ports.get(id)).into_iter().flatten() {
+            if ports.iter().all(|p| p.number != *number) {
+                ports.push(Port { number: *number, service: None });
             }
         }
         ports.sort_by_key(|p| p.number);

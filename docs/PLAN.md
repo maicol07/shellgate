@@ -217,7 +217,7 @@ Status on 28/12/2026: written.
 
 ### 5. Repositories, tunnels and scripts
 Link to GitHub and GitLab, cloning and opening in the IDEs on Windows and WSL, tunnels, shell environments and scripts, installer.
-- Tunnels: SSH, containers (published port or internal address, from the host that has Docker), pods, and instances through Systems Manager; they listen only on `127.0.0.1` and end with the program, even if it crashes. Saved ports are in `shellgate/ports.json`; XPipe's services are only read. Tried SSH, containers on this PC and on an SSH host, WSL; pods and Systems Manager not tried.
+- Tunnels: SSH, containers (published port or internal address, from the host that has Docker), pods, and instances through Systems Manager; they listen only on `127.0.0.1` and end with the program, even if it crashes. Saved ports are in `shellgate/ports.json`; XPipe's services are added, changed and deleted from the ports of a connection (`services.rs`); those that XPipe makes by itself are only read. Tried SSH, containers on this PC and on an SSH host, WSL; pods and Systems Manager not tried.
 - Shells: root (`sudo`, or `--user 0` in containers), bash, zsh, fish or sh on opening. Shell environments with initial commands, scripts or a user are still refused: the format is not public.
 - Scripts: those of the vault that can be run, or that run at start, are run after reading their text. From the command line `--yes` is always needed. They are not edited from here.
 - A command on several systems: the same line of `sh` (PowerShell on this PC) on 8 systems at a time, with a two-minute limit; without a terminal nor questions, so `sudo` works only if it does not ask for the password.
