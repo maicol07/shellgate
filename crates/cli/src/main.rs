@@ -18,8 +18,8 @@ use shellgate_core::{
     Item, KEYRING, LAST_WINDOW, Location, Log, Mapped, Named, Outcome, Permission, Progress, Project, Publication,
     Record, Reply, RepoError, Repository, Settings, Side, Stale, Tunnel, Why, Workspace, ask_all, askpass,
     bridge_agent, check, clone, compare, copy_dir, copy_file, create_team, declared_ports, forget_password, ides,
-    launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent, repository_icon, run_here, site_icon,
-    steps, store_password, sync, unbridge_agent, visible, web_page,
+    is_signing_in, launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent, repository_icon,
+    run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
 /// Opens shells on remote and nested systems. Without a command, it starts the interface for this terminal.
@@ -775,6 +775,13 @@ fn refresh_all(catalog: &Catalog, filter: &str) -> Result<ExitCode, Box<dyn Erro
     sources.retain(|(id, _)| catalog.name(id).to_lowercase().contains(filter));
     let results: Vec<_> = std::thread::scope(|scope| {
         let work: Vec<_> = sources.iter().map(|(id, _)| (id, scope.spawn(|| refresh(catalog, id)))).collect();
+        while work.iter().any(|(_, w)| !w.is_finished()) {
+            if is_signing_in() {
+                eprintln!("sign in to AWS in the browser, or press Ctrl+C to stop");
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         work.into_iter().map(|(id, work)| (id, work.join().expect("a refresh does not panic"))).collect()
     });
     let mut code = ExitCode::SUCCESS;

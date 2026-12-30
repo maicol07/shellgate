@@ -45,8 +45,8 @@ use ratatui::{
     text::Span,
 };
 use shellgate_core::{
-    AskError, Catalog, Conflict, Item, Outcome, Reply, Script, Settings, Side, Workspace, distributions, refresh,
-    remote_url, sync,
+    AskError, Catalog, Conflict, Item, Outcome, Reply, Script, Settings, Side, Workspace, cancel_refreshes,
+    distributions, is_signing_in, refresh, remote_url, sync,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -638,12 +638,19 @@ impl App {
         if self.can_sync() {
             all.push(Command::new(&["S"], "Sync", App::sync));
         }
+        if self.is_refreshing() {
+            all.push(Command::new(&["K"], "Stop refreshing", |_| cancel_refreshes()));
+        }
         if !self.questions.is_empty() {
             all.push(Command::new(&["!"], "Conflicts", App::show_conflicts));
         }
         all.push(Command::new(&["?", "F1"], "Help", App::show_help));
         all.push(Command::new(&["q"], "Quit", App::ask_quit));
         all
+    }
+
+    fn is_refreshing(&self) -> bool {
+        self.tasks.iter().any(|t| t.label.starts_with("Refreshing "))
     }
 
     fn show_help(&mut self) {
@@ -783,7 +790,10 @@ impl App {
         if self.ports.count() > 0 {
             chip(ui, format!("⇄ {}", self.ports.count()), GOOD, act(App::show_tunnels));
         }
-        if let Some(task) = self.tasks.last() {
+        if self.is_refreshing() && is_signing_in() {
+            let text = format!("{} Sign in to AWS in the browser  ✕", ui.spinner());
+            chip(ui, text, WARN, act(|_| cancel_refreshes()));
+        } else if let Some(task) = self.tasks.last() {
             chip(ui, format!("{} {}", ui.spinner(), task.label), FAINT, act(|_| {}));
         }
     }
