@@ -5,6 +5,7 @@
 
 use std::{
     cell::Cell,
+    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -13,9 +14,9 @@ use gpui::{
     AnyElement, Bounds, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Task, Window, canvas, div,
     prelude::*, px,
 };
-use gpui_winui::icons::glyphs;
+use gpui_winui::{InfoBar, InfoBarAction, InfoBarSeverity, icons::glyphs};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use shellgate_core::{LAST_WINDOW, TerminalError, Workspace};
+use shellgate_core::{LAST_WINDOW, TerminalError, Workspace, shared_window_settings};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
@@ -176,6 +177,8 @@ pub struct Dock {
     before: Option<String>,
     /// Looks for the window, then after it.
     task: Option<Task<()>>,
+    /// The settings of Windows Terminal, if they put the other terminals in this window too.
+    shared: Option<PathBuf>,
 }
 
 impl Dock {
@@ -185,13 +188,29 @@ impl Dock {
             other => unreachable!("not a window of Windows: {other:?}"),
         };
         cx.observe_window_bounds(window, |hub, _, _| hub.place_terminal()).detach();
+        // The user comes back here after a change of the settings.
+        cx.observe_window_activation(window, |hub, window, cx| {
+            if window.is_window_active() {
+                hub.dock.shared = shared_window_settings();
+                cx.notify();
+            }
+        })
+        .detach();
         let hub = cx.weak_entity();
         // Windows closes the windows of an owner together with it.
         window.on_window_should_close(cx, move |_, cx| {
             let _ = hub.update(cx, |hub, _| hub.dock.release());
             true
         });
-        Self { owner, window: None, is_out: false, area: Rc::default(), before: None, task: None }
+        Self {
+            owner,
+            window: None,
+            is_out: false,
+            area: Rc::default(),
+            before: None,
+            task: None,
+            shared: shared_window_settings(),
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -318,6 +337,22 @@ impl Hub {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Warns that terminals opened elsewhere may end up in the window of this program.
+    pub fn shared_bar(&self) -> Option<InfoBar> {
+        let file = self.dock.shared.clone().filter(|_| self.settings.dock_terminal)?;
+        let open = InfoBarAction::button(tr!("Open its settings file"), move |_, _| {
+            let _ = std::process::Command::new("explorer.exe").arg(&file).spawn();
+        });
+        let bar = InfoBar::new("shared-terminal")
+            .severity(InfoBarSeverity::Warning)
+            .title(tr!("Other terminals may end up in this window"))
+            .message(tr!(
+                "Windows Terminal opens new instances as tabs of the last window. In its settings, under Startup, choose “Create a new window” as the new instance behavior, or write “useNew” as windowingBehavior in the file."
+            ))
+            .action(open);
+        Some(bar.closable(false).open(true))
     }
 
     /// The tab of the terminal, if it is the one that is shown.

@@ -75,6 +75,7 @@ pub use sync::{Conflict, Outcome, Side, SyncError, clone, create_team, remote_ur
 pub use team::{Mapped, Part, Publication, SharedPassword, SharedState, TeamError};
 pub use terminal::{
     LAST_WINDOW, TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal,
+    shared_window_settings,
 };
 pub use tree::{Branch, Role, Spot, add_empty, tree};
 pub use tunnel::{Port, Tunnel, TunnelError, declared_ports, page, web_page};

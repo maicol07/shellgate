@@ -171,9 +171,7 @@ impl Hub {
                     hub.configure(|s| s.dock_terminal = on, cx)
                 })
             });
-        let docked = tr!(
-            "The terminals opened here stay in a tab of Shellgate. To keep the others out of it, choose “Create a new window” as the new instance behavior in the settings of Windows Terminal."
-        );
+        let docked = tr!("The terminals opened here stay in a tab of Shellgate");
         let hub = cx.entity();
         let mica = ToggleSwitch::new("mica")
             .is_on(self.settings.mica_alt)
@@ -218,12 +216,14 @@ impl Hub {
         let about = tr!(
             "In place of the usual icons, for this workspace. Refresh the state to find the sites of EC2 and Kubernetes. Google and DuckDuckGo learn the names of your systems."
         );
-        vec![
-            card(glyphs::COMMAND_PROMPT, tr!("Terminal in this window"), docked, dock, colors),
+        let shared = self.shared_bar().map(IntoElement::into_any_element);
+        let terminal = card(glyphs::COMMAND_PROMPT, tr!("Terminal in this window"), docked, dock, colors);
+        let others = [
             card(glyphs::PICTURE, tr!("Logos of the sites"), about, logos, colors),
             card(glyphs::TIME_LANGUAGE, tr!("Language"), detail, languages, colors),
             card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica, colors),
-        ]
+        ];
+        std::iter::once(terminal).chain(shared).chain(others).collect()
     }
 
     fn project_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {

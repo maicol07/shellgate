@@ -12,6 +12,12 @@ use crate::{
     workspace::Workspace,
 };
 
+/// The packages of Windows Terminal: stable, preview and canary.
+const PACKAGES: [&str; 3] = [
+    "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
+    "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe",
+    "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe",
+];
 /// The Windows build: only this one can talk to agents on a named pipe.
 const SYSTEM_SSH: &str = r"System32\OpenSSH\ssh.exe";
 /// Color of the tabs of production systems.
@@ -154,6 +160,30 @@ pub fn cli() -> Result<PathBuf, TerminalError> {
     if cli.is_file() { Ok(cli) } else { Err(error(&cli.to_string_lossy(), std::io::ErrorKind::NotFound.into())) }
 }
 
+/// The settings file of Windows Terminal, if it opens new instances as tabs of a window that is already there.
+///
+/// It never looks at the names of the windows, so they may end up in the one of the app.
+pub fn shared_window_settings() -> Option<PathBuf> {
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    // The data of a package may stay after it is removed, its `wt.exe` does not.
+    let installed = PACKAGES.iter().filter(|p| base.join(r"Microsoft\WindowsApps").join(p).is_dir());
+    installed.map(|p| base.join("Packages").join(p).join(r"LocalState\settings.json")).find(|file| {
+        // Without a file, or with one that it cannot read, Windows Terminal uses its defaults.
+        std::fs::read_to_string(file).is_ok_and(|text| reuses_windows(&text))
+    })
+}
+
+fn reuses_windows(settings: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Chosen {
+        windowing_behavior: Option<String>,
+    }
+    let chosen = json5::from_str::<Chosen>(settings.trim_start_matches('\u{feff}'));
+    let behavior = chosen.ok().and_then(|c| c.windowing_behavior);
+    matches!(behavior.as_deref(), Some("useExisting" | "useAnyExisting"))
+}
+
 /// Windows Terminal splits its arguments at every semicolon.
 fn escape(argument: &str) -> String {
     argument.replace(';', r"\;")
@@ -162,4 +192,20 @@ fn escape(argument: &str) -> String {
 pub fn system_ssh() -> Option<String> {
     let path = PathBuf::from(std::env::var_os("SystemRoot")?).join(SYSTEM_SSH);
     path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_when_new_terminals_share_a_window() {
+        let reused =
+            "\u{feff}{ // mine\n \"windowingBehavior\": \"useAnyExisting\", /* x */ \"profiles\": {\"list\": [],}, }";
+        assert!(reuses_windows(reused));
+        assert!(reuses_windows(r#"{"windowingBehavior": "useExisting"}"#));
+        assert!(!reuses_windows(r#"{"windowingBehavior": "useNew"}"#));
+        assert!(!reuses_windows(r#"{ /* "windowingBehavior": "useExisting" */ }"#));
+        assert!(!reuses_windows("{"));
+    }
 }
