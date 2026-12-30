@@ -90,6 +90,9 @@ impl App {
         if is_open {
             add(&["Space"], "Mark", App::mark);
             add(&["c"], "Check the path", |app, item| app.diagnose(item));
+            if catalog.is_some_and(|c| c.meter(&item.id).is_ok()) {
+                add(&["u"], "CPU, memory and disk", App::show_usage);
+            }
             add(&["y"], "Copy command", |app, item| app.copy(&format!("shellgate exec {}", item.id)));
         }
         if catalog.is_some_and(|c| c.is_linkable(&item.id)) {

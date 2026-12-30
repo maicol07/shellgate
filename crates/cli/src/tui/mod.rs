@@ -14,6 +14,7 @@ mod ports;
 mod project;
 mod settings;
 mod ui;
+mod usage;
 
 use std::{
     any::Any,
@@ -135,6 +136,7 @@ pub struct App {
     project: Option<project::ProjectView>,
     ports: ports::Ports,
     check: Option<details::Diagnosis>,
+    usage: Option<usage::Usage>,
     /// The sources asked since the program started, with their last errors.
     asked: HashMap<String, Option<String>>,
     questions: Vec<Question>,
@@ -200,6 +202,7 @@ impl App {
             project: None,
             ports: ports::Ports::default(),
             check: None,
+            usage: None,
             asked: HashMap::new(),
             questions: Vec::new(),
             dialogs: Vec::new(),
@@ -280,6 +283,7 @@ impl App {
         }
         self.watch_tunnels();
         self.watch_edits();
+        self.read_usage();
     }
 
     // What the screens use.

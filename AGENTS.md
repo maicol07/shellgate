@@ -17,7 +17,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - A reference between entries goes through `Catalog::refer`, which prevents the use of those of another vault.
 - AWS, Kubernetes and Docker are queried only when the user asks, or has asked before: they may request an approval. A refresh that needs AWS goes through `sso::sign_in` first, so that profiles with the same SSO session open one page only. The automatic refresh (`Hub::refresh_old`) asks only the sources that have already answered once, and stops at the first error.
 - The key of a server is always checked by `ssh`. For an EC2 the keys that the user accepted for its other public names are accepted too (`Host::known_keys`), never those of its private address.
-- Metrics (`metrics.rs`) are read only while the overview of a tab is shown, and for a minute after, over one connection. They start by themselves only over SSH and WSL (`Meter::is_on_request`), and only if the setting allows it.
+- Metrics (`metrics.rs`) are read only while the overview of a tab is shown, and for a minute after, over one connection. They start by themselves only over SSH and WSL (`Meter::is_on_request`), and only if the setting allows it. In the TUI (`usage.rs`) they start only when the user asks, and end with their window.
 - What is not supported is refused with a `ResolveError`, never ignored.
 - Remote quoting goes only through `quote.rs`, and must hold for POSIX shells and `fish`.
 - Files are written only with `copy_file` and `copy_dir`: temporary file, version check, then rename. Never straight onto the original.
