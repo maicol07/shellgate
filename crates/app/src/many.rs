@@ -254,7 +254,7 @@ impl Hub {
         match bulk {
             Bulk::Terminals => {
                 for item in items.iter().filter(|i| i.blocked.is_none()) {
-                    self.launch(item, &Entrance::default());
+                    self.launch(item, &Entrance::default(), cx);
                 }
             }
             Bulk::Act(action) => self.act_on(items, action, cx),

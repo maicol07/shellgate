@@ -158,6 +158,23 @@ impl Hub {
 
     fn appearance_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = cx.entity();
+        let dock = ToggleSwitch::new("dock-terminal")
+            .is_on(self.settings.dock_terminal)
+            .on_content(tr!("On"))
+            .off_content(tr!("Off"))
+            .accessibility_label(tr!("Terminal in this window"))
+            .on_change(move |on, _, cx| {
+                hub.update(cx, |hub, cx| {
+                    if !on {
+                        hub.move_terminal(true, cx);
+                    }
+                    hub.configure(|s| s.dock_terminal = on, cx)
+                })
+            });
+        let docked = tr!(
+            "The terminals opened here stay in a tab of Shellgate. To keep the others out of it, choose “Create a new window” as the new instance behavior in the settings of Windows Terminal."
+        );
+        let hub = cx.entity();
         let mica = ToggleSwitch::new("mica")
             .is_on(self.settings.mica_alt)
             .on_content(tr!("On"))
@@ -202,6 +219,7 @@ impl Hub {
             "In place of the usual icons, for this workspace. Refresh the state to find the sites of EC2 and Kubernetes. Google and DuckDuckGo learn the names of your systems."
         );
         vec![
+            card(glyphs::COMMAND_PROMPT, tr!("Terminal in this window"), docked, dock, colors),
             card(glyphs::PICTURE, tr!("Logos of the sites"), about, logos, colors),
             card(glyphs::TIME_LANGUAGE, tr!("Language"), detail, languages, colors),
             card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica, colors),

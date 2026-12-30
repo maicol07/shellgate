@@ -40,6 +40,8 @@ pub struct Settings {
     pub auto_metrics: bool,
     /// Whether the app asks again, without being told, the sources that the user has already asked once.
     pub auto_refresh: bool,
+    /// Whether the app keeps its terminals in its own window.
+    pub dock_terminal: bool,
     pub language: Language,
     /// The name of one of [`crate::editors`]; `None` is the first.
     pub editor: Option<String>,
@@ -102,6 +104,7 @@ impl Default for Settings {
             mica_alt: false,
             auto_metrics: true,
             auto_refresh: true,
+            dock_terminal: true,
             language: Language::default(),
             editor: None,
             distribution: None,

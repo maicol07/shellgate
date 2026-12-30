@@ -12,6 +12,7 @@ mod branches;
 mod category;
 mod cleanup;
 mod details;
+mod dock;
 mod exchange;
 mod files;
 mod form;
@@ -58,7 +59,7 @@ fn main() {
         let settings = Settings::load().unwrap_or_default();
         rust_i18n::set_locale(settings::locale(settings.language));
         let backdrop = settings::backdrop(settings.mica_alt);
-        WinUiRoot::open_window(options, backdrop, cx, |_, cx| cx.new(hub::Hub::new)).detach();
+        WinUiRoot::open_window(options, backdrop, cx, |window, cx| cx.new(|cx| hub::Hub::new(window, cx))).detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

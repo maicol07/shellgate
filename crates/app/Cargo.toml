@@ -17,6 +17,8 @@ jiff = "1.1.1"
 tempfile = "3.27.0"
 async-channel = "2.5.0"
 # The version of GPUI.
+raw-window-handle = "0.6"
+# The version of GPUI.
 # Named by the macro `implement`.
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
@@ -28,6 +30,7 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Ole",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }

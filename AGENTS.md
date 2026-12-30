@@ -35,6 +35,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - App: `Hub::selected` is what the details, the project and the ports are about; in a tab it is the system of the tab, or one inside it. An answer that comes late looks for its own tab (`Browser::pane_of`, `Hub::log_of`), not for the one shown.
 - Windows Terminal launches `shellgate --workspace <name> exec <id>`, never the real command.
 - `gpui-pre` stays at the exact version required by `gpui-winui`.
+- Docked terminal (`dock.rs`): a Windows Terminal window named `shellgate-<pid>`, owned by ours and without borders. It covers what GPUI draws, so it has a tab of its own. Calls that wait for the other program (`attach`, `detach`) stay off the thread of the interface; before our window closes it is released, or Windows would close it too.
 - `gpui-winui` comes from the branch `combined` of the fork `maicol07/gpui-winui`: version 0.1.0 with the branches `feat/navigation-view-item-offset`, `feat/title-bar-height`, `feat/submenu-transition` (upstream PRs #92, #93 and #95) and `feat/tool-tip-fade`. Never delete `combined`: the build needs it. Drop `[patch.crates-io]` when a release has all of them.
 
 ## Commands

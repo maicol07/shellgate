@@ -30,6 +30,7 @@ use crate::{
     category::Removal,
     cleanup::Cleanup,
     details::Diagnosis,
+    dock::Dock,
     files::Browser,
     form::Form,
     icons::{self, IconChoice},
@@ -119,6 +120,7 @@ pub struct Hub {
     pub browser: Browser,
     query: SharedString,
     /// The category chosen in the menu, by id.
+    pub dock: Dock,
     pub category: Option<String>,
     pub tree: Tree,
     /// The open systems, and the one that is shown: `None` is the list.
@@ -138,7 +140,7 @@ pub struct Hub {
 }
 
 impl Hub {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (settings, error) = match Settings::load() {
             Ok(settings) => (settings, None),
             Err(error) => (Settings::default(), Some(error.to_string().into())),
@@ -181,6 +183,7 @@ impl Hub {
             browser: Browser::default(),
             query: "".into(),
             category: None,
+            dock: Dock::new(window, cx),
             tree: Tree::new(cx),
             tabs: Vec::new(),
             tab: None,
@@ -337,18 +340,15 @@ impl Hub {
     pub fn open(&mut self, item: &Item, entrance: &Entrance, cx: &mut Context<Self>) {
         self.select(Some(item.id.clone()), cx);
         self.error = None;
-        self.launch(item, entrance);
+        self.launch(item, entrance, cx);
         cx.notify();
     }
 
     /// Opens a terminal, and keeps the error of those opened before it.
-    pub fn launch(&mut self, item: &Item, entrance: &Entrance) {
-        let error = match (&item.blocked, &self.catalog) {
-            (Some(reason), _) => Some(text::blocked(reason)),
-            (None, Some(catalog)) => {
-                open_in_terminal(catalog.workspace(), item, entrance).map_err(|e| e.to_string().into()).err()
-            }
-            (None, None) => None,
+    pub fn launch(&mut self, item: &Item, entrance: &Entrance, cx: &mut Context<Self>) {
+        let error = match &item.blocked {
+            Some(reason) => Some(text::blocked(reason)),
+            None => self.in_terminal(|w, workspace| open_in_terminal(w, workspace, item, entrance), cx),
         };
         self.error = error.or(self.error.take());
     }
@@ -725,7 +725,9 @@ impl Render for Hub {
         let colors = Colors::of(cx);
         let scroll =
             |id: &'static str, page: AnyElement| ScrollViewer::new(id).size_full().child(page).into_any_element();
-        let (shown, page) = match (self.tab_page(colors, window, cx), self.page) {
+        let docked = self.dock_page(cx);
+        let is_docked = docked.is_some();
+        let (shown, page) = match (docked.or_else(|| self.tab_page(colors, window, cx)), self.page) {
             (Some(page), _) => ("tab".into(), page),
             (None, Page::Settings) => ("settings".into(), scroll("settings", self.settings_page(colors, cx))),
             (None, Page::Cleanup) => {
@@ -738,7 +740,7 @@ impl Render for Hub {
                 (format!("list/{:?}", self.category), list.into_any_element())
             }
         };
-        let has_marks = self.tab.is_some() || self.page == Page::List;
+        let has_marks = !is_docked && (self.tab.is_some() || self.page == Page::List);
         let bar = has_marks.then(|| self.bulk_bar(colors, cx)).flatten();
         let side = (has_marks && bar.is_none() || self.form.is_some()).then(|| self.side_pane(colors, cx)).flatten();
         let width = self.pane.width(side.is_some(), window, cx);

@@ -4,8 +4,8 @@ use std::{sync::Arc, time::Duration};
 
 use ratatui::{layout::Rect, style::Stylize};
 use shellgate_core::{
-    Action, Draft, Entrance, Failure, IconError, Item, Kind, LoginDraft, Mapped, Named, Png, Script, SshDraft, Step,
-    check, open_in_terminal, page, repository_icon, site_icon, steps, visible,
+    Action, Draft, Entrance, Failure, IconError, Item, Kind, LAST_WINDOW, LoginDraft, Mapped, Named, Png, Script,
+    SshDraft, Step, check, open_in_terminal, page, repository_icon, site_icon, steps, visible,
 };
 
 use super::{
@@ -267,7 +267,7 @@ impl App {
     }
 
     pub fn open_tab(&mut self, item: &Item, entrance: &Entrance) {
-        if let Err(error) = open_in_terminal(&self.workspace, item, entrance) {
+        if let Err(error) = open_in_terminal(LAST_WINDOW, &self.workspace, item, entrance) {
             self.fail(error);
         }
     }

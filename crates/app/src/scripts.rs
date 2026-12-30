@@ -152,9 +152,7 @@ impl Hub {
                     if let (Some((item, script)), Some(catalog)) = (chosen, &hub.catalog) {
                         // The terminal reads the vault again, and a synchronization may have changed it.
                         hub.error = match catalog.scripts().contains(&script) {
-                            true => {
-                                run_in_terminal(catalog.workspace(), &item, &script).err().map(|e| e.to_string().into())
-                            }
+                            true => hub.in_terminal(|w, workspace| run_in_terminal(w, workspace, &item, &script), cx),
                             false => Some(tr!("The script changed in the meantime: read it again.")),
                         };
                     }

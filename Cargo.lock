@@ -5873,6 +5873,7 @@ dependencies = [
  "gpui-winui",
  "humansize",
  "jiff 1.1.1",
+ "raw-window-handle",
  "rust-i18n",
  "serde_json",
  "shellgate-core",

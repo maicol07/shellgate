@@ -17,6 +17,7 @@ use shellgate_core::{Branch, Item, Kind, tree};
 
 use crate::{
     branches::Group,
+    dock::DOCK,
     hub::{Colors, Hub, glyph, icon_button, picture, production},
     live,
     log::LogView,
@@ -97,6 +98,12 @@ impl Hub {
         self.leave_metrics(cx);
     }
 
+    /// The system of the tab at `index` of the strip. The terminal is the last one.
+    fn tab_at(&self, index: usize) -> Option<String> {
+        let index = index.checked_sub(1)?;
+        self.tabs.get(index).map_or_else(|| self.dock.is_open().then(|| DOCK.into()), |t| Some(t.id.clone()))
+    }
+
     fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let closed = self.tabs.remove(index);
         self.browser.forget(&closed.id);
@@ -136,27 +143,29 @@ impl Hub {
                 .header(item.name.clone())
                 .icon(div().size(px(16.0)).child(picture(&self.icons, item, 16.0, colors)).into_any_element())
         });
-        let selected = self.tabs.iter().position(|t| Some(&t.id) == self.tab.as_ref()).map_or(0, |i| i + 1);
+        let terminal =
+            self.dock.is_open().then(|| TabViewItem::new(DOCK).header(tr!("Terminal")).icon(glyphs::COMMAND_PROMPT));
+        let count = 1 + self.tabs.len() + usize::from(terminal.is_some());
+        let selected = (0..count).find(|i| self.tab_at(*i) == self.tab).unwrap_or(0);
         let (select, close) = (cx.entity(), cx.entity());
-        let count = 1 + self.tabs.len();
         let tabs = TabView::new("tabs")
-            .items(std::iter::once(home).chain(tabs))
+            .items(std::iter::once(home).chain(tabs).chain(terminal))
             .selected_index(Some(selected))
             .width_mode(TabViewWidthMode::Equal)
             .add_tab_button_visible(false)
             .on_selection_changed(move |index, _, cx| {
                 select.update(cx, |hub, cx| {
-                    let id = index.checked_sub(1).and_then(|i| hub.tabs.get(i)).map(|t| t.id.clone());
+                    let id = hub.tab_at(index);
                     if id != hub.tab {
                         hub.enter_tab(id, None, cx);
                     }
                 })
             })
             .on_tab_close_requested(move |index, _, cx| {
-                close.update(cx, |hub, cx| {
-                    if index > 0 {
-                        hub.close_tab(index - 1, cx);
-                    }
+                close.update(cx, |hub, cx| match hub.tab_at(index) {
+                    Some(id) if id == DOCK => hub.close_terminal(cx),
+                    Some(_) => hub.close_tab(index - 1, cx),
+                    None => {}
                 })
             });
         // The rest of the bar moves the window.

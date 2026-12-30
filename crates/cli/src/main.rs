@@ -15,11 +15,11 @@ use std::{
 use clap::{Parser, Subcommand};
 use shellgate_core::{
     ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
-    Item, KEYRING, Location, Log, Mapped, Named, Outcome, Permission, Progress, Project, Publication, Record, Reply,
-    RepoError, Repository, Settings, Side, Stale, Tunnel, Why, Workspace, ask_all, askpass, bridge_agent, check, clone,
-    compare, copy_dir, copy_file, create_team, declared_ports, forget_password, ides, launch, link_folder,
-    open_in_terminal, origins, page, refresh, relay_agent, repository_icon, run_here, site_icon, steps, store_password,
-    sync, unbridge_agent, visible, web_page,
+    Item, KEYRING, LAST_WINDOW, Location, Log, Mapped, Named, Outcome, Permission, Progress, Project, Publication,
+    Record, Reply, RepoError, Repository, Settings, Side, Stale, Tunnel, Why, Workspace, ask_all, askpass,
+    bridge_agent, check, clone, compare, copy_dir, copy_file, create_team, declared_ports, forget_password, ides,
+    launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent, repository_icon, run_here, site_icon,
+    steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
 /// Opens shells on remote and nested systems. Without a command, it starts the interface for this terminal.
@@ -417,7 +417,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             let entrance = entrance.into();
             let item = catalog.find(&connection)?;
             Entrance::apply(&entrance, catalog.route(&item.id)?)?;
-            open_in_terminal(&workspace, &item, &entrance)?;
+            open_in_terminal(LAST_WINDOW, &workspace, &item, &entrance)?;
         }
         Action::Exec { connection, entrance, command } => {
             let item = catalog.find(&connection)?;
@@ -638,7 +638,7 @@ fn each(catalog: &Catalog, names: &[String], yes: bool, line: &str) -> Result<Ex
 
 fn environment(workspace: &Workspace, catalog: &Catalog, item: &Item) -> Result<(), Box<dyn Error>> {
     catalog.route(&item.id)?;
-    open_in_terminal(workspace, item, &Entrance::default())?;
+    open_in_terminal(LAST_WINDOW, workspace, item, &Entrance::default())?;
     if catalog.repository(&item.id).is_some() {
         let project = project(catalog, &item.id)?;
         match project.find()? {

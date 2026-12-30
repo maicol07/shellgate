@@ -19,7 +19,7 @@ Design: https://claude.ai/artifact/CHQtkDohe5yqptW2eQrwfc
 | Files over SSH | The same POSIX commands as for containers, in an `sh` session through `ssh`, `docker exec`, `wsl` | One way for hosts, containers, pods and `sudo`, where SFTP is missing. `russh-sftp` would need `tokio` and a second path | SFTP-only accounts and Windows SSH servers are left out |
 | Files in containers | POSIX commands and `tar` through `exec` | Containers usually have no SFTP | Distroless images are left out |
 | Docker, Kubernetes, AWS | The CLIs already installed, with JSON output | They reuse existing contexts, SSO and profiles | Dependency on the CLIs |
-| Terminal | External, Windows Terminal | Writing an emulator is a project of its own | No terminal inside the window, not even in the tabs |
+| Terminal | Windows Terminal, docked in a tab of the window | Writing an emulator is a project of its own | It covers what is under it. New tabs of Windows Terminal stay out only if it is set to open a new window |
 | Data | The XPipe vault format (v24+) is the native format | Two-way synchronisation without a converter | We depend on someone else's format: see "Vault" |
 | Secrets | New ones: references to 1Password (`op://`) or the system credential store (`keyring`). Those already encrypted in the vault are read and kept | No new cryptographic scheme | Secrets in the credential store are not synchronised |
 | CLI, TUI, MCP | A single `shellgate` executable, without a daemon: it reads the same files as the app | Works with the app closed too | Files need a lock while they are written |
@@ -122,7 +122,7 @@ Windows 11's Fluent language, with its own layout, icons and gate-shaped path.
 | Content and cards | Semi-transparent layers over Mica | Normal colours |
 | Fallback | Solid tint | Older Windows, or the user's choice |
 
-- Layout: a tab for the connections, then one for each open system, with overview, files, containers, ports and log. Terminals always open in Windows Terminal. In the first tab the menu is the tree of the categories, and the middle has the connections of the chosen one, subcategories included, arranged by place (`tree` in the core, shared with the TUI): server or cluster or AWS account, stack, container. The kinds are filters above the list, which keep the places around what they show.
+- Layout: a tab for the connections, then one for each open system, with overview, files, containers, ports and log. Terminals are in Windows Terminal, in the last tab or, if the user wants, on their own. In the first tab the menu is the tree of the categories, and the middle has the connections of the chosen one, subcategories included, arranged by place (`tree` in the core, shared with the TUI): server or cluster or AWS account, stack, container. The kinds are filters above the list, which keep the places around what they show.
 - Several connections: the marks in the list (Space, Ctrl or Shift and a click) open a bar with what can be done to all of them.
 - Controls: `TitleBar` with `TabView`, `NavigationView`, `AutoSuggestBox`, `ToggleButton` for the filters, `SelectorBar` in the tabs, `Expander` in the side pane, `InfoBar` for errors. The tree is ours (`branches.rs`): the `TreeView` of the library does not move and draws every line. The gate-shaped path is ours too.
 - Colour: each kind of connection has its own; the accent is for the main action, the path and the tags; states are green or red.
@@ -281,7 +281,7 @@ Approved on 28/12/2026. Each is completed in the phase shown.
 | Feature | When to reconsider it |
 |---|---|
 | Portainer | If an environment that cannot be reached over SSH is needed: Docker, Compose and Swarm cover the rest |
-| Built-in terminal | If Windows Terminal really limits the flow |
+| Built-in terminal emulator | If the docked Windows Terminal really limits the flow |
 | Built-in RDP and VNC | Never as clients of our own; at most `mstsc` is started in a tunnel |
 | macOS and Linux | After phase 5; `shellgate-core` must not prevent it |
 | Proxmox, Hyper-V, KVM, VMware, LXD, Podman, Hetzner | One at a time, when one is used |

@@ -19,6 +19,9 @@ const PRODUCTION_TAB: &str = "#C42B1C";
 /// Never wait forever: neither to connect, nor for a system that disappeared.
 const LIMITS: [&str; 4] = ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15"];
 
+/// The Windows Terminal window used last, or a new one.
+pub const LAST_WINDOW: &str = "0";
+
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
     #[error(transparent)]
@@ -96,32 +99,42 @@ fn local(catalog: &Catalog, argv: Vec<String>) -> Result<Command, TerminalError>
     Ok(command)
 }
 
-/// Opens a connection in a new Windows Terminal tab.
+/// Opens a connection in a new Windows Terminal tab, in the window with that name. If there is none, it is created.
 ///
 /// The tab runs `shellgate exec <id>`: the real command never goes through
 /// Windows Terminal or PowerShell, which would alter its quoting. The tab does
 /// not inherit this environment, so the workspace is passed as an argument.
-pub fn open_in_terminal(workspace: &Workspace, item: &Item, entrance: &Entrance) -> Result<(), TerminalError> {
-    new_tab(workspace, item, &[&["exec", &item.id], &entrance.arguments()[..]].concat())
+pub fn open_in_terminal(
+    window: &str,
+    workspace: &Workspace,
+    item: &Item,
+    entrance: &Entrance,
+) -> Result<(), TerminalError> {
+    new_tab(window, workspace, item, &[&["exec", &item.id], &entrance.arguments()[..]].concat())
 }
 
 /// Runs a script on a connection in a new tab, which stays open at the end. The user has already seen the text, and
 /// the tab refuses to run another one.
-pub fn run_in_terminal(workspace: &Workspace, item: &Item, script: &Script) -> Result<(), TerminalError> {
-    new_tab(workspace, item, &["run", &script.id, &item.id, "--approved", &script.digest(), "--wait"])
+pub fn run_in_terminal(window: &str, workspace: &Workspace, item: &Item, script: &Script) -> Result<(), TerminalError> {
+    new_tab(window, workspace, item, &["run", &script.id, &item.id, "--approved", &script.digest(), "--wait"])
 }
 
 /// Clones the repository of a connection in a new tab, in `folder` if there is one.
-pub fn clone_in_terminal(workspace: &Workspace, item: &Item, folder: Option<&Path>) -> Result<(), TerminalError> {
+pub fn clone_in_terminal(
+    window: &str,
+    workspace: &Workspace,
+    item: &Item,
+    folder: Option<&Path>,
+) -> Result<(), TerminalError> {
     let folder = folder.map(|f| f.to_string_lossy().into_owned());
     let mut arguments = vec!["clone", &item.id];
     arguments.extend(folder.iter().flat_map(|f| ["--into", f]));
-    new_tab(workspace, item, &arguments)
+    new_tab(window, workspace, item, &arguments)
 }
 
-fn new_tab(workspace: &Workspace, item: &Item, arguments: &[&str]) -> Result<(), TerminalError> {
+fn new_tab(window: &str, workspace: &Workspace, item: &Item, arguments: &[&str]) -> Result<(), TerminalError> {
     let mut command = Command::new("wt.exe");
-    command.args(["-w", "0", "new-tab", "--title", &escape(&item.name)]);
+    command.args(["-w", window, "new-tab", "--title", &escape(&item.name)]);
     if item.production {
         command.args(["--tabColor", PRODUCTION_TAB]);
     }

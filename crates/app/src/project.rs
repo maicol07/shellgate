@@ -159,10 +159,12 @@ impl Hub {
 
     /// Clones in a terminal, where `git` can ask for what it needs.
     fn clone_project(&mut self, into: Option<PathBuf>, cx: &mut Context<Self>) {
-        let (Some(view), Some(catalog)) = (&mut self.project, &self.catalog) else { return };
-        let Some(item) = self.items.iter().find(|i| i.id == view.id) else { return };
+        let Some(view) = &self.project else { return };
+        let Some(item) = self.items.iter().find(|i| i.id == view.id).cloned() else { return };
         let Some(project) = view.project.clone() else { return };
-        view.error = clone_in_terminal(catalog.workspace(), item, into.as_deref()).err().map(|e| e.to_string().into());
+        let error = self.in_terminal(|w, workspace| clone_in_terminal(w, workspace, &item, into.as_deref()), cx);
+        let Some(view) = &mut self.project else { return };
+        view.error = error;
         cx.notify();
         if view.error.is_some() || std::mem::replace(&mut view.cloning, true) {
             return;
