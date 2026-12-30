@@ -76,6 +76,9 @@ pub fn live_error(error: &LiveError) -> SharedString {
         LiveError::SignIn => tr!("Nobody signed in to AWS in the browser."),
         LiveError::Cancelled => tr!("Cancelled."),
         LiveError::Start { program, .. } => tr!("Cannot start %{program}: is it installed?", program = program),
+        LiveError::Failed(reason) if reason.starts_with("Host key verification failed") => {
+            tr!("The key of the server is new or has changed: open a terminal to verify it.")
+        }
         _ => error.to_string().into(),
     }
 }

@@ -445,7 +445,11 @@ impl Catalog {
 
     fn write_hosts(&self, dir: &Path) -> Result<std::path::PathBuf, PathsError> {
         let file = dir.join("hosts.conf");
-        paths::write_atomic(&file, &ssh_config::render(&self.ssh_hosts()))?;
+        let known = std::fs::read(paths::home()?.join(".ssh").join("known_hosts")).unwrap_or_default();
+        let keys_file = dir.join("known_hosts");
+        let (hosts, keys) = ssh_config::render(&self.ssh_hosts(), &String::from_utf8_lossy(&known), &keys_file);
+        paths::write_atomic(&keys_file, &keys)?;
+        paths::write_atomic(&file, &hosts)?;
         Ok(file)
     }
 
@@ -970,8 +974,13 @@ impl Catalog {
         let host = checked("host name", host, ssh_config::is_host)?;
         let target = target(user.as_deref(), &host, *port);
         let agent = agents.into_iter().flatten().find_map(|id| settings.agents.get(id)).or(settings.agent.as_ref());
+        // Not the private ones: many networks have the same.
+        let public = || instance.into_iter().flat_map(|i| [&i.public_ip, &i.public_name]).flatten();
+        let sites = public().flat_map(|a| self.snapshots().filter_map(move |s| s.domains.get(a)));
+        let known_as = public().chain(sites).filter(|n| !n.is_empty()).cloned().collect();
         Ok(Host {
             alias: self.aliases[id].clone(),
+            known_as,
             host,
             port: *port,
             user,

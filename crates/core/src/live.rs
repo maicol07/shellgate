@@ -400,7 +400,10 @@ pub fn run(catalog: &Catalog, route: &Route, command: &[String]) -> Result<proce
 
 /// The last line that says something.
 pub fn reason(stderr: &str) -> String {
-    stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("the command failed").into()
+    let mut lines = stderr.lines().rev().map(str::trim).filter(|l| !l.is_empty());
+    // Behind a jump host the last line is a generic one.
+    let host_key = lines.clone().find(|l| l.starts_with("Host key verification failed"));
+    host_key.or_else(|| lines.next()).unwrap_or("the command failed").into()
 }
 
 #[cfg(test)]
