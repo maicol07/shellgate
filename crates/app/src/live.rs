@@ -6,7 +6,7 @@ use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, 
 use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, InfoBarSeverity, NumberBox,
 };
-use shellgate_core::{Action, Item, Kind, refresh};
+use shellgate_core::{Action, Item, Kind, is_signing_in, refresh};
 
 use crate::{
     hub::{Colors, Hub, IconButton, icon_button, now},
@@ -96,6 +96,9 @@ impl Hub {
     /// How old the oldest answer is, or that some never came.
     pub fn freshness(&self, sources: &[String]) -> SharedString {
         let Some(catalog) = &self.catalog else { return SharedString::default() };
+        if self.is_refreshing(sources) && is_signing_in() {
+            return tr!("Sign in to AWS in the browser");
+        }
         match sources.iter().map(|s| catalog.refreshed(s)).min().flatten() {
             Some(time) => tr!("Refreshed: %{when}", when = text::ago(now().saturating_sub(time))),
             None => tr!("Never refreshed, or only in part"),

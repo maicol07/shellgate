@@ -19,8 +19,8 @@ use gpui_winui::{
     theme::{Color, ThemeVariant, keys},
 };
 use shellgate_core::{
-    Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, distributions,
-    ides, open_in_terminal, remote_url, sync, tree,
+    Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, cancel_refreshes,
+    distributions, ides, open_in_terminal, remote_url, sync, tree,
 };
 
 use crate::{
@@ -432,16 +432,15 @@ impl Hub {
             actions = actions
                 .children(refreshing.then(|| ProgressRing::new("refreshing").size(px(16.0))))
                 .child(div().text_size(px(12.0)).text_color(colors.secondary).child(self.freshness(&sources)))
-                .child(
+                .children(refreshing.then(|| {
+                    Button::new("cancel-refresh").content(tr!("Cancel")).on_click(|_, _, _| cancel_refreshes())
+                }))
+                .children((!refreshing).then(|| {
                     Button::new("refresh")
                         .content(tr!("Refresh"))
-                        .disabled(refreshing)
                         .on_click(cx.listener(move |hub, _, _, cx| hub.refresh(asked.clone(), cx)))
-                        .tool_tip(
-                            "refresh-tip",
-                            ToolTip::new(tr!("Ask again which systems there are and their state")),
-                        ),
-                );
+                        .tool_tip("refresh-tip", ToolTip::new(tr!("Ask again which systems there are and their state")))
+                }));
         }
         if has_vaults {
             actions = actions.child(icon_button("new", glyphs::ADD, tr!("New SSH connection")).on_click(cx.listener(

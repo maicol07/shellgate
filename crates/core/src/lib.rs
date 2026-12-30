@@ -25,6 +25,7 @@ mod quote;
 mod repo;
 mod script;
 mod ssh_config;
+mod sso;
 mod store;
 mod sync;
 mod team;
@@ -48,7 +49,7 @@ pub use files::{
 pub use hop::{Hop, Route};
 pub use icon::{IconError, Png, repository_icon, site_icon};
 pub use ide::{Ide, ides};
-pub use live::{LiveError, refresh};
+pub use live::{LiveError, cancel_refreshes, refresh};
 pub use many::{AskError, Reply, ask, ask_all};
 pub use operate::{Action, LOG_LINES, Log};
 pub use password::{KEYRING, PasswordError, forget as forget_password, store as store_password};
@@ -58,6 +59,7 @@ pub use repo::{
     link_folder, origins,
 };
 pub use script::{Entrance, Script, visible};
+pub use sso::is_signing_in;
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, create_team, remote_url, sync};
 pub use team::{Mapped, Part, Publication, TeamError};
 pub use terminal::{TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal};

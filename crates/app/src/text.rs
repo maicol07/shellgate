@@ -73,6 +73,8 @@ pub fn live_error(error: &LiveError) -> SharedString {
     match error {
         LiveError::Resolve(error) => blocked(error),
         LiveError::Timeout => tr!("No answer in time."),
+        LiveError::SignIn => tr!("Nobody signed in to AWS in the browser."),
+        LiveError::Cancelled => tr!("Cancelled."),
         LiveError::Start { program, .. } => tr!("Cannot start %{program}: is it installed?", program = program),
         _ => error.to_string().into(),
     }

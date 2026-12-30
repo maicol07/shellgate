@@ -1,13 +1,16 @@
 //! What exists right now on Docker, Kubernetes and AWS, read from their own programs.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     catalog::{Catalog, Origin, ResolveError},
     hop::{Cluster, Profile, Route},
-    paths, process, quote,
+    paths, process, quote, sso,
     terminal::{self, TerminalError},
 };
 
@@ -28,6 +31,10 @@ pub enum LiveError {
     Start { program: String, source: std::io::Error },
     #[error("no answer in time")]
     Timeout,
+    #[error("nobody signed in to AWS in the browser")]
+    SignIn,
+    #[error("cancelled")]
+    Cancelled,
     #[error("{0}")]
     Failed(String),
     #[error("unexpected answer: {0}")]
@@ -174,6 +181,7 @@ impl Task {
 pub fn refresh(catalog: &Catalog, source: &str) -> Result<(), LiveError> {
     let mut snapshot = match catalog.origin(source)? {
         Origin::Aws(profile) => {
+            sso::sign_in(catalog, &profile.name)?;
             let instances = instances(catalog, &profile)?;
             // Many users may not list them, or use none.
             let names = profile.command(&["s3api", "list-buckets", "--query", "Buckets[].Name", "--output", "json"]);
@@ -181,7 +189,14 @@ pub fn refresh(catalog: &Catalog, source: &str) -> Result<(), LiveError> {
             let buckets = names.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
             Snapshot { instances, buckets, ..Default::default() }
         }
-        Origin::Kubernetes(route, cluster) => Snapshot { pods: pods(catalog, &route, &cluster)?, ..Default::default() },
+        Origin::Kubernetes(route, cluster) => {
+            if route.hops.is_empty()
+                && let Some(profile) = sso::cluster_profile(catalog, &cluster)
+            {
+                sso::sign_in(catalog, &profile)?;
+            }
+            Snapshot { pods: pods(catalog, &route, &cluster)?, ..Default::default() }
+        }
         Origin::Docker(route, context) => docker(catalog, &route, &context)?,
     };
     snapshot.time = crate::catalog::now();
@@ -303,8 +318,36 @@ fn rows<T: DeserializeOwned>(text: &str) -> Result<Vec<T>, LiveError> {
     Ok(lines.map(serde_json::from_str).collect::<Result<_, _>>()?)
 }
 
-fn one(catalog: &Catalog, route: &Route, command: &[String]) -> Result<String, LiveError> {
+pub(crate) fn one(catalog: &Catalog, route: &Route, command: &[String]) -> Result<String, LiveError> {
     Ok(batch(catalog, route, &[command.to_vec()])?.remove(0).unwrap_or_default())
+}
+
+/// How many times the user cancelled the refreshes.
+static CANCELLED: AtomicU64 = AtomicU64::new(0);
+
+/// Stops the refreshes that are running.
+pub fn cancel_refreshes() {
+    CANCELLED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Like [`run`], for what [`cancel_refreshes`] stops.
+pub(crate) fn ask(
+    catalog: &Catalog,
+    route: &Route,
+    command: &[String],
+    timeout: Duration,
+) -> Result<process::Output, LiveError> {
+    let before = CANCELLED.load(Ordering::Relaxed);
+    let is_cancelled = || CANCELLED.load(Ordering::Relaxed) != before;
+    let mut command = terminal::background(catalog, route, command)?;
+    let program = command.get_program().to_string_lossy().into_owned();
+    let output = process::run_until(&mut command, timeout, is_cancelled);
+    let output = output.map_err(|source| LiveError::Start { program, source })?;
+    match output.status {
+        Some(_) => Ok(output),
+        None if is_cancelled() => Err(LiveError::Cancelled),
+        None => Err(LiveError::Timeout),
+    }
 }
 
 /// Runs commands in one connection. The first must succeed; the others give `None` when they fail.
@@ -312,7 +355,7 @@ fn batch(catalog: &Catalog, route: &Route, commands: &[Vec<String>]) -> Result<V
     if route.hops.is_empty() {
         let mut out = Vec::new();
         for command in commands {
-            let output = run(catalog, route, command)?;
+            let output = ask(catalog, route, command, TIMEOUT)?;
             match output.success() {
                 true => out.push(Some(String::from_utf8_lossy(&output.stdout).into_owned())),
                 false if out.is_empty() => return Err(LiveError::Failed(reason(&output.stderr))),
@@ -329,7 +372,7 @@ fn batch(catalog: &Catalog, route: &Route, commands: &[Vec<String>]) -> Result<V
             format!("{}{}; printf '\\036%s\\036' $?", quote::join(c), if i > 0 { " 2>/dev/null" } else { "" })
         })
         .collect();
-    let output = run(catalog, route, &["sh".into(), "-c".into(), script.join("; ")])?;
+    let output = ask(catalog, route, &["sh".into(), "-c".into(), script.join("; ")], TIMEOUT)?;
     let text = String::from_utf8_lossy(&output.stdout);
     let out = split(&text);
     if out.len() != commands.len() || out[0].is_none() {

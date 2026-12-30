@@ -14,7 +14,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - Processes that can hang (network, agents) go through `process::run`, with a time limit.
 - Every vault value is untrusted input: it goes through `ssh_config::is_safe`, or a stricter check, before it reaches a command or a configuration file.
 - A reference between entries goes through `Catalog::refer`, which prevents the use of those of another vault.
-- AWS, Kubernetes and Docker are queried only when the user asks, or has asked before: they may request an approval.
+- AWS, Kubernetes and Docker are queried only when the user asks, or has asked before: they may request an approval. A refresh that needs AWS goes through `sso::sign_in` first, so that profiles with the same SSO session open one page only.
 - What is not supported is refused with a `ResolveError`, never ignored.
 - Remote quoting goes only through `quote.rs`, and must hold for POSIX shells and `fish`.
 - Files are written only with `copy_file` and `copy_dir`: temporary file, version check, then rename. Never straight onto the original.

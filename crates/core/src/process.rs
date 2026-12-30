@@ -29,6 +29,11 @@ impl Output {
 
 /// Runs a command without a window, and stops it with its children after `timeout`.
 pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    run_until(command, timeout, || false)
+}
+
+/// Like [`run`], but also stops when `is_cancelled` says so.
+pub fn run_until(command: &mut Command, timeout: Duration, is_cancelled: impl Fn() -> bool) -> io::Result<Output> {
     hide(command);
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let stdout = collect(child.stdout.take().expect("stdout is piped"));
@@ -38,7 +43,7 @@ pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Output> {
         if let Some(status) = child.try_wait()? {
             break Some(status);
         }
-        if start.elapsed() > timeout {
+        if start.elapsed() > timeout || is_cancelled() {
             stop_tree(child.id());
             let _ = child.kill();
             child.wait()?;
@@ -106,6 +111,11 @@ mod tests {
         let output = run(&mut stuck, Duration::from_millis(700)).unwrap();
         assert!(output.status.is_none() && start.elapsed() < Duration::from_secs(5));
         assert!(String::from_utf8_lossy(&output.stdout).starts_with("before"));
+        let mut stuck = Command::new("cmd");
+        stuck.args(["/c", "%SystemRoot%\\System32\\ping -n 30 127.0.0.1"]);
+        let start = Instant::now();
+        let output = run_until(&mut stuck, Duration::from_secs(20), || start.elapsed() > DRAIN).unwrap();
+        assert!(output.status.is_none() && start.elapsed() < Duration::from_secs(5), "cancelled");
         assert!(run(Command::new("cmd").args(["/c", "exit 0"]), DRAIN).unwrap().success());
     }
 }
