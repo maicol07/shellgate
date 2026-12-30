@@ -907,6 +907,21 @@ impl Catalog {
         }
     }
 
+    /// The login that the categories give to an instance without its own.
+    fn default_login(&self, id: &str, place: &Place) -> Option<Access<'_>> {
+        // One that is not in the vault is in the category of its source.
+        let entry = self.entry(id).or_else(|_| self.entry(place.source())).ok()?;
+        let vault = self.vault_of(&entry.id).filter(|v| v.team.is_none())?;
+        let category = |id: &str| self.vaults.iter().filter(|v| reaches(vault, v)).find_map(|v| v.categories.get(id));
+        let line = std::iter::successors(category(&entry.category), |c| category(c.parent.as_deref()?));
+        let identity = line.take(MAX_DEPTH).find_map(|c| c.default_identity())?;
+        // Like XPipe, it ignores one that no longer exists.
+        match &self.refer(&entry.id, identity).ok()?.store {
+            Store::LocalIdentity(login) | Store::SyncedIdentity(login) => Some(Access::new(identity, login)),
+            _ => None,
+        }
+    }
+
     /// What an identity of a team is on this PC. The password of a personal
     /// identity is never used for the systems of a team.
     fn mapped<'a>(&'a self, id: &'a str) -> Option<Access<'a>> {
@@ -959,12 +974,20 @@ impl Catalog {
                 _ => return Err(ResolveError::UnsupportedOption("a gateway that is not an SSH host")),
             },
         };
-        let login = self.login(id, identity.as_ref())?;
+        let own_login = self.login(id, identity.as_ref())?;
+        let is_own = own_login.is_some();
+        let login = own_login.or_else(|| self.default_login(id, place.as_ref()?));
         let user = login
             .as_ref()
+            .filter(|_| is_own)
             .and_then(|l| l.user)
             // `ssh` would use the name of the Windows user, which no image has.
-            .or_else(|| place.as_ref().map(|_| instance.and_then(|i| i.user.as_deref()).unwrap_or("ec2-user")))
+            .or_else(|| {
+                // What the image says is about this instance, the identity of the category about all of them.
+                let by_image = instance.and_then(|i| i.user.as_deref());
+                let user = by_image.or_else(|| login.as_ref()?.user).unwrap_or("ec2-user");
+                place.as_ref().map(|_| user)
+            })
             .map(|u| checked("user name", u, ssh_config::is_user))
             .transpose()?;
         let key = login.as_ref().and_then(|l| l.key);
@@ -1098,8 +1121,12 @@ impl Catalog {
         let Some(vault) = self.target(id) else { return Vec::new() };
         match &vault.team {
             Some(team) => sorted(team.identities.iter().map(|(id, name)| Named { id: id.clone(), name: name.clone() })),
-            None => sorted(self.named(|v| reaches(vault, v), is_identity)),
+            None => self.identities_within(vault),
         }
+    }
+
+    pub(crate) fn identities_within(&self, vault: &Vault) -> Vec<Named> {
+        sorted(self.named(|v| reaches(vault, v), is_identity))
     }
 
     /// The SSH connections, by name.
@@ -1950,6 +1977,7 @@ mod tests {
             ("old", json!({"type": "docker", "context": "ctx", "containerName": "old"})),
             ("aws", json!({"type": "awsProfile", "name": "work", "region": "eu-west-1", "sourceFromFile": true})),
             ("ec2", json!({"type": "awsEc2Group", "parent": "aws"})),
+            ("deployer", json!({"type": "localIdentity", "username": "deploy"})),
             ("box", json!({"type": "awsEc2Instance", "parent": "ec2", "instanceId": "i-1", "useSsm": false})),
             ("ssm", json!({"type": "awsEc2Instance", "parent": "ec2", "instanceId": "i-3", "useSsm": true})),
             (
@@ -1986,6 +2014,14 @@ mod tests {
             ),
         ]);
         let mut c = catalog(&stores, "");
+        // The nearest category without a default takes the one above.
+        for (id, file) in [
+            ("inner", json!({"name": "Inner", "parentUuid": "outer", "config": {"defaultIdentityStore": null}})),
+            ("outer", json!({"name": "Outer", "parentUuid": null, "config": {"defaultIdentityStore": "deployer"}})),
+        ] {
+            c.vaults[0].categories.insert(id.into(), serde_json::from_value(file).unwrap());
+        }
+        c.vaults[0].entries.get_mut("aws").unwrap().category = "inner".into();
         c = Catalog::new(Workspace::default(), c.vaults, "", HashMap::new(), live);
         let docker = |alias: &str, context: &str, name: &str| {
             vec![Hop::Ssh { alias: alias.into() }, Hop::Docker { context: context.into(), container: name.into() }]
@@ -2003,6 +2039,7 @@ mod tests {
 
         assert_eq!(hops("box"), Ok(vec![Hop::Ssh { alias: "sg-box".into() }]));
         assert_eq!(c.find("box").unwrap().detail, "ubuntu@10.1.0.1");
+        assert_eq!(c.find("Batch").unwrap().detail, "deploy@10.1.0.2", "its image does not tell the user");
         let shown = |name: &str| c.find(name).unwrap();
         assert_eq!(shown("old").state.unwrap().text, "missing");
         assert_eq!((shown("cache").group.as_str(), shown("db").editable), ("Manager · shop", true));

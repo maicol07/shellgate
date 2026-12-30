@@ -101,6 +101,15 @@ pub struct Category {
     /// The first ones, "All connections" and the like, have none.
     #[serde(rename = "parentUuid", default)]
     pub parent: Option<String>,
+    #[serde(default)]
+    config: Value,
+}
+
+impl Category {
+    /// The identity for the systems in it that have none. The categories inside follow it, if they have no other.
+    pub fn default_identity(&self) -> Option<&str> {
+        self.config["defaultIdentityStore"].as_str()
+    }
 }
 
 #[derive(Deserialize, Default)]

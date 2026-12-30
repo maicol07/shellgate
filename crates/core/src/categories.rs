@@ -16,6 +16,8 @@ pub struct CategoryDraft {
     pub name: String,
     /// `None` for those directly in the vault.
     pub parent: Option<String>,
+    /// See [`crate::vault::Category::default_identity`].
+    pub identity: Option<String>,
 }
 
 /// A category and those above it, nearest first, or `None` if it is not for connections.
@@ -54,7 +56,7 @@ impl Catalog {
         }
     }
 
-    /// Whether it is the one of every vault, which can only change its name.
+    /// Whether it is the one of every vault, which cannot be moved or deleted.
     pub fn is_default_category(id: &str) -> bool {
         id == DEFAULT_CATEGORY
     }
@@ -62,7 +64,11 @@ impl Catalog {
     /// The fields of a category that can be changed, if any.
     pub fn category_draft(&self, id: &str) -> Option<CategoryDraft> {
         let category = &self.category_vault(id)?.categories[id];
-        Some(CategoryDraft { name: category.name.clone(), parent: category.parent.clone().filter(|p| p != ALL) })
+        Some(CategoryDraft {
+            name: category.name.clone(),
+            parent: category.parent.clone().filter(|p| p != ALL),
+            identity: category.default_identity().map(Into::into),
+        })
     }
 
     /// Where a category can go, or a new one in `parent`.
@@ -74,6 +80,15 @@ impl Catalog {
         let Some(vault) = vault else { return Vec::new() };
         let is_inside = |c: &Named| id.is_some_and(|id| line(vault, &c.id).is_some_and(|l| l.contains(&id)));
         choices(vault).into_iter().filter(|c| !is_inside(c)).collect()
+    }
+
+    /// The identities that can be the default of a category, or of a new one in `parent`.
+    pub fn identities_for_category(&self, id: Option<&str>, parent: Option<&str>) -> Vec<Named> {
+        let vault = match id {
+            Some(id) => self.category_vault(id),
+            None => self.new_category_vault(parent),
+        };
+        vault.map(|v| self.identities_within(v)).unwrap_or_default()
     }
 
     /// The categories for a connection, or for a new one without `id`. What is
@@ -107,9 +122,10 @@ impl Catalog {
             None => Vec::new(),
         };
         let parent = draft.parent.as_deref().unwrap_or(ALL);
+        let fields = (draft.name.as_str(), parent, draft.identity.as_deref());
         let Some(id) = id else {
             let id = uuid::Uuid::new_v4().to_string();
-            return edit::create_category(&vault.dir, &id, &draft.name, parent, &rfc3339(now())).map(|()| id);
+            return edit::create_category(&vault.dir, &id, fields, &rfc3339(now())).map(|()| id);
         };
         if above.contains(&id) {
             return Err(EditError::InsideItself);
@@ -117,7 +133,7 @@ impl Catalog {
         if Self::is_default_category(id) && self.category_draft(id).is_some_and(|old| old.parent != draft.parent) {
             return Err(EditError::DefaultCategory);
         }
-        edit::update_category(&vault.dir, id, &draft.name, parent).map(|()| id.into())
+        edit::update_category(&vault.dir, id, fields).map(|()| id.into())
     }
 
     /// Deletes a category. What is in it goes to the one above, or in the default
@@ -177,8 +193,11 @@ mod tests {
         assert_eq!(c.parents_for(Some("work"), None).len(), 1, "neither itself nor what is in it");
         assert!(c.categories_for(Some("shell")).is_empty() && c.categories_for(Some("web")).len() == 3);
 
-        let draft =
-            |name: &str, parent: Option<&str>| CategoryDraft { name: name.into(), parent: parent.map(Into::into) };
+        let draft = |name: &str, parent: Option<&str>| CategoryDraft {
+            name: name.into(),
+            parent: parent.map(Into::into),
+            identity: None,
+        };
         assert!(matches!(c.save_category(Some("work"), &draft("x", Some("client"))), Err(EditError::InsideItself)));
         assert!(matches!(c.save_category(None, &draft(" ", None)), Err(EditError::Invalid(_))));
         assert!(matches!(c.save_category(None, &draft("x", Some("keys"))), Err(EditError::ReadOnly)));
@@ -221,6 +240,12 @@ mod tests {
         c.save_category(Some("client"), &draft("ACME", Some("work"))).unwrap();
         let expected = json!({"name": "ACME", "parentUuid": "work", "new": 1});
         assert_eq!(read(dir, "categories/client/category.json"), expected);
+        let with_identity = CategoryDraft { identity: Some("me".into()), ..draft("ACME", Some("work")) };
+        c.save_category(Some("client"), &with_identity).unwrap();
+        let expected =
+            json!({"name": "ACME", "parentUuid": "work", "new": 1, "config": {"defaultIdentityStore": "me"}});
+        assert_eq!(read(dir, "categories/client/category.json"), expected);
+        assert_eq!(load(dir).category_draft("client"), Some(with_identity));
         let c = load(dir);
         let new = c.parents_for(None, None).into_iter().find(|n| n.name == "work / ACME / Nuova").unwrap().id;
         let file = read(dir, &format!("categories/{new}/category.json"));

@@ -16,6 +16,7 @@ pub struct CategoryForm {
     pub id: Option<String>,
     pub draft: CategoryDraft,
     parents: Vec<Named>,
+    identities: Vec<Named>,
     pub icon: IconChoice,
 }
 
@@ -39,14 +40,21 @@ impl CategoryForm {
     fn new(catalog: &Catalog, parent: Option<&str>) -> Self {
         // One that cannot be changed, such as that of a team, cannot have others in it.
         let parent = parent.filter(|p| catalog.category_draft(p).is_some());
-        let draft = CategoryDraft { name: String::new(), parent: parent.map(Into::into) };
-        Self { id: None, parents: catalog.parents_for(None, parent), draft, icon: IconChoice::default() }
+        let draft = CategoryDraft { name: String::new(), parent: parent.map(Into::into), identity: None };
+        Self {
+            id: None,
+            parents: catalog.parents_for(None, parent),
+            identities: catalog.identities_for_category(None, parent),
+            draft,
+            icon: IconChoice::default(),
+        }
     }
 
     fn edit(catalog: &Catalog, id: &str) -> Option<Self> {
         let draft = catalog.category_draft(id)?;
         let parents = catalog.parents_for(Some(id), None);
-        Some(Self { id: Some(id.into()), parents, draft, icon: IconChoice::of(Some(id)) })
+        let identities = catalog.identities_for_category(Some(id), None);
+        Some(Self { id: Some(id.into()), parents, identities, draft, icon: IconChoice::of(Some(id)) })
     }
 
     pub fn finished(&self) -> CategoryDraft {
@@ -56,6 +64,14 @@ impl CategoryForm {
     pub fn render(&self, error: Option<InfoBar>, cx: &mut Context<Hub>) -> AnyElement {
         let title = if self.id.is_some() { tr!("Edit category") } else { tr!("New category") };
         let control = |name| SharedString::from(format!("category/{}/{name}", self.id.as_deref().unwrap_or_default()));
+        let selected = self.identities.iter().position(|i| Some(&i.id) == self.draft.identity.as_ref());
+        let names = self.identities.iter().map(|i| i.name.clone());
+        let names = std::iter::once(tr!("That of the category above, if any").to_string()).chain(names).collect();
+        let selected = Some(selected.map_or(0, |i| i + 1));
+        let label = tr!("Default identity, for the EC2 instances without one");
+        let identity = choice(control("identity").into(), label, names, selected, cx, |form: &mut Self, index| {
+            form.draft.identity = index.checked_sub(1).and_then(|i| form.identities.get(i)).map(|i| i.id.clone());
+        });
         let form = pane(title, error).child(text_box(
             control("name").into(),
             tr!("Name"),
@@ -64,7 +80,7 @@ impl CategoryForm {
             |form: &mut Self, text| form.draft.name = text,
         ));
         if self.id.as_deref().is_some_and(Catalog::is_default_category) {
-            return form.into_any_element();
+            return form.child(identity).into_any_element();
         }
         let selected = self.parents.iter().position(|p| Some(&p.id) == self.draft.parent.as_ref());
         let names = self.parents.iter().map(|p| p.name.clone());
@@ -73,6 +89,7 @@ impl CategoryForm {
         form.child(choice(control("parent").into(), tr!("Inside"), names, selected, cx, |form: &mut Self, index| {
             form.draft.parent = index.checked_sub(1).and_then(|i| form.parents.get(i)).map(|p| p.id.clone());
         }))
+        .child(identity)
         .into_any_element()
     }
 }

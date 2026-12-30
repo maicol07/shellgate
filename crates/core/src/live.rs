@@ -234,16 +234,17 @@ fn instances(catalog: &Catalog, profile: &Profile) -> Result<Vec<Instance>, Live
         );
     }
     for instance in &mut found {
-        instance.user = users.get(&instance.image).map(|u| u.to_string());
+        instance.user = users.get(&instance.image).copied().flatten().map(String::from);
     }
     Ok(found)
 }
 
-/// The user that the makers of the common images chose.
-fn image_user(image: &str) -> &'static str {
+/// The user that the makers of the common images chose. The name of a custom image often says nothing.
+fn image_user(image: &str) -> Option<&'static str> {
     let image = image.to_lowercase();
     let known = [("ubuntu", "ubuntu"), ("debian", "admin"), ("centos", "centos"), ("rocky", "rocky")];
-    known.into_iter().find(|(name, _)| image.contains(name)).map_or("ec2-user", |(_, user)| user)
+    let amazon = ["amzn", "al2023", "rhel", "suse"].map(|name| (name, "ec2-user"));
+    known.into_iter().chain(amazon).find(|(name, _)| image.contains(name)).map(|(_, user)| user)
 }
 
 fn pods(catalog: &Catalog, route: &Route, cluster: &Cluster) -> Result<Vec<Pod>, LiveError> {
@@ -435,7 +436,8 @@ mod tests {
         let found = pod("shop\tweb-1\tPending\t").unwrap();
         assert_eq!((found.name.as_str(), found.phase.as_str(), found.node), ("web-1", "Pending", None));
         assert!(pod("").is_none());
-        assert_eq!(image_user("ubuntu/images/hvm-ssd/ubuntu-noble-24.04"), "ubuntu");
-        assert_eq!(image_user("al2023-ami-2023.6"), "ec2-user");
+        assert_eq!(image_user("ubuntu/images/hvm-ssd/ubuntu-noble-24.04"), Some("ubuntu"));
+        assert_eq!(image_user("al2023-ami-2023.6"), Some("ec2-user"));
+        assert_eq!(image_user("backup of the CRM"), None);
     }
 }

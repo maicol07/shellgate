@@ -188,13 +188,18 @@ fn category_file(vault: &Path, id: &str) -> PathBuf {
     vault.join("categories").join(id).join("category.json")
 }
 
-pub fn create_category(vault: &Path, id: &str, name: &str, parent: &str, now: &str) -> Result<(), EditError> {
+pub fn create_category(
+    vault: &Path,
+    id: &str,
+    (name, parent, identity): (&str, &str, Option<&str>),
+    now: &str,
+) -> Result<(), EditError> {
     let _lock = lock(vault)?;
     let category = json!({
         "uuid": id, "name": name, "parentUuid": parent,
         "config": {
             "color": null, "confirmAllConfigurationChanges": null, "confirmAllModifications": null,
-            "defaultGatewayStore": null, "defaultIdentityStore": null, "dontAllowScripts": null,
+            "defaultGatewayStore": null, "defaultIdentityStore": identity, "dontAllowScripts": null,
             // Otherwise XPipe would keep it out of the repository.
             "sync": true,
         },
@@ -203,12 +208,19 @@ pub fn create_category(vault: &Path, id: &str, name: &str, parent: &str, now: &s
     write(&category_file(vault, id), &category)
 }
 
-pub fn update_category(vault: &Path, id: &str, name: &str, parent: &str) -> Result<(), EditError> {
+pub fn update_category(
+    vault: &Path,
+    id: &str,
+    (name, parent, identity): (&str, &str, Option<&str>),
+) -> Result<(), EditError> {
     let _lock = lock(vault)?;
     let file = category_file(vault, id);
     let old = read(&file)?;
     let mut new = old.clone();
     (new["name"], new["parentUuid"]) = (json!(name), json!(parent));
+    if old["config"]["defaultIdentityStore"] != json!(identity) {
+        new["config"]["defaultIdentityStore"] = json!(identity);
+    }
     if new != old { write(&file, &new) } else { Ok(()) }
 }
 
