@@ -33,7 +33,7 @@ use crate::{
     icons::{self, IconChoice},
     live::{Request, Source},
     many::Many,
-    motion::{Pane, Wheel, clip, enter},
+    motion::{Pane, Wheel, appear, clip, enter},
     ports::Ports,
     project::ProjectView,
     settings::NewVault,
@@ -492,10 +492,12 @@ impl Hub {
         }
         page = page.children(self.open_tunnels(colors, cx)).child(self.filters(colors, cx));
         if !recent.is_empty() {
+            let shown = recent.iter().map(|i| i.id.as_str()).collect::<Vec<_>>().join("/");
             let cards = recent.into_iter().enumerate().map(|(i, item)| self.recent_card(i, item, colors, cx));
+            let cards = div().flex().gap(px(8.0)).pb(px(12.0)).children(cards);
             page = page
                 .child(div().text_color(colors.secondary).child(tr!("Recent")))
-                .child(div().flex().gap(px(8.0)).pb(px(12.0)).children(cards));
+                .child(appear(format!("recent/{shown}"), cards));
         }
         if groups.is_empty() && self.error.is_none() {
             page = page.child(div().text_color(colors.secondary).child(tr!("No connection matches the search.")));
@@ -595,10 +597,11 @@ impl Hub {
     }
 
     fn recent(&self) -> Vec<Item> {
-        if self.section.is_some() || self.category.is_some() || !self.query.is_empty() {
+        if !self.query.is_empty() {
             return Vec::new();
         }
-        let mut used: Vec<&Item> = self.items.iter().filter(|i| i.last_used.is_some() && i.blocked.is_none()).collect();
+        let is_shown = |i: &&Item| i.last_used.is_some() && i.blocked.is_none() && self.is_wanted(i, "");
+        let mut used: Vec<&Item> = self.items.iter().filter(is_shown).collect();
         used.sort_by_key(|i| std::cmp::Reverse(i.last_used));
         used.into_iter().take(RECENT).cloned().collect()
     }
