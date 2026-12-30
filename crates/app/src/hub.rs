@@ -562,6 +562,7 @@ impl Hub {
                     hub.update(cx, |hub, cx| {
                         // A second click on a filter removes it.
                         hub.section = kind.filter(|_| hub.section != kind);
+                        hub.tree.rearrange();
                         cx.notify();
                     })
                 })

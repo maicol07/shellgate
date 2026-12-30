@@ -36,6 +36,9 @@ const UNFOLD: Duration = Duration::from_millis(200);
 /// The height of the bar of the selected line.
 const BAR: f32 = 16.0;
 const SLIDE: Duration = Duration::from_millis(350);
+/// How long the lines take to reach their place when the filter changes, and from how far at most.
+const REARRANGE: Duration = Duration::from_millis(300);
+const FAR: f32 = 3.0 * ROW;
 /// Lines further than this from the window are only a space.
 const NEAR: f32 = 400.0;
 
@@ -60,7 +63,23 @@ pub struct Tree {
     bar: Rc<RefCell<Option<Bar>>>,
     /// The lines that are not at rest, by id.
     lights: Rc<RefCell<HashMap<String, Light>>>,
+    rearranged: Option<Rearranged>,
     pub scroll: ScrollViewHandle,
+}
+
+/// Where the lines were before the filter changed, by id.
+struct Rearranged {
+    from: HashMap<String, f32>,
+    /// The first picture of the new filter.
+    since: Cell<Option<Instant>>,
+}
+
+/// How far a line is drawn from its place, and how visible it is: the new ones appear, the others slide.
+fn on_the_way(from: Option<f32>, to: f32, t: f32) -> (f32, f32) {
+    match from {
+        Some(from) => ((from - to).clamp(-FAR, FAR) * (1.0 - ease_out(t)), 1.0),
+        None => (0.0, ease_out(t)),
+    }
 }
 
 /// What the mouse and the selection make appear on a line.
@@ -100,6 +119,8 @@ struct Line {
     fold: Option<(String, bool)>,
     parent: Option<String>,
     item: Option<Item>,
+    /// Its place, from the top of the tree.
+    y: f32,
 }
 
 /// Systems shown together, in a frame with their category.
@@ -147,8 +168,15 @@ impl Tree {
             top: Rc::default(),
             bar: Rc::default(),
             lights: Rc::default(),
+            rearranged: None,
             scroll: ScrollViewHandle::new(),
         }
+    }
+
+    /// The lines go from where they are now to where the next filter puts them.
+    pub fn rearrange(&mut self) {
+        let from = self.lines.borrow().iter().map(|l| (l.id.clone(), l.y)).collect();
+        self.rearranged = Some(Rearranged { from, since: Cell::default() });
     }
 
     /// The marks of what is still there.
@@ -190,6 +218,8 @@ struct Drawing<'a> {
     cursor_shown: bool,
     height: f32,
     y: f32,
+    /// How far the group being drawn is from its place.
+    group_shift: f32,
     lines: Vec<Line>,
     /// Whether something is still moving.
     moving: bool,
@@ -217,6 +247,16 @@ impl Drawing<'_> {
         });
         self.moving |= t < 1.0;
         (key, open, t.min(1.0))
+    }
+
+    /// How far what comes next is drawn from its place, and how visible it is.
+    fn rearranging(&mut self, id: &str) -> (f32, f32) {
+        let Some(rearranged) = self.hub.tree.rearranged.as_ref().filter(|_| !self.still) else { return (0.0, 1.0) };
+        let start = rearranged.since.get().unwrap_or_else(Instant::now);
+        rearranged.since.set(Some(start));
+        let t = start.elapsed().as_secs_f32() / REARRANGE.as_secs_f32();
+        self.moving |= t < 1.0;
+        on_the_way(rearranged.from.get(id).copied(), self.y, t.min(1.0))
     }
 
     fn is_near(&self) -> bool {
@@ -254,11 +294,13 @@ impl Drawing<'_> {
         let Branch { spot, item, children, .. } = branch;
         let (key, open, shown) = self.fold(&spot.id, self.is_open);
         let fold = (!children.is_empty()).then_some((key, open));
-        let line = Line { id: spot.id.clone(), fold, parent: Some(parent.into()), item: item.cloned() };
+        let line = Line { id: spot.id.clone(), fold, parent: Some(parent.into()), item: item.cloned(), y: self.y };
         let row = match self.is_near() {
             true => {
+                let (shift, opacity) = self.rearranging(&spot.id);
                 let row = self.row(&line, &spot.name, spot.kind.unwrap_or(Kind::Other), holds, depth, shown, cx);
-                row.into_any_element()
+                // The group it is in already moves.
+                row.top(px(shift - self.group_shift)).opacity(opacity).into_any_element()
             }
             false => div().h(px(ROW)).into_any_element(),
         };
@@ -529,6 +571,7 @@ impl Hub {
             cursor_shown: self.tree.focus.is_focused(window) && window.last_input_was_keyboard(),
             height: f32::from(window.viewport_size().height),
             y: 0.0,
+            group_shift: 0.0,
             lines: Vec::new(),
             moving: false,
             still: cx.reduce_motion(),
@@ -674,11 +717,13 @@ impl Drawing<'_> {
                 .bg(colors.card)
                 .children(below);
         }
+        let (shift, opacity) = self.rearranging(&group.id);
+        self.group_shift = shift;
         let slide = |open: bool| if open { EXPAND } else { COLLAPSE };
         let (key, open, t) = self.progress(&group.id, true, |open| slide(open).0);
         let is_moving = t < 1.0;
         let id = SharedString::from(key.clone());
-        let line = Line { id: group.id.clone(), fold: Some((key, open)), parent: None, item: None };
+        let line = Line { id: group.id.clone(), fold: Some((key, open)), parent: None, item: None, y: self.y };
         let has_cursor = self.cursor_shown && self.hub.tree.cursor.as_ref() == Some(&line.id);
         let header = div()
             .flex()
@@ -723,7 +768,8 @@ impl Drawing<'_> {
             frame.when(self.hub.tree.reveal.get(), |d| d.child(self.reveal()))
         });
         // The control takes all its space at once: here what is below follows its edge.
-        let space = div().relative().w_full().flex_none().child(expander).children(cursor);
+        let space = div().relative().top(px(shift)).opacity(opacity).w_full().flex_none().child(expander);
+        let space = space.children(cursor);
         if is_moving { space.h(px(HEADER + height)).overflow_hidden() } else { space }
     }
 }
@@ -761,6 +807,14 @@ mod tests {
         }
         assert_eq!(slide(None, 48.0, 0.0), (56.0, 56.0));
         assert_eq!(slide(None, 48.0, 1.0), (48.0, 64.0));
+    }
+
+    #[test]
+    fn the_lines_go_where_the_new_filter_puts_them() {
+        assert_eq!(on_the_way(Some(96.0), 48.0, 0.0), (48.0, 1.0));
+        assert_eq!(on_the_way(Some(96.0), 48.0, 1.0), (0.0, 1.0));
+        assert_eq!(on_the_way(Some(9000.0), 0.0, 0.0), (FAR, 1.0), "not across the whole list");
+        assert_eq!((on_the_way(None, 48.0, 0.0), on_the_way(None, 48.0, 1.0)), ((0.0, 0.0), (0.0, 1.0)));
     }
 
     #[test]
