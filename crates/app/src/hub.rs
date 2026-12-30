@@ -210,8 +210,13 @@ impl Hub {
         self.loading = true;
         let load = cx.background_spawn(async {
             let workspace = Workspace::choose(None, None).map_err(|e| e.to_string())?;
-            let remotes = workspace.vaults.iter().filter_map(|v| remote_url(v)).collect::<Vec<_>>();
-            let catalog = Catalog::load(&workspace).map_err(|e| e.to_string())?;
+            // Git takes as long as the vault.
+            let (remotes, catalog) = std::thread::scope(|scope| {
+                let remotes = scope.spawn(|| workspace.vaults.iter().filter_map(|v| remote_url(v)).collect::<Vec<_>>());
+                let catalog = Catalog::load(&workspace);
+                (remotes.join().expect("asking Git does not panic"), catalog)
+            });
+            let catalog = catalog.map_err(|e| e.to_string())?;
             let items = catalog.items();
             let icons = icons::load(&catalog, &items);
             let agents = Agents::load(&catalog, &items)?;
@@ -266,10 +271,11 @@ impl Hub {
         let work = cx.background_spawn(async move {
             let mut questions = Vec::new();
             let mut error = None;
+            let mut has_changed = false;
             for vault in vaults {
                 let choices: Vec<_> = answers.iter().filter(|(v, _)| *v == vault).map(|(_, c)| c.clone()).collect();
                 match sync(&vault, &choices) {
-                    Ok(Outcome::Synced { .. }) => {}
+                    Ok(Outcome::Synced { received, .. }) => has_changed |= received,
                     Ok(Outcome::Conflicts(conflicts)) => {
                         questions.extend(conflicts.into_iter().map(|conflict| Question {
                             vault: vault.clone(),
@@ -277,18 +283,25 @@ impl Hub {
                             side: Side::Local,
                         }))
                     }
-                    Err(e) => error = Some(text::sync_error(&e)),
+                    Err(e) => {
+                        // It may have received something before.
+                        has_changed = true;
+                        error = Some(text::sync_error(&e));
+                    }
                 }
             }
-            (questions, error)
+            (questions, error, has_changed)
         });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let (questions, error) = work.await;
+            let (questions, error, has_changed) = work.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.syncing = false;
                 hub.questions = questions;
                 hub.error = error.or(hub.error.take());
-                hub.reload(cx);
+                if has_changed {
+                    hub.reload(cx);
+                }
+                cx.notify();
             });
         })
         .detach();

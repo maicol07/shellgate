@@ -137,8 +137,17 @@ impl Vault {
                 vault.categories.insert(id, category);
             }
         }
-        for (id, path) in children(&dir.join("stores"))? {
-            match read_entry(&vault.key, &id, &path) {
+        let stores = children(&dir.join("stores"))?;
+        let key = &vault.key;
+        // Almost all the time goes in opening the files, a few for each entry.
+        let read: Vec<_> = std::thread::scope(|scope| {
+            let read = |(id, path): &(String, PathBuf)| (id.clone(), read_entry(key, id, path));
+            let parts = stores.chunks(stores.len().div_ceil(READERS).max(1));
+            let parts: Vec<_> = parts.map(|p| scope.spawn(move || p.iter().map(read).collect::<Vec<_>>())).collect();
+            parts.into_iter().flat_map(|p| p.join().expect("reading an entry does not panic")).collect()
+        });
+        for (id, entry) in read {
+            match entry {
                 Some(entry) => drop(vault.entries.insert(id, entry)),
                 None => vault.unreadable.push(id),
             }
@@ -158,6 +167,9 @@ impl Entry {
         self.tags.iter().any(|t| ["prod", "production", "produzione"].contains(&t.to_lowercase().as_str()))
     }
 }
+
+/// Threads that read the entries.
+const READERS: usize = 8;
 
 fn children(dir: &Path) -> Result<Vec<(String, PathBuf)>, VaultError> {
     let error = |source| VaultError::Read { path: dir.to_path_buf(), source };

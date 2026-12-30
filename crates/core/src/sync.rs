@@ -407,8 +407,10 @@ pub fn tracked_entries(dir: &Path) -> HashSet<String> {
 
 /// The address of the first remote of a repository, if it has one.
 pub fn remote_url(dir: &Path) -> Option<String> {
-    let remotes = Repo(dir).git(&["remote"]).ok()?;
-    Some(Repo(dir).git(&["remote", "get-url", remotes.lines().next()?]).ok()?.trim().to_string())
+    // One program for the name and the address: this is most of the time that reading a vault takes.
+    let remotes = Repo(dir).git(&["remote", "--verbose"]).ok()?;
+    let (_, address) = remotes.lines().next()?.split_once('\t')?;
+    Some(address.rsplit_once(" (fetch)")?.0.to_string())
 }
 
 /// Sends and receives the changes of a clone.
@@ -491,6 +493,17 @@ pub mod tests {
 
     fn entry(name: &str) -> Value {
         json!({"uuid": "x", "name": name, "color": null, "future": {"kept": 1}, "tags": []})
+    }
+
+    #[test]
+    fn reads_the_address_of_the_first_remote() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| Repo(dir.path()).git(args).unwrap();
+        git(&["init", "-q"]);
+        assert_eq!(remote_url(dir.path()), None);
+        git(&["remote", "add", "a", "C:/my vaults/a.git"]);
+        git(&["remote", "add", "b", "git@example.com:b.git"]);
+        assert_eq!(remote_url(dir.path()).as_deref(), Some("C:/my vaults/a.git"));
     }
 
     /// Two PCs that share a vault with the entries `x` and `y`.
