@@ -436,12 +436,13 @@ impl Drawing<'_> {
             let name = two_lines(name.to_string(), holds, colors).flex_1();
             return vec![icon.into_any_element(), name.into_any_element()];
         };
-        let detail = match (item.role, item.detail.is_empty()) {
+        let summary = item.summary();
+        let detail = match (item.role, summary.is_empty()) {
             // Its path says nothing more than the lines above.
             (Some(_), true) => holds,
-            (Some(_), false) => format!("{holds} · {}", item.detail),
+            (Some(_), false) => format!("{holds} · {summary}"),
             (None, is_empty) => {
-                let detail = if is_empty { item.path.join(" › ") } else { item.detail.clone() };
+                let detail = if is_empty { item.path.join(" › ") } else { summary };
                 if holds.is_empty() { detail } else { format!("{detail} · {holds}") }
             }
         };

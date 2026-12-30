@@ -189,6 +189,8 @@ impl Hub {
     pub fn facts(&self, item: &Item, colors: Colors) -> Vec<gpui::Div> {
         let facts = [
             field(text::detail(item.kind), &item.detail, colors),
+            field(tr!("Public IP"), item.public_ip.as_deref().unwrap_or_default(), colors),
+            field(tr!("Site"), item.site.as_deref().unwrap_or_default(), colors),
             field(tr!("Tags"), &item.tags.join(", "), colors),
             field(tr!("Last used"), &used(item), colors),
             item.notes.as_ref().and_then(|n| field(tr!("Notes"), n, colors)),

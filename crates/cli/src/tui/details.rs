@@ -247,6 +247,8 @@ impl App {
             _ => "Address",
         };
         flow.field(ui, label, &item.detail);
+        flow.field(ui, "Public IP", item.public_ip.as_deref().unwrap_or_default());
+        flow.field(ui, "Site", item.site.as_deref().unwrap_or_default());
         flow.field(ui, "Tags", &item.tags.join(", "));
         flow.field(ui, "Last used", &item.last_used.map(ago).unwrap_or_default());
         let refreshed = item.source.as_ref().zip(self.catalog.as_ref()).and_then(|(s, c)| c.refreshed(s));

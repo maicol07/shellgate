@@ -871,6 +871,7 @@ mod tests {
                 path: vec![name.into()],
                 place: Vec::new(),
                 role: None,
+                public_ip: None,
                 site: None,
                 tags: vec!["prod".into()],
                 notes: Some("one\ntwo".into()),

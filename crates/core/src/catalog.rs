@@ -138,6 +138,7 @@ pub struct Item {
     pub kind: Kind,
     pub group: String,
     pub detail: String,
+    pub public_ip: Option<String>,
     /// The site that it serves, as far as Shellgate knows.
     pub site: Option<String>,
     /// The systems crossed to get there, this one included.
@@ -165,6 +166,20 @@ pub struct Item {
     pub files: bool,
     /// Why the connection cannot be opened, if it cannot.
     pub blocked: Option<ResolveError>,
+}
+
+impl Item {
+    /// What is worth knowing under its name, each thing once.
+    pub fn summary(&self) -> String {
+        let mut out = self.detail.clone();
+        for part in [&self.public_ip, &self.site].into_iter().flatten().filter(|p| !self.detail.contains(*p)) {
+            if !out.is_empty() {
+                out.push_str(" · ");
+            }
+            out.push_str(part);
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize)]
@@ -370,6 +385,7 @@ impl Catalog {
             .collect();
         for item in &mut items {
             item.site = self.site(&item.id);
+            item.public_ip = self.place(&item.id).and_then(|p| self.instance(&p)).and_then(|i| i.public_ip.clone());
         }
         items.sort_by_cached_key(|i| (i.kind, i.group.to_lowercase(), i.name.to_lowercase(), i.id.clone()));
         items
@@ -1261,6 +1277,7 @@ impl Catalog {
                 role: None,
             }],
             role: None,
+            public_ip: None,
             site: None,
             tags: Vec::new(),
             notes: None,
@@ -1295,6 +1312,7 @@ impl Catalog {
             path,
             place: Vec::new(),
             role: None,
+            public_ip: None,
             site: None,
             tags: Vec::new(),
             notes: None,
@@ -1544,6 +1562,7 @@ impl Catalog {
             path,
             place: self.spots(inside, entry),
             role: None,
+            public_ip: None,
             site: None,
             tags: entry.tags.clone(),
             notes: entry.notes.clone(),

@@ -364,6 +364,8 @@ impl Hub {
             && [&item.name, &item.group, &item.detail]
                 .into_iter()
                 .chain(&item.tags)
+                .chain(&item.public_ip)
+                .chain(&item.site)
                 .chain(&item.notes)
                 .any(|t| t.to_lowercase().contains(query))
     }

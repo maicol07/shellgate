@@ -188,7 +188,12 @@ impl App {
             }
         }
         let branches = tree(&self.items, |i| {
-            let texts = [&i.name, &i.group, &i.detail].into_iter().chain(&i.tags).chain(&i.notes);
+            let texts = [&i.name, &i.group, &i.detail]
+                .into_iter()
+                .chain(&i.tags)
+                .chain(&i.public_ip)
+                .chain(&i.site)
+                .chain(&i.notes);
             self.home.section.is_none_or(|s| s == i.kind)
                 && texts.into_iter().any(|t| t.to_lowercase().contains(&query))
         });
@@ -497,7 +502,7 @@ impl App {
         let text = Rect { x: area.x + start + 5, width: name.saturating_sub(start + 5), ..area };
         ui.put(text.intersection(area), item.name.clone().fg(color));
         let rest = Rect { x: area.x + name + 1, width: area.width.saturating_sub(name + 1 + end), ..area };
-        ui.put(rest, item.detail.clone().fg(FAINT));
+        ui.put(rest, item.summary().fg(FAINT));
         ui.put(Rect { x: area.right().saturating_sub(end), width: end, ..area }, right);
     }
 }
