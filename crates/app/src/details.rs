@@ -49,7 +49,10 @@ pub struct Diagnosis {
 impl Hub {
     pub fn side_pane(&self, colors: Colors, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (id, content, footer) = match &self.form {
-            Some(form) => ("form-pane", form.render(self.error_bar(cx), cx), Some(form.buttons(cx))),
+            Some(form) => {
+                let content = div().child(form.render(self.error_bar(cx), cx)).child(self.form_icon(form, cx));
+                ("form-pane", content.into_any_element(), Some(form.buttons(cx)))
+            }
             None => {
                 // The tab already shows its own.
                 let selected = self.selected.as_ref().filter(|id| self.tab.as_ref() != Some(id))?;

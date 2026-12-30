@@ -45,6 +45,16 @@ impl Logos {
         }
     }
 
+    /// The logo of a site that the user writes. Only the site itself may be of a private network.
+    pub fn icon(self, address: &str) -> Result<Png, IconError> {
+        if matches!(self, Self::Off | Self::Site) {
+            return icon::site_icon(address);
+        }
+        let url = icon::site(address)?;
+        let domain = url.host_str().filter(|h| is_public_name(h)).ok_or(IconError::NotPublic)?;
+        self.find(domain)
+    }
+
     fn file(self, domain: &str) -> Result<PathBuf, PathsError> {
         // The prefix avoids the names that Windows reserves, such as `con`.
         Ok(paths::cache_dir()?.join("logos").join(format!("{self:?}").to_lowercase()).join(format!("site-{domain}")))
@@ -186,6 +196,9 @@ mod tests {
         ];
         for bad in bad {
             assert!(!is_public_name(bad), "{bad}");
+        }
+        for private in ["https://nas.local/x", "10.0.0.1:8080", "localhost"] {
+            assert!(matches!(Logos::Google.icon(private), Err(IconError::NotPublic)), "{private}");
         }
     }
 

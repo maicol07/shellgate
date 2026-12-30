@@ -19,7 +19,7 @@ use gpui_winui::{
 use shellgate_core::{Branch, Item, Kind};
 
 use crate::{
-    hub::{Colors, Hub, picture, production, tag, tile, total, two_lines},
+    hub::{Colors, Hub, logo, picture, production, tag, tile, total, two_lines},
     live,
     motion::{Fade, ease_out},
     tabs::Part,
@@ -757,6 +757,7 @@ impl Drawing<'_> {
             .flex()
             .items_center()
             .gap(px(8.0))
+            .children(self.hub.icons.get(group.id.trim_start_matches("category/")).map(|icon| logo(icon, 24.0)))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(group.name.clone()))
             .child(total(group.count));
         // Over the header and not in it, where a click would also fold the category.

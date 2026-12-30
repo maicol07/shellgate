@@ -7,6 +7,7 @@ use shellgate_core::{Catalog, CategoryDraft, Named};
 use crate::{
     form::{Form, Part, choice, pane, text_box},
     hub::{Hub, IconButton, icon_button},
+    icons::IconChoice,
     text,
 };
 
@@ -15,6 +16,7 @@ pub struct CategoryForm {
     pub id: Option<String>,
     pub draft: CategoryDraft,
     parents: Vec<Named>,
+    pub icon: IconChoice,
 }
 
 /// What the user is asked to confirm before it is deleted, besides the connections.
@@ -38,12 +40,13 @@ impl CategoryForm {
         // One that cannot be changed, such as that of a team, cannot have others in it.
         let parent = parent.filter(|p| catalog.category_draft(p).is_some());
         let draft = CategoryDraft { name: String::new(), parent: parent.map(Into::into) };
-        Self { id: None, parents: catalog.parents_for(None, parent), draft }
+        Self { id: None, parents: catalog.parents_for(None, parent), draft, icon: IconChoice::default() }
     }
 
     fn edit(catalog: &Catalog, id: &str) -> Option<Self> {
         let draft = catalog.category_draft(id)?;
-        Some(Self { id: Some(id.into()), parents: catalog.parents_for(Some(id), None), draft })
+        let parents = catalog.parents_for(Some(id), None);
+        Some(Self { id: Some(id.into()), parents, draft, icon: IconChoice::of(Some(id)) })
     }
 
     pub fn finished(&self) -> CategoryDraft {

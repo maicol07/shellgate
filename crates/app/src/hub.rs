@@ -483,6 +483,8 @@ impl Hub {
             Some(id) => self.category_name(id),
             None => tr!("Connections"),
         };
+        let icon = self.shown_category().and_then(|id| self.icons.get(id)).map(|icon| logo(icon, 32.0));
+        let title = div().flex().items_center().gap(px(12.0)).children(icon).child(title);
         let mut page = page(title, Some(actions)).pb(px(96.0)).child(self.search_box(cx));
         // The form shows its own errors.
         if self.form.is_none() {
@@ -812,7 +814,7 @@ pub fn total(count: usize) -> gpui::Div {
     div().opacity(0.7).font_weight(gpui::FontWeight::NORMAL).child(count.to_string())
 }
 
-pub fn page(title: SharedString, actions: Option<gpui::Div>) -> gpui::Div {
+pub fn page(title: impl IntoElement, actions: Option<gpui::Div>) -> gpui::Div {
     div().w_full().flex().flex_col().gap(px(8.0)).p(px(24.0)).child(
         div()
             .flex()
@@ -908,17 +910,15 @@ pub fn now() -> u64 {
 /// The icon chosen for a connection, or the one of its kind.
 pub fn picture(icons: &HashMap<String, Arc<Image>>, item: &Item, size: f32, colors: Colors) -> AnyElement {
     match icons.get(&item.id) {
-        // Most logos are made for a light page: on a dark one some would disappear.
-        Some(icon) => div()
-            .size(px(size))
-            .flex_none()
-            .p(px(size * 0.1))
-            .rounded(px(size * 0.2))
-            .bg(gpui::white())
-            .child(gpui::img(icon.clone()).size_full())
-            .into_any_element(),
+        Some(icon) => logo(icon, size).into_any_element(),
         None => tile(item.kind, size, colors).into_any_element(),
     }
+}
+
+pub fn logo(icon: &Arc<Image>, size: f32) -> gpui::Div {
+    // Most logos are made for a light page: on a dark one some would disappear.
+    let frame = div().size(px(size)).flex_none().p(px(size * 0.1)).rounded(px(size * 0.2)).bg(gpui::white());
+    frame.child(gpui::img(icon.clone()).size_full())
 }
 
 /// The icon of a kind, on its colour.

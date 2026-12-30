@@ -7,6 +7,7 @@ use shellgate_core::{PortService, Protocol, ServiceDraft};
 use crate::{
     form::{Form, Part, choice, number, pane, text_box},
     hub::Hub,
+    icons::IconChoice,
 };
 
 const PROTOCOLS: [Protocol; 4] = [Protocol::None, Protocol::Http, Protocol::Https, Protocol::Custom];
@@ -18,6 +19,7 @@ pub struct ServiceForm {
     pub draft: ServiceDraft,
     /// Whether the service has a command of XPipe, which can only be kept.
     is_custom: bool,
+    pub icon: IconChoice,
 }
 
 impl Part for ServiceForm {
@@ -29,11 +31,12 @@ impl Part for ServiceForm {
 impl ServiceForm {
     pub fn new(host: String) -> Self {
         let draft = ServiceDraft { name: String::new(), port: 80, protocol: Protocol::Http, path: String::new() };
-        Self { host, id: None, draft, is_custom: false }
+        Self { host, id: None, draft, is_custom: false, icon: IconChoice::default() }
     }
 
     pub fn edit(host: String, PortService { id, draft, .. }: PortService) -> Self {
-        Self { host, id: Some(id), is_custom: draft.protocol == Protocol::Custom, draft }
+        let icon = IconChoice::of(Some(&id));
+        Self { host, icon, id: Some(id), is_custom: draft.protocol == Protocol::Custom, draft }
     }
 
     pub fn finished(&self) -> ServiceDraft {

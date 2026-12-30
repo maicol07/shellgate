@@ -4,7 +4,7 @@ use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentEleme
 use gpui_winui::{Button, ComboBox, InfoBar, NumberBox, TextBox, TextWrapping};
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
-use crate::{category::CategoryForm, hub::Hub, services::ServiceForm, text};
+use crate::{category::CategoryForm, hub::Hub, icons::IconChoice, services::ServiceForm, text};
 
 /// What the side pane is changing.
 pub enum Form {
@@ -106,20 +106,48 @@ impl Form {
         }
     }
 
+    pub fn icon(&self) -> &IconChoice {
+        match self {
+            Self::Connection(form) => &form.icon,
+            Self::Category(form) => &form.icon,
+            Self::Service(form) => &form.icon,
+        }
+    }
+
+    pub fn icon_mut(&mut self) -> &mut IconChoice {
+        match self {
+            Self::Connection(form) => &mut form.icon,
+            Self::Category(form) => &mut form.icon,
+            Self::Service(form) => &mut form.icon,
+        }
+    }
+
     pub fn buttons(&self, cx: &mut Context<Hub>) -> gpui::Div {
         let save =
             Button::new("save").accent().content(tr!("Save")).on_click(cx.listener(|hub, _, _, cx| match &hub.form {
                 Some(Form::Connection(form)) => {
-                    let (id, draft) = (form.id.clone(), form.finished());
-                    hub.change(move |c| c.save(id.as_deref(), &draft).map(Some), text::edit_error, cx);
+                    let (id, draft, icon) = (form.id.clone(), form.finished(), form.icon.chosen());
+                    let work = move |c: &Catalog| {
+                        let id = c.save(id.as_deref(), &draft)?;
+                        icon.map_or(Ok(()), |icon| c.set_icon(&id, icon.as_ref())).map(|()| Some(id))
+                    };
+                    hub.change(work, text::edit_error, cx);
                 }
                 Some(Form::Category(form)) => {
-                    let (id, draft) = (form.id.clone(), form.finished());
-                    hub.change(move |c| c.save_category(id.as_deref(), &draft).map(|()| None), text::edit_error, cx);
+                    let (id, draft, icon) = (form.id.clone(), form.finished(), form.icon.chosen());
+                    let work = move |c: &Catalog| {
+                        let id = c.save_category(id.as_deref(), &draft)?;
+                        icon.map_or(Ok(()), |icon| c.set_icon(&id, icon.as_ref())).map(|()| None)
+                    };
+                    hub.change(work, text::edit_error, cx);
                 }
                 Some(Form::Service(form)) => {
                     let (host, id, draft) = (form.host.clone(), form.id.clone(), form.finished());
-                    let work = move |c: &Catalog| c.save_service(&host, id.as_deref(), &draft).map(|()| Some(host));
+                    let icon = form.icon.chosen();
+                    let work = move |c: &Catalog| {
+                        let id = c.save_service(&host, id.as_deref(), &draft)?;
+                        icon.map_or(Ok(()), |icon| c.set_icon(&id, icon.as_ref())).map(|()| Some(host))
+                    };
                     hub.change(work, text::edit_error, cx);
                 }
                 None => {}
@@ -147,6 +175,7 @@ pub struct ConnectionForm {
     gateways: Vec<Named>,
     /// Empty when the connection cannot change category.
     categories: Vec<Named>,
+    icon: IconChoice,
 }
 
 impl ConnectionForm {
@@ -174,7 +203,8 @@ impl ConnectionForm {
         };
         let identities = catalog.identities_for(id.as_deref());
         let categories = catalog.categories_for(id.as_deref());
-        Self { tags: draft.tags.join(", "), identities, gateways, categories, user, id, draft }
+        let icon = IconChoice::of(id.as_deref());
+        Self { tags: draft.tags.join(", "), identities, gateways, categories, icon, user, id, draft }
     }
 
     fn finished(&self) -> Draft {

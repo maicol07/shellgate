@@ -113,8 +113,8 @@ impl Catalog {
         })
     }
 
-    /// Saves a service, or adds it to `host` when `id` is `None`.
-    pub fn save_service(&self, host: &str, id: Option<&str>, draft: &ServiceDraft) -> Result<(), EditError> {
+    /// Saves a service, or adds it to `host` when `id` is `None`. Returns its id.
+    pub fn save_service(&self, host: &str, id: Option<&str>, draft: &ServiceDraft) -> Result<String, EditError> {
         draft.check()?;
         let old = match id {
             Some(id) => {
@@ -137,7 +137,8 @@ impl Catalog {
                 } else if old.path != draft.path {
                     store["serviceProtocolType"]["path"] = draft.protocol()["path"].take();
                 }
-            });
+            })
+            .map(|()| id);
         }
         let vault = self.vault_of(host).filter(|_| self.takes_services(host)).ok_or(EditError::ReadOnly)?;
         let store = json!({
@@ -145,7 +146,7 @@ impl Catalog {
             "host": host, "address": null, "gateway": null, "tunnelToLocalhost": true,
         });
         let id = uuid::Uuid::new_v4().to_string();
-        edit::put(&vault.dir, &id, &draft.name, &vault.entries[host].category, &store, &rfc3339(now()))
+        edit::put(&vault.dir, &id, &draft.name, &vault.entries[host].category, &store, &rfc3339(now())).map(|()| id)
     }
 }
 

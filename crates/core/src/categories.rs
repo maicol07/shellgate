@@ -43,7 +43,7 @@ fn choices(vault: &Vault) -> Vec<Named> {
 
 impl Catalog {
     /// The vault where a category can be changed. Those of the teams stay as they are.
-    fn category_vault(&self, id: &str) -> Option<&Vault> {
+    pub(crate) fn category_vault(&self, id: &str) -> Option<&Vault> {
         self.vaults().find(|v| v.writable && v.team.is_none() && line(v, id).is_some())
     }
 
@@ -92,8 +92,8 @@ impl Catalog {
         ids.map(|id| self.categories(id).into_iter().rev().collect()).collect()
     }
 
-    /// Saves a category, or creates it when `id` is `None`.
-    pub fn save_category(&self, id: Option<&str>, draft: &CategoryDraft) -> Result<(), EditError> {
+    /// Saves a category, or creates it when `id` is `None`. Returns its id.
+    pub fn save_category(&self, id: Option<&str>, draft: &CategoryDraft) -> Result<String, EditError> {
         if !edit::is_line(&draft.name) {
             return Err(EditError::Invalid("name"));
         }
@@ -109,7 +109,7 @@ impl Catalog {
         let parent = draft.parent.as_deref().unwrap_or(ALL);
         let Some(id) = id else {
             let id = uuid::Uuid::new_v4().to_string();
-            return edit::create_category(&vault.dir, &id, &draft.name, parent, &rfc3339(now()));
+            return edit::create_category(&vault.dir, &id, &draft.name, parent, &rfc3339(now())).map(|()| id);
         };
         if above.contains(&id) {
             return Err(EditError::InsideItself);
@@ -117,7 +117,7 @@ impl Catalog {
         if Self::is_default_category(id) && self.category_draft(id).is_some_and(|old| old.parent != draft.parent) {
             return Err(EditError::DefaultCategory);
         }
-        edit::update_category(&vault.dir, id, &draft.name, parent)
+        edit::update_category(&vault.dir, id, &draft.name, parent).map(|()| id.into())
     }
 
     /// Deletes a category. What is in it goes to the one above, or in the default
@@ -186,7 +186,38 @@ mod tests {
         assert!(matches!(c.save_category(Some(DEFAULT_CATEGORY), &moved), Err(EditError::DefaultCategory)));
         assert!(matches!(c.delete_category(DEFAULT_CATEGORY), Err(EditError::DefaultCategory)));
 
-        c.save_category(None, &draft("Nuova", Some("client"))).unwrap();
+        let made = c.save_category(None, &draft("Nuova", Some("client"))).unwrap();
+        let png: crate::Png = std::sync::Arc::from({
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(8, 8).write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        });
+        c.set_icon(&made, Some(&png)).unwrap();
+        assert_eq!(load(dir).other_icons(), [(made.clone(), png.clone())], "though made after the last loading");
+        load(dir).set_icon(&made, None).unwrap();
+        assert!(load(dir).other_icons().is_empty());
+
+        // The default category is also in the vault of a team, which comes first here.
+        let shared = tempfile::tempdir().unwrap();
+        std::fs::create_dir(shared.path().join(".git")).unwrap();
+        std::fs::write(shared.path().join("vaultversion"), "25.4").unwrap();
+        std::fs::write(shared.path().join("vaultkey"), KEY_FILE).unwrap();
+        for id in [DEFAULT_CATEGORY, "shared"] {
+            let folder = shared.path().join("categories").join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("category.json"), json!({"name": id, "parentUuid": ALL}).to_string()).unwrap();
+        }
+        let both = || {
+            let vault = |dir: &Path| Vault::load(&Source { dir: dir.into(), writable: true, own: true }).unwrap();
+            let team = crate::team::Team { id: uuid::Uuid::nil(), name: "T".into(), identities: Default::default() };
+            let team = Vault { team: Some(team), ..vault(shared.path()) };
+            Catalog::of(Default::default(), vec![team, vault(dir)])
+        };
+        both().set_icon(DEFAULT_CATEGORY, Some(&png)).unwrap();
+        assert!(both().icon(DEFAULT_CATEGORY).is_some() && load(dir).icon(DEFAULT_CATEGORY).is_some());
+        assert!(matches!(both().set_icon("shared", Some(&png)), Err(EditError::ReadOnly)));
+        assert!(!shared.path().join("shellgate").exists());
+        both().set_icon(DEFAULT_CATEGORY, None).unwrap();
         c.save_category(Some("client"), &draft("ACME", Some("work"))).unwrap();
         let expected = json!({"name": "ACME", "parentUuid": "work", "new": 1});
         assert_eq!(read(dir, "categories/client/category.json"), expected);

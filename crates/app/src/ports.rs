@@ -20,7 +20,7 @@ use shellgate_core::{
 use crate::{
     category::Removal,
     form::Form,
-    hub::{Colors, Hub, two_lines},
+    hub::{Colors, Hub, logo, two_lines},
     services::ServiceForm,
     text,
 };
@@ -240,7 +240,9 @@ impl Hub {
         for (index, (port, name, source, is_saved, service)) in services.chain(ports).enumerate() {
             let open = state.tunnels.iter().find(|t| t.id == item.id && t.port == port);
             let status = open.map_or(source, |t| address(t, service.as_ref().map(|s| &s.draft)).into());
-            let mut row = div().flex().items_center().gap(px(4.0)).child(two_lines(name, status, colors).flex_1());
+            let icon = service.as_ref().and_then(|s| self.icons.get(&s.id)).map(|icon| logo(icon, 28.0).mr(px(4.0)));
+            let mut row = div().flex().items_center().gap(px(4.0)).children(icon);
+            row = row.child(two_lines(name, status, colors).flex_1());
             row = match open {
                 Some(open) => row.children(self.tunnel_buttons(open, service.as_ref().map(|s| &s.draft), index, cx)),
                 None if state.opening.contains(&(item.id.clone(), port)) => {

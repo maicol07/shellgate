@@ -52,7 +52,7 @@ pub use files::{
     pick, read_text, write_text,
 };
 pub use hop::{Hop, Route};
-pub use icon::{IconError, Png, repository_icon, site_icon};
+pub use icon::{IconError, Png, file_icon, repository_icon, site_icon};
 pub use ide::{Ide, ides};
 pub use live::{LiveError, cancel_refreshes, refresh};
 pub use logo::Logos;

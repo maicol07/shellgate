@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::Cursor,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
@@ -19,6 +19,7 @@ use crate::{
     edit::{self, EditError},
     process,
     repo::Repository,
+    vault::Vault,
 };
 
 /// XPipe leaves this file as it is.
@@ -27,7 +28,7 @@ const ICONS: &str = "shellgate/icons.json";
 const SIDE: u32 = 64;
 /// The largest icon that a vault may contain, and the largest image to download.
 const KEPT: usize = 32 * 1024;
-const DOWNLOAD: &str = "2097152";
+const LARGEST: u64 = 2 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub type Png = Arc<[u8]>;
@@ -38,6 +39,12 @@ pub enum IconError {
     Address,
     #[error("no icon that can be shown was found there")]
     NotFound,
+    #[error("the providers of logos only know the sites of the Internet")]
+    NotPublic,
+    #[error("the image is too large")]
+    TooLarge,
+    #[error("cannot read the image: {0}")]
+    File(std::io::Error),
     #[error("no answer in time")]
     Timeout,
     #[error("{0}")]
@@ -68,6 +75,17 @@ pub fn site_icon(address: &str) -> Result<Png, IconError> {
     found.iter().find_map(|url| small(&get(url).ok()?.1)).ok_or(IconError::NotFound)
 }
 
+/// An image of this PC.
+pub fn file_icon(file: &Path) -> Result<Png, IconError> {
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(file).map_err(IconError::File)?;
+    file.take(LARGEST + 1).read_to_end(&mut bytes).map_err(IconError::File)?;
+    if bytes.len() as u64 > LARGEST {
+        return Err(IconError::TooLarge);
+    }
+    small(&bytes).ok_or(IconError::NotFound)
+}
+
 /// An image at a known address.
 pub(crate) fn picture(address: &str) -> Result<Png, IconError> {
     small(&get(&site(address)?)?.1).ok_or(IconError::NotFound)
@@ -90,7 +108,7 @@ pub fn repository_icon(repository: &Repository) -> Result<Png, IconError> {
     small(&get(&picture.map_err(|_| IconError::Address)?)?.1).ok_or(IconError::NotFound)
 }
 
-fn site(address: &str) -> Result<Url, IconError> {
+pub(crate) fn site(address: &str) -> Result<Url, IconError> {
     let address = address.trim();
     let is_here = address.starts_with("localhost") || address.starts_with("127.");
     let full = match address.contains("://") {
@@ -109,7 +127,14 @@ fn get(url: &Url) -> Result<(Url, Vec<u8>), IconError> {
     // `--disable` must be the first: it ignores the settings of the user, which may contain passwords.
     command.args(["--disable", "--silent", "--show-error", "--fail", "--location", "--globoff", "--compressed"]);
     command.args(["--proto", "=http,https", "--proto-redir", "=http,https", "--max-redirs", "5", "--max-time", "15"]);
-    command.args(["--max-filesize", DOWNLOAD, "--write-out", "%{stderr}%{url_effective}", "--url", url.as_str()]);
+    command.args([
+        "--max-filesize",
+        &LARGEST.to_string(),
+        "--write-out",
+        "%{stderr}%{url_effective}",
+        "--url",
+        url.as_str(),
+    ]);
     let output = process::run(&mut command, TIMEOUT).map_err(|e| IconError::Failed(e.to_string()))?;
     let (error, reached) = output.stderr.trim().rsplit_once('\n').unwrap_or(("", output.stderr.trim()));
     match output.status {
@@ -197,8 +222,29 @@ fn vector(bytes: &[u8]) -> Option<image::DynamicImage> {
 impl Catalog {
     /// The icon chosen for a connection, or else for the project that has its repository.
     pub fn icon(&self, id: &str) -> Option<Png> {
-        let chosen = |id: &str| self.link_vault(id)?.icons.get(id).cloned();
+        let chosen = |id: &str| self.icon_vault(id)?.icons.get(id).cloned();
         chosen(id).or_else(|| chosen(&self.owner(id)?.id())).flatten()
+    }
+
+    /// The icons chosen for the categories and the services, by id.
+    pub fn other_icons(&self) -> Vec<(String, Png)> {
+        let services = self.entries().filter(|(_, e)| e.type_name.ends_with("Service")).map(|(id, _)| id);
+        let ids = self.vaults().flat_map(|v| v.categories.keys()).chain(services);
+        ids.filter_map(|id| Some((id.clone(), self.icon(id)?))).collect()
+    }
+
+    /// The vault with the icon of a connection, a service or a category, even if it was made after the last loading.
+    ///
+    /// The default category has the same id in every vault: the one that can be changed comes first.
+    fn icon_vault(&self, id: &str) -> Option<&Vault> {
+        let is_new = |v: &&Vault| {
+            let has = |folder: &str| v.dir.join(folder).join(id).is_dir();
+            v.writable && !id.contains('/') && (has("stores") || v.team.is_none() && has("categories"))
+        };
+        let has_category = |v: &&Vault| v.categories.contains_key(id);
+        let category = || self.category_vault(id).or_else(|| self.vaults().find(has_category));
+        let known = || category().or_else(|| self.vaults().find(is_new));
+        if self.vault_of(id).is_some() { self.link_vault(id) } else { known().or_else(|| self.link_vault(id)) }
     }
 
     /// The connection, or the project that has its repository: the picture of a repository is for all its containers.
@@ -209,7 +255,9 @@ impl Catalog {
 
     /// Shows an icon on every device, or the usual one of its kind.
     pub fn set_icon(&self, id: &str, icon: Option<&Png>) -> Result<(), EditError> {
-        let vault = self.link_vault(id).filter(|v| v.writable).ok_or(EditError::ReadOnly)?;
+        // The categories of a team are not changed.
+        let can_change = |v: &&Vault| v.writable && (v.team.is_none() || !v.categories.contains_key(id));
+        let vault = self.icon_vault(id).filter(can_change).ok_or(EditError::ReadOnly)?;
         let has_project_icon = self.owner(id).is_some_and(|o| self.icon(&o.id()).is_some());
         edit::update_extra(&vault.dir, ICONS, |icons| match icon {
             Some(png) => drop(icons.insert(id.into(), json!({ "png": BASE64_STANDARD.encode(png) }))),
@@ -257,5 +305,13 @@ mod tests {
         let png = small(large.get_ref()).unwrap();
         assert_eq!(image::load_from_memory(&png).unwrap().width(), SIDE);
         assert_eq!((small(b"<html>"), kept("x")), (None, None));
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("icon");
+        std::fs::write(&file, svg).unwrap();
+        assert_eq!(file_icon(&file).unwrap(), small(svg).unwrap());
+        std::fs::write(&file, vec![b' '; LARGEST as usize + 1]).unwrap();
+        assert!(matches!(file_icon(&file), Err(IconError::TooLarge)));
+        assert!(matches!(file_icon(&dir.path().join("none")), Err(IconError::File(_))));
     }
 }

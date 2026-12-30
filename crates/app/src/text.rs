@@ -229,6 +229,9 @@ pub fn icon_error(error: &IconError) -> SharedString {
     match error {
         IconError::Address => tr!("This is not the address of a site."),
         IconError::NotFound => tr!("No icon that can be shown was found there."),
+        IconError::NotPublic => tr!("The providers of logos only know the sites of the Internet."),
+        IconError::TooLarge => tr!("The image is too large: at most 2 MB."),
+        IconError::File(error) => tr!("Cannot read the image: %{error}", error = error),
         IconError::Timeout => tr!("No answer in time."),
         IconError::Edit(error) => edit_error(error),
         IconError::Failed(_) => error.to_string().into(),
