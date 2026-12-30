@@ -80,7 +80,7 @@ impl Hub {
         });
         let Some(item) = &line.item else {
             let own = self.editable_category(line.id()).map(|c| self.category_entries(c, cx)).unwrap_or_default();
-            return fold.into_iter().chain(own).collect();
+            return fold.into_iter().chain(own).chain(self.group_entries(line.id(), cx)).collect();
         };
         let groups = [
             self.opening(item, cx),
@@ -107,6 +107,34 @@ impl Hub {
             })
         });
         std::iter::once(edit).chain(delete).collect()
+    }
+
+    /// The default identity of the instances of an AWS profile.
+    fn group_entries(&self, id: &str, cx: &mut Context<Self>) -> Option<MenuFlyoutItemBase> {
+        let catalog = self.catalog.as_ref()?;
+        let identities = catalog.identities_for_group(id);
+        if identities.is_empty() {
+            return None;
+        }
+        let chosen = catalog.group_identity(id);
+        let none = (None, tr!("That of the category"));
+        let choices = identities.into_iter().map(|i| (Some(i.id), SharedString::from(i.name)));
+        let choices = std::iter::once(none).chain(choices).map(|(identity, name)| {
+            let (hub, id) = (cx.entity(), id.to_string());
+            let is_chosen = identity.as_deref() == chosen;
+            let choice = ToggleMenuFlyoutItem::new(name).checked(is_chosen).on_change(move |_, _, cx| {
+                let (id, identity) = (id.clone(), identity.clone());
+                hub.update(cx, |hub, cx| {
+                    let selected = hub.selected.clone();
+                    let work = move |c: &Catalog| c.set_group_identity(&id, identity.as_deref()).map(|()| selected);
+                    hub.change(work, text::edit_error, cx);
+                })
+            });
+            choice.into()
+        });
+        let choices: Vec<MenuFlyoutItemBase> = choices.collect();
+        let label = tr!("Default identity of the EC2 instances");
+        Some(MenuFlyoutSubItem::new(label).icon(glyphs::CONTACT).items(choices).into())
     }
 
     fn opening(&self, item: &Item, cx: &mut Context<Self>) -> Vec<MenuFlyoutItemBase> {

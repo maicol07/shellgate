@@ -907,19 +907,20 @@ impl Catalog {
         }
     }
 
-    /// The login that the categories give to an instance without its own.
+    /// The login that its AWS profile, or else the categories, give to an instance without its own.
     fn default_login(&self, id: &str, place: &Place) -> Option<Access<'_>> {
         // One that is not in the vault is in the category of its source.
         let entry = self.entry(id).or_else(|_| self.entry(place.source())).ok()?;
         let vault = self.vault_of(&entry.id).filter(|v| v.team.is_none())?;
         let category = |id: &str| self.vaults.iter().filter(|v| reaches(vault, v)).find_map(|v| v.categories.get(id));
         let line = std::iter::successors(category(&entry.category), |c| category(c.parent.as_deref()?));
-        let identity = line.take(MAX_DEPTH).find_map(|c| c.default_identity())?;
         // Like XPipe, it ignores one that no longer exists.
-        match &self.refer(&entry.id, identity).ok()?.store {
+        let access = |identity| match &self.refer(&entry.id, identity).ok()?.store {
             Store::LocalIdentity(login) | Store::SyncedIdentity(login) => Some(Access::new(identity, login)),
             _ => None,
-        }
+        };
+        let of_group = self.group_identity(place.source()).and_then(access);
+        of_group.or_else(|| access(line.take(MAX_DEPTH).find_map(|c| c.default_identity())?))
     }
 
     /// What an identity of a team is on this PC. The password of a personal
@@ -2252,6 +2253,49 @@ mod tests {
         load(true).link(container, None).unwrap();
         load(true).link(project, None).unwrap();
         assert_eq!(load(true).repository(container), None);
+    }
+
+    #[test]
+    fn gives_an_identity_to_the_instances_of_a_profile() {
+        let (synced, xpipe) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::create_dir(synced.path().join(".git")).unwrap();
+        let identity = |user: &str| json!({"type": "syncedIdentity", "username": user});
+        catalog_in(synced.path(), &[("a", identity("anna")), ("b", identity("bruno"))], "", Workspace::default());
+        let stores = [
+            ("aws", json!({"type": "awsProfile", "name": "work", "region": null, "sourceFromFile": true})),
+            ("ec2", json!({"type": "awsEc2Group", "parent": "aws"})),
+            ("saved", json!({"type": "awsEc2Instance", "parent": "ec2", "instanceId": "i-1", "useSsm": false})),
+        ];
+        catalog_in(xpipe.path(), &stores, "", Workspace::default());
+        let load = |own: bool| {
+            let mut vaults = vec![
+                Vault { own, ..vault(synced.path()) },
+                Vault { own: true, writable: false, ..vault(xpipe.path()) },
+            ];
+            let category = json!({"name": "C", "parentUuid": null, "config": {"defaultIdentityStore": "a"}});
+            vaults[0].categories.insert("c".into(), serde_json::from_value(category).unwrap());
+            vaults[1].entries.values_mut().for_each(|e| e.category = "c".into());
+            let instance = |id: &str| json!({"id": id, "state": "running", "public_ip": "1.2.3.4"});
+            let live = serde_json::from_value(json!({"instances": [instance("i-1"), instance("i-2")]})).unwrap();
+            Catalog::new(Workspace::default(), vaults, "", HashMap::new(), HashMap::from([("aws".to_string(), live)]))
+        };
+        let users =
+            |c: &Catalog| ["saved", "aws/instance/i-2"].map(|id| c.ssh_host(id, 0).unwrap().user.unwrap_or_default());
+        assert_eq!(users(&load(true)), ["anna", "anna"], "from the category");
+        load(true).set_group_identity("aws", Some("b")).unwrap();
+        assert_eq!(
+            (load(true).group_identity("aws"), users(&load(true))),
+            (Some("b"), ["bruno", "bruno"].map(Into::into))
+        );
+        assert_eq!(users(&load(false)), ["ec2-user", "ec2-user"], "a vault of others decides nothing");
+        assert!(matches!(load(false).set_group_identity("aws", Some("b")), Err(EditError::ReadOnly)));
+        assert!(
+            load(true).identities_for_group("saved").is_empty() && load(true).identities_for_group("aws").len() == 2
+        );
+        load(true).set_group_identity("aws", Some("gone")).unwrap();
+        assert_eq!(users(&load(true)), ["anna", "anna"], "one that no longer exists");
+        load(true).set_group_identity("aws", None).unwrap();
+        assert_eq!(load(true).group_identity("aws"), None);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
+    categories,
     crypto::{KeyError, VaultKey},
     icon,
     paths::PathsError,
@@ -67,6 +68,8 @@ pub struct Vault {
     pub repositories: BTreeMap<String, Repository>,
     /// See [`tunnel::saved`].
     pub ports: BTreeMap<String, BTreeSet<u16>>,
+    /// See [`categories::groups`].
+    pub groups: BTreeMap<String, String>,
     /// See [`icon::load`].
     pub icons: BTreeMap<String, Option<icon::Png>>,
 }
@@ -139,6 +142,7 @@ impl Vault {
             key,
             repositories: repo::links(dir),
             ports: tunnel::saved(dir),
+            groups: categories::groups(dir),
             icons: icon::load(dir),
         };
         for (id, path) in children(&dir.join("categories"))? {

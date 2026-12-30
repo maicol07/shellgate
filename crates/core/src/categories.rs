@@ -1,14 +1,29 @@
-//! The categories of the connections, as XPipe keeps them.
+//! The categories of the connections, as XPipe keeps them, and what Shellgate adds for the groups of EC2 instances.
+
+use std::{collections::BTreeMap, path::Path};
+
+use serde_json::{Value, json};
 
 use crate::{
     catalog::{Catalog, DEFAULT_CATEGORY, MAX_DEPTH, Named, now, rfc3339, sorted},
     edit::{self, EditError},
+    store::Store,
     tree::Spot,
     vault::Vault,
 };
 
 /// "All connections", above every category of connections. A synchronized vault may not have it.
 const ALL: &str = "bfb0b51a-e7a3-4ce4-8878-8d4cb5828d6c";
+
+/// The file of a vault that XPipe does not know, and leaves as it is.
+const GROUPS: &str = "shellgate/groups.json";
+
+/// The default identity of the EC2 instances of each AWS profile. XPipe has one only for the categories.
+pub(crate) fn groups(vault: &Path) -> BTreeMap<String, String> {
+    let file = std::fs::read(vault.join(GROUPS)).ok();
+    let groups: BTreeMap<String, Value> = file.and_then(|f| serde_json::from_slice(&f).ok()).unwrap_or_default();
+    groups.into_iter().filter_map(|(id, group)| Some((id, group.get("identity")?.as_str()?.into()))).collect()
+}
 
 /// What the user can change in a category.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -91,6 +106,30 @@ impl Catalog {
         vault.map(|v| self.identities_within(v)).unwrap_or_default()
     }
 
+    /// The vault that keeps the choices about an AWS profile, if they can be changed.
+    fn group_vault(&self, profile: &str) -> Option<&Vault> {
+        let is_profile = matches!(self.entry(profile).ok()?.store, Store::AwsProfile { .. });
+        self.link_vault(profile).filter(|v| is_profile && v.writable && v.team.is_none())
+    }
+
+    /// The identities that can be the default of the instances of an AWS profile. None if it is not one.
+    pub fn identities_for_group(&self, profile: &str) -> Vec<Named> {
+        self.group_vault(profile).map(|v| self.identities_within(v)).unwrap_or_default()
+    }
+
+    /// The identity for the instances of an AWS profile that have none. It comes before the one of the category.
+    pub fn group_identity(&self, profile: &str) -> Option<&str> {
+        self.link_vault(profile)?.groups.get(profile).map(String::as_str)
+    }
+
+    pub fn set_group_identity(&self, profile: &str, identity: Option<&str>) -> Result<(), EditError> {
+        let vault = self.group_vault(profile).ok_or(EditError::ReadOnly)?;
+        edit::update_extra(&vault.dir, GROUPS, |groups| match identity {
+            Some(identity) => drop(groups.insert(profile.into(), json!({ "identity": identity }))),
+            None => drop(groups.remove(profile)),
+        })
+    }
+
     /// The categories for a connection, or for a new one without `id`. What is
     /// inside another system follows it, so it has none to choose.
     pub fn categories_for(&self, id: Option<&str>) -> Vec<Named> {
@@ -151,10 +190,6 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
-    use serde_json::{Value, json};
-
     use super::*;
     use crate::{crypto::tests::KEY_FILE, workspace::Source};
 
