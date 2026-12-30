@@ -1,3 +1,4 @@
+mod manage;
 mod mcp;
 mod tui;
 
@@ -16,10 +17,10 @@ use clap::{Parser, Subcommand};
 use shellgate_core::{
     ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
     Item, KEYRING, LAST_WINDOW, Location, Log, Mapped, Named, Outcome, Permission, Progress, Project, Publication,
-    Record, Reply, RepoError, Repository, Settings, Side, Stale, Tunnel, Why, Workspace, ask_all, askpass,
-    bridge_agent, check, clone, compare, copy_dir, copy_file, create_team, declared_ports, forget_password, ides,
-    is_signing_in, launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent, repository_icon,
-    run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
+    Record, Reply, RepoError, Repository, Settings, SharedPassword, SharedState, Side, Stale, Tunnel, Why, Workspace,
+    ask_all, askpass, bridge_agent, check, clone, compare, copy_dir, copy_file, create_team, declared_ports, file_icon,
+    forget_password, ides, is_signing_in, launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent,
+    repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
 /// Opens shells on remote and nested systems. Without a command, it starts the interface for this terminal.
@@ -143,15 +144,21 @@ enum Action {
         /// Name, part of the name, or id
         connection: String,
     },
-    /// Choose the icon of a connection
+    /// Choose the icon of a connection, or of something else of the vault
     Icon {
         /// Name, part of the name, or id
         connection: String,
+        /// What the name is of
+        #[arg(long, value_enum, default_value = "connection")]
+        of: manage::IconOf,
         /// A site that has the icon, instead of the linked repository
         #[arg(long)]
         site: Option<String>,
-        /// Go back to the usual icon
+        /// An image of this PC
         #[arg(long, conflicts_with = "site")]
+        file: Option<PathBuf>,
+        /// Go back to the usual icon
+        #[arg(long, conflicts_with_all = ["site", "file"])]
         clear: bool,
     },
     /// Use the SSH agent of Windows inside WSL. Without a distribution, list those that have it
@@ -247,6 +254,21 @@ enum Action {
         #[command(subcommand)]
         action: Option<TeamAction>,
     },
+    /// List the identities of the vault, or change them
+    Identity {
+        #[command(subcommand)]
+        action: Option<manage::IdentityAction>,
+    },
+    /// List the categories of the vault, or change them
+    Category {
+        #[command(subcommand)]
+        action: Option<manage::CategoryAction>,
+    },
+    /// List the services of a connection, or change them
+    Service {
+        #[command(subcommand)]
+        action: manage::ServiceAction,
+    },
     /// Choose where the password of an identity comes from on this PC
     Password {
         /// Name of the identity, or of a connection with its own login
@@ -270,9 +292,18 @@ enum Action {
         /// Hide it from the agents again
         #[arg(long, requires = "connection")]
         remove: bool,
+        /// What to do with the connections you said nothing about. Those of the teams stay hidden
+        #[arg(long, value_enum, conflicts_with = "connection")]
+        default: Option<Visibility>,
     },
     /// Write the vault's SSH hosts to a file that ~/.ssh/config can include
     SshConfig,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Visibility {
+    Show,
+    Hide,
 }
 
 /// How to enter a system other than Windows.
@@ -341,6 +372,31 @@ enum TeamAction {
         #[arg(long)]
         yes: bool,
     },
+    /// Add an identity that the connections of a team can ask for
+    AddIdentity {
+        name: String,
+        /// Name of the team, when there are several
+        #[arg(long)]
+        team: Option<String>,
+        /// Where 1Password has its password, as `op://vault/item/field`. The team sees it
+        #[arg(long)]
+        reference: Option<String>,
+    },
+    /// Change where 1Password has the password of an identity of a team
+    #[command(group = clap::ArgGroup::new("where").required(true))]
+    Reference {
+        name: String,
+        /// `op://vault/item/field`
+        #[arg(group = "where")]
+        reference: Option<String>,
+        /// The team no longer shares it
+        #[arg(long, group = "where")]
+        clear: bool,
+    },
+    /// Delete an identity of a team that no connection asks for
+    DeleteIdentity { name: String },
+    /// Read which password a team shares for an identity, and which systems receive it, and approve it for this PC
+    Approve { name: String },
     /// Say what an identity of a team is on this PC
     #[command(group = clap::ArgGroup::new("what").required(true))]
     Identity {
@@ -426,7 +482,10 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             let status = launch(&mut catalog, &item.id, &entrance.into(), &command, tty)?;
             return Ok(ExitCode::from(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1)));
         }
-        Action::Agents { connection: Some(connection), remove } => {
+        Action::Agents { default: Some(default), .. } => {
+            change_workspace(&workspace.name, |w| w.agents_see_all = default == Visibility::Show)?;
+        }
+        Action::Agents { connection: Some(connection), remove, .. } => {
             workspace.allow_agents(&catalog.find(&connection)?.id, !remove)?;
         }
         Action::Agents { connection: None, .. } => list_agents(&workspace, &catalog)?,
@@ -468,15 +527,16 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
         }
         Action::Each { connections, yes, command } => return each(&catalog, &connections, yes, &command.join(" ")),
         Action::Env { connection } => environment(&workspace, &catalog, &catalog.find(&connection)?)?,
-        Action::Icon { connection, site, clear } => {
-            let id = catalog.find(&connection)?.id;
+        Action::Icon { connection, of, site, file, clear } => {
+            let id = of.find(&catalog, &connection)?;
             match (site, catalog.repository(&id)) {
                 _ if clear => catalog.set_icon(&id, None)?,
                 (Some(site), _) => catalog.set_icon(&id, Some(&site_icon(&site)?))?,
+                _ if let Some(file) = file => catalog.set_icon(&id, Some(&file_icon(&file)?))?,
                 (None, Some((repository, _))) => {
                     catalog.set_icon(&catalog.repository_owner(&id), Some(&repository_icon(repository)?))?;
                 }
-                (None, None) => return Err("it has no repository: add --site".into()),
+                (None, None) => return Err("it has no repository: add --site or --file".into()),
             }
         }
         Action::Dir { path, sudo } => {
@@ -550,6 +610,9 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
                 println!("{}", visible(&format!("{}  {} ({}): {why}", item.id, item.name, item.group)));
             }
         }
+        Action::Identity { action } => manage::identity(&catalog, action)?,
+        Action::Category { action } => manage::category(&catalog, action)?,
+        Action::Service { action } => manage::service(&catalog, action)?,
         Action::Password { identity, op, clear } => choose_password(&catalog, &identity, op, clear)?,
         Action::Workspace { .. }
         | Action::Sync { .. }
@@ -980,12 +1043,7 @@ fn team(catalog: &Catalog, action: Option<TeamAction>) -> Result<(), Box<dyn Err
         }
         Some(TeamAction::Create { .. }) => unreachable!("it does not need the catalog"),
         Some(TeamAction::Share { connection, team, yes }) => {
-            let team = match (&team, teams.as_slice()) {
-                (Some(name), _) => pick(&teams, name)?,
-                (None, [only]) => only,
-                (None, []) => return Err("this workspace has no team".into()),
-                (None, _) => return Err(format!("choose one with --team: {}", names(&teams)).into()),
-            };
+            let team = pick_team(&teams, team.as_deref())?;
             let publication = catalog.publication(&catalog.find(&connection)?.id, &team.id)?;
             println!("{}", preview(&publication));
             if !yes {
@@ -999,9 +1057,18 @@ fn team(catalog: &Catalog, action: Option<TeamAction>) -> Result<(), Box<dyn Err
             publication.publish()?;
             println!("shared: shellgate sync sends it");
         }
+        Some(TeamAction::AddIdentity { name, team, reference }) => {
+            catalog.add_team_identity(&pick_team(&teams, team.as_deref())?.id, name.trim(), reference.as_deref())?;
+        }
+        Some(TeamAction::Reference { name, reference, .. }) => {
+            catalog.set_team_reference(&team_identity(catalog, &name)?.id, reference.as_deref())?;
+        }
+        Some(TeamAction::DeleteIdentity { name }) => {
+            catalog.delete_team_identity(&team_identity(catalog, &name)?.id)?;
+        }
+        Some(TeamAction::Approve { name }) => approve_shared(catalog, &team_identity(catalog, &name)?)?,
         Some(TeamAction::Identity { name: identity, own, user, .. }) => {
-            let known: Vec<Named> = catalog.team_identities().into_iter().map(|(named, _)| named).collect();
-            let id = pick(&known, &identity)?.id.clone();
+            let id = team_identity(catalog, &identity)?.id;
             let mapped = match (own, user) {
                 (Some(own), _) => Some(Mapped::Identity(pick(&catalog.personal_logins(), &own)?.id.clone())),
                 (None, user) => user.map(Mapped::User),
@@ -1015,6 +1082,72 @@ fn team(catalog: &Catalog, action: Option<TeamAction>) -> Result<(), Box<dyn Err
         }
     }
     Ok(())
+}
+
+fn pick_team<'a>(teams: &'a [Named], name: Option<&str>) -> Result<&'a Named, String> {
+    match (name, teams) {
+        (Some(name), _) => pick(teams, name),
+        (None, [only]) => Ok(only),
+        (None, []) => Err("this workspace has no team".into()),
+        (None, _) => Err(format!("choose one with --team: {}", names(teams))),
+    }
+}
+
+fn team_identity(catalog: &Catalog, name: &str) -> Result<Named, String> {
+    let known: Vec<Named> = catalog.team_identities().into_iter().map(|(named, _)| named).collect();
+    pick(&known, name).cloned()
+}
+
+/// What the user must read before using the password that a team shares.
+fn shared_text(shared: &SharedPassword) -> String {
+    let mut lines = vec!["Shellgate will read this from your 1Password:".to_string()];
+    lines.push(format!("  {}", visible(&shared.reference)));
+    lines.push("and will give it only to these systems:".into());
+    lines.extend(shared.targets.iter().map(|t| format!("  {}", visible(t))));
+    lines.push("Someone in the team chose them: check that the item is the right one.".into());
+    if shared.state == SharedState::Other {
+        lines.push("It takes the place of the password chosen on this PC.".into());
+    }
+    lines.join("\n")
+}
+
+/// Asks here, instead of with an argument: what is approved is what the user has just read.
+fn approve_shared(catalog: &Catalog, identity: &Named) -> Result<(), Box<dyn Error>> {
+    let shared = catalog.shared_password(&identity.id).ok_or("the team shares no password for it")?;
+    if shared.state == SharedState::Approved {
+        println!("already approved. To stop using it: shellgate password --clear");
+        return Ok(());
+    }
+    if shared.targets.is_empty() {
+        return Err("no system can receive it yet: say first what it is with shellgate team identity".into());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err("the approval needs a terminal".into());
+    }
+    println!("{}", shared_text(&shared));
+    print!("Use it? [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if !answer.trim().eq_ignore_ascii_case("y") {
+        return Err("not approved".into());
+    }
+    approve_password(catalog, &identity.id, &shared).map(drop)
+}
+
+/// Uses the password that a team shares, for the systems in `shared`.
+fn approve_password(catalog: &Catalog, identity: &str, shared: &SharedPassword) -> Result<Settings, Box<dyn Error>> {
+    let mut settings = Settings::load()?;
+    let workspace = settings.workspaces.iter_mut().find(|w| w.name == catalog.workspace().name);
+    let workspace = workspace.ok_or("passwords need a workspace, not a vault given with --vault")?;
+    let was_here = workspace.passwords.get(identity).is_some_and(|p| p == KEYRING);
+    workspace.approve(identity, shared);
+    settings.save()?;
+    // Nothing uses the old one any more.
+    if was_here {
+        forget_password(identity)?;
+    }
+    Ok(settings)
 }
 
 /// Where the password of an identity comes from.
@@ -1113,5 +1246,15 @@ fn print_table(items: &[Item]) {
         let mark = if i.blocked.is_some() { "-" } else { " " };
         let state = i.state.as_ref().map(|s| format!("  [{}]", s.text)).unwrap_or_default();
         println!("{}", visible(&format!("{mark} {:name$}  {:group$}  {}{state}", i.name, i.group, i.summary())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    #[test]
+    fn the_commands_are_consistent() {
+        super::Cli::command().debug_assert();
     }
 }
