@@ -71,6 +71,8 @@ pub struct Workspace {
     pub password_targets: BTreeMap<String, Vec<String>>,
     /// What the identities of the teams are on this PC, by id.
     pub identities: BTreeMap<String, Mapped>,
+    /// Whether agents see the connections the user said nothing about. See [`crate::Catalog::agent_connections`].
+    pub agents_see_all: bool,
     /// A vault given on the command line, read-only.
     #[serde(skip)]
     pub only: Option<PathBuf>,

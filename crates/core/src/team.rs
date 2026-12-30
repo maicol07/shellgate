@@ -618,6 +618,13 @@ mod tests {
         let own = host(&catalog);
         assert_eq!((own.user.as_deref(), own.identity_file.as_deref()), (Some("personal-user"), Some("C:/k/id")));
         assert!(own.password.is_none() && own.jump.is_some(), "a personal password is not for a team");
+        let all = open(&[&a, &mine], &Workspace { agents_see_all: true, ..workspace.clone() });
+        let shown = |id: &str, choice: Option<bool>| {
+            all.is_shown_to_agents(id, &choice.map(|on| (id.to_string(), on)).into_iter().collect())
+        };
+        assert!(shown("web", None) && !shown("web", Some(false)), "a refusal wins over the default");
+        assert!(!shown(&web, None) && shown(&web, Some(true)), "others can add connections to a team");
+        assert!(!catalog.is_shown_to_agents("web", &Default::default()));
         assert_eq!(catalog.new_category().as_deref(), Some("c"), "new connections are personal");
         assert!(matches!(catalog.publication(&web, &team), Err(TeamError::AlreadyShared)));
 

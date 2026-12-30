@@ -807,8 +807,8 @@ fn follow(catalog: &Catalog, item: &Item, filter: &str, unit: Option<&str>) -> R
 }
 
 fn list_agents(workspace: &Workspace, catalog: &Catalog) -> Result<(), Box<dyn Error>> {
-    let allowed = workspace.agent_connections()?;
     let mut items = catalog.items();
+    let allowed = catalog.agent_connections(&items)?;
     items.retain(|i| allowed.contains(&i.id));
     print_table(&items);
     for record in workspace.records(20)? {

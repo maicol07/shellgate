@@ -295,13 +295,14 @@ impl Call {
     /// Read again at each call: the user may enable or disable a connection at any time.
     fn enabled(&self) -> Result<(Arc<Catalog>, Vec<Item>), String> {
         let workspace = &self.server.workspace;
-        let allowed = workspace.agent_connections().map_err(text)?;
         let workspace = match workspace.only {
             Some(_) => workspace.clone(),
             None => Workspace::choose(None, Some(&workspace.name)).map_err(text)?,
         };
         let catalog = Arc::new(Catalog::load(&workspace).map_err(text)?);
-        let items = catalog.items().into_iter().filter(|i| allowed.contains(&i.id)).collect();
+        let mut items = catalog.items();
+        let allowed = catalog.agent_connections(&items).map_err(text)?;
+        items.retain(|i| allowed.contains(&i.id));
         Ok((catalog, items))
     }
 

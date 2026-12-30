@@ -4,7 +4,7 @@
 //! vault must not be able to enable a connection.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    catalog::{Catalog, Item},
     paths::{self, PathsError},
     workspace::Workspace,
 };
@@ -84,12 +85,22 @@ pub enum Permission {
     Production,
 }
 
-impl Workspace {
-    /// The connections that agents may see, by id.
-    pub fn agent_connections(&self) -> Result<BTreeSet<String>, AgentsError> {
-        read_allowed(&self.state_dir()?.join("agents.json"))
+impl Catalog {
+    /// Which of these connections agents may see, by id.
+    ///
+    /// The default of the workspace is not for the vaults of the teams: others can add connections there.
+    pub fn agent_connections(&self, items: &[Item]) -> Result<BTreeSet<String>, AgentsError> {
+        let choices = read_choices(&self.workspace().state_dir()?.join("agents.json"))?;
+        Ok(items.iter().map(|i| &i.id).filter(|id| self.is_shown_to_agents(id, &choices)).cloned().collect())
     }
 
+    pub(crate) fn is_shown_to_agents(&self, id: &str, choices: &BTreeMap<String, bool>) -> bool {
+        let by_default = || self.workspace().agents_see_all && self.team_of(id).is_none();
+        choices.get(id).copied().unwrap_or_else(by_default)
+    }
+}
+
+impl Workspace {
     pub fn allow_agents(&self, id: &str, allowed: bool) -> Result<(), AgentsError> {
         set_allowed(&self.state_dir()?.join("agents.json"), id, allowed)
     }
@@ -115,22 +126,30 @@ fn read(path: &Path) -> Result<String, AgentsError> {
     }
 }
 
-fn read_allowed(path: &Path) -> Result<BTreeSet<String>, AgentsError> {
+/// What the user chose, by id. It was a list of the enabled ones.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Choices {
+    Enabled(BTreeSet<String>),
+    Each(BTreeMap<String, bool>),
+}
+
+fn read_choices(path: &Path) -> Result<BTreeMap<String, bool>, AgentsError> {
     let text = read(path)?;
     if text.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(BTreeMap::new());
     }
-    serde_json::from_str(&text).map_err(|source| AgentsError::Malformed { path: path.into(), source })
+    let choices = serde_json::from_str(&text);
+    Ok(match choices.map_err(|source| AgentsError::Malformed { path: path.into(), source })? {
+        Choices::Enabled(ids) => ids.into_iter().map(|id| (id, true)).collect(),
+        Choices::Each(choices) => choices,
+    })
 }
 
 fn set_allowed(path: &Path, id: &str, allowed: bool) -> Result<(), AgentsError> {
-    let mut ids = read_allowed(path)?;
-    if allowed {
-        ids.insert(id.into())
-    } else {
-        ids.remove(id)
-    };
-    Ok(paths::write_atomic(path, &serde_json::to_string_pretty(&ids).expect("ids serialize"))?)
+    let mut choices = read_choices(path)?;
+    choices.insert(id.into(), allowed);
+    Ok(paths::write_atomic(path, &serde_json::to_string_pretty(&choices).expect("choices serialize"))?)
 }
 
 fn append(path: &Path, record: &Record) -> Result<(), AgentsError> {
@@ -149,13 +168,14 @@ mod tests {
     fn nothing_is_enabled_until_the_user_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("w").join("agents.json");
-        assert!(read_allowed(&path).unwrap().is_empty());
-        set_allowed(&path, "a", true).unwrap();
-        set_allowed(&path, "b", true).unwrap();
+        assert!(read_choices(&path).unwrap().is_empty());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"["a", "b"]"#).unwrap();
         set_allowed(&path, "a", false).unwrap();
-        assert_eq!(read_allowed(&path).unwrap(), BTreeSet::from(["b".to_string()]));
+        let choices = BTreeMap::from([("a".to_string(), false), ("b".to_string(), true)]);
+        assert_eq!(read_choices(&path).unwrap(), choices, "a refusal is a choice too");
         std::fs::write(&path, "[").unwrap();
-        assert!(read_allowed(&path).is_err(), "a damaged file enables nothing");
+        assert!(read_choices(&path).is_err(), "a damaged file enables nothing");
     }
 
     #[test]

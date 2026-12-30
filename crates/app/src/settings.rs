@@ -48,7 +48,7 @@ impl Hub {
             (tr!("Teams"), self.team_settings(colors, cx)),
             (tr!("SSH agent"), self.ssh_settings(colors, cx)),
             (tr!("Files and projects"), self.project_settings(colors, cx)),
-            (tr!("AI agents"), self.agents_settings(colors)),
+            (tr!("AI agents"), self.agents_settings(colors, cx)),
             (tr!("Appearance"), self.appearance_settings(colors, cx)),
         ];
         let sections = sections.into_iter().map(|(title, cards)| {

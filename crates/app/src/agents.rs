@@ -7,11 +7,11 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, IntoElement, ParentElement, Render,
-    SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
+    AnyElement, App, AppContext, AsyncApp, Bounds, Context, IntoElement, ParentElement, Render, SharedString, Styled,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use gpui_winui::{Button, ScrollViewer, TitleBar, ToggleSwitch, WinUiRoot, icons::glyphs, paint::hsla};
-use shellgate_core::{Approval, Item, Permission, Record, Request, Settings, Workspace, visible};
+use shellgate_core::{Approval, Catalog, Item, Permission, Record, Request, Settings, visible};
 
 use crate::{
     hub::{Colors, Hub, now},
@@ -35,9 +35,9 @@ impl Agents {
         self.allowed.contains(id)
     }
 
-    pub fn load(workspace: &Workspace) -> Result<Self, String> {
-        let allowed = workspace.agent_connections().map_err(|e| e.to_string())?;
-        Ok(Self { allowed, records: workspace.records(RECORDS).map_err(|e| e.to_string())? })
+    pub fn load(catalog: &Catalog, items: &[Item]) -> Result<Self, String> {
+        let allowed = catalog.agent_connections(items).map_err(|e| e.to_string())?;
+        Ok(Self { allowed, records: catalog.workspace().records(RECORDS).map_err(|e| e.to_string())? })
     }
 }
 
@@ -65,13 +65,26 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn agents_settings(&self, colors: Colors) -> Vec<AnyElement> {
-        let copy = Button::new("agents-setup")
-            .content(tr!("Copy command"))
-            .on_click(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(SETUP.into())));
+    pub fn agents_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let copy = self.copy_button("agents-setup", SETUP.into(), cx);
         let count = tr!("Connections enabled: %{count}", count = self.agents.allowed.len());
         let setup = tr!("%{count}. To add Shellgate to Claude Code: %{command}", count = count, command = SETUP);
-        let mut cards = vec![settings::card(glyphs::ROBOT, tr!("MCP server"), setup, copy, colors)];
+        let hub = cx.entity();
+        let by_default = ToggleSwitch::new("agents-default")
+            .is_on(self.settings.active().agents_see_all)
+            .accessibility_label(tr!("Visible by default"))
+            .on_content(tr!("Yes"))
+            .off_content(tr!("No"))
+            .on_change(move |on, _, cx| {
+                hub.update(cx, |hub, cx| hub.configure(|s| s.active_mut().agents_see_all = on, cx))
+            });
+        let detail = tr!(
+            "For the connections without a choice of their own, also future ones. Those of a team are only enabled one by one."
+        );
+        let mut cards = vec![
+            settings::card(glyphs::ROBOT, tr!("MCP server"), setup, copy, colors),
+            settings::card(glyphs::VIEW, tr!("Visible by default"), detail, by_default, colors),
+        ];
         let records = self.agents.records.iter().map(|record| {
             let detail = visible(&record.detail).replace('\n', " ");
             let title = format!("{}: {} {detail}", record.connection, record.tool);

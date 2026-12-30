@@ -203,7 +203,7 @@ impl Hub {
             let catalog = Catalog::load(&workspace).map_err(|e| e.to_string())?;
             let items = catalog.items();
             let icons = icons::load(&catalog, &items);
-            let agents = Agents::load(&workspace)?;
+            let agents = Agents::load(&catalog, &items)?;
             Ok::<_, String>((items, icons, catalog.scripts(), Arc::new(catalog), remotes, agents))
         });
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {

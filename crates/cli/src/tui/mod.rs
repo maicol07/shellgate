@@ -362,8 +362,9 @@ impl App {
             };
             let remotes = workspace.vaults.iter().filter_map(|v| remote_url(v)).collect();
             let catalog = Catalog::load(&workspace).map_err(|e| e.to_string())?;
-            let agents = workspace.agent_connections().map_err(|e| e.to_string())?;
-            Ok::<_, String>((catalog.items(), catalog.scripts(), remotes, agents, catalog))
+            let items = catalog.items();
+            let agents = catalog.agent_connections(&items).map_err(|e| e.to_string())?;
+            Ok::<_, String>((items, catalog.scripts(), remotes, agents, catalog))
         };
         let name = self.workspace.name.clone();
         self.work("Reading the vault", load, move |app, loaded| {
