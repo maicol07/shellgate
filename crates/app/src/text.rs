@@ -178,6 +178,9 @@ pub fn edit_error(error: &EditError) -> SharedString {
         EditError::Loop => tr!("The chosen gateway would lead back to this connection."),
         EditError::Personal => tr!("A connection of a team names an identity of the team, not a user."),
         EditError::OtherVault => tr!("The gateway or the identity is in another vault."),
+        EditError::DefaultCategory => tr!("The default category cannot be moved or deleted."),
+        EditError::InsideItself => tr!("A category cannot go inside itself."),
+        EditError::NoOtherCategory => tr!("The vault has no other category for the connections of this one."),
         EditError::InUse(names) => tr!("Other entries use it: %{names}.", names = names.join(", ")),
         EditError::File { .. } | EditError::Malformed(_) | EditError::Paths(_) => error.to_string().into(),
     }

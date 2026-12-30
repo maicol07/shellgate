@@ -1,0 +1,214 @@
+//! The categories of the connections, as XPipe keeps them.
+
+use crate::{
+    catalog::{Catalog, DEFAULT_CATEGORY, MAX_DEPTH, Named, now, rfc3339, sorted},
+    edit::{self, EditError},
+    tree::Spot,
+    vault::Vault,
+};
+
+/// "All connections", above every category of connections. A synchronized vault may not have it.
+const ALL: &str = "bfb0b51a-e7a3-4ce4-8878-8d4cb5828d6c";
+
+/// What the user can change in a category.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CategoryDraft {
+    pub name: String,
+    /// `None` for those directly in the vault.
+    pub parent: Option<String>,
+}
+
+/// A category and those above it, nearest first, or `None` if it is not for connections.
+fn line<'a>(vault: &'a Vault, id: &str) -> Option<Vec<&'a str>> {
+    let (mut id, _) = vault.categories.get_key_value(id)?;
+    let mut out = vec![id.as_str()];
+    while out.len() < MAX_DEPTH {
+        let parent = vault.categories[id].parent.as_ref()?;
+        if parent == ALL {
+            return Some(out);
+        }
+        (id, _) = vault.categories.get_key_value(parent)?;
+        out.push(id);
+    }
+    None
+}
+
+fn choices(vault: &Vault) -> Vec<Named> {
+    let named = vault.categories.keys().filter_map(|id| {
+        let names: Vec<&str> = line(vault, id)?.into_iter().rev().map(|c| vault.categories[c].name.as_str()).collect();
+        Some(Named { id: id.clone(), name: names.join(" / ") })
+    });
+    sorted(named)
+}
+
+impl Catalog {
+    /// The vault where a category can be changed. Those of the teams stay as they are.
+    fn category_vault(&self, id: &str) -> Option<&Vault> {
+        self.vaults().find(|v| v.writable && v.team.is_none() && line(v, id).is_some())
+    }
+
+    fn new_category_vault(&self, parent: Option<&str>) -> Option<&Vault> {
+        match parent {
+            Some(parent) => self.category_vault(parent),
+            None => self.target(None).filter(|v| v.team.is_none()),
+        }
+    }
+
+    /// Whether it is the one of every vault, which can only change its name.
+    pub fn is_default_category(id: &str) -> bool {
+        id == DEFAULT_CATEGORY
+    }
+
+    /// The fields of a category that can be changed, if any.
+    pub fn category_draft(&self, id: &str) -> Option<CategoryDraft> {
+        let category = &self.category_vault(id)?.categories[id];
+        Some(CategoryDraft { name: category.name.clone(), parent: category.parent.clone().filter(|p| p != ALL) })
+    }
+
+    /// Where a category can go, or a new one in `parent`.
+    pub fn parents_for(&self, id: Option<&str>, parent: Option<&str>) -> Vec<Named> {
+        let vault = match id {
+            Some(id) => self.category_vault(id),
+            None => self.new_category_vault(parent),
+        };
+        let Some(vault) = vault else { return Vec::new() };
+        let is_inside = |c: &Named| id.is_some_and(|id| line(vault, &c.id).is_some_and(|l| l.contains(&id)));
+        choices(vault).into_iter().filter(|c| !is_inside(c)).collect()
+    }
+
+    /// The categories for a connection, or for a new one without `id`. What is
+    /// inside another system follows it, so it has none to choose.
+    pub fn categories_for(&self, id: Option<&str>) -> Vec<Named> {
+        if id.and_then(|id| self.entry(id).ok()).is_some_and(|e| !self.parents(e, false).is_empty()) {
+            return Vec::new();
+        }
+        self.target(id).filter(|v| v.team.is_none()).map(choices).unwrap_or_default()
+    }
+
+    /// The categories that can be changed, each from the outermost down: some may have no connection.
+    pub fn category_places(&self) -> Vec<Vec<Spot>> {
+        let vaults = self.vaults().filter(|v| v.writable && v.team.is_none());
+        let ids = vaults.flat_map(|v| v.categories.keys().filter(|id| line(v, id).is_some()));
+        ids.map(|id| self.categories(id).into_iter().rev().collect()).collect()
+    }
+
+    /// Saves a category, or creates it when `id` is `None`.
+    pub fn save_category(&self, id: Option<&str>, draft: &CategoryDraft) -> Result<(), EditError> {
+        if !edit::is_line(&draft.name) {
+            return Err(EditError::Invalid("name"));
+        }
+        let vault = match id {
+            Some(id) => self.category_vault(id),
+            None => self.new_category_vault(draft.parent.as_deref()),
+        };
+        let vault = vault.ok_or(EditError::ReadOnly)?;
+        let above = match &draft.parent {
+            Some(parent) => line(vault, parent).ok_or(EditError::ReadOnly)?,
+            None => Vec::new(),
+        };
+        let parent = draft.parent.as_deref().unwrap_or(ALL);
+        let Some(id) = id else {
+            let id = uuid::Uuid::new_v4().to_string();
+            return edit::create_category(&vault.dir, &id, &draft.name, parent, &rfc3339(now()));
+        };
+        if above.contains(&id) {
+            return Err(EditError::InsideItself);
+        }
+        if Self::is_default_category(id) && self.category_draft(id).is_some_and(|old| old.parent != draft.parent) {
+            return Err(EditError::DefaultCategory);
+        }
+        edit::update_category(&vault.dir, id, &draft.name, parent)
+    }
+
+    /// Deletes a category. What is in it goes to the one above, or in the default
+    /// one if there is none, as XPipe does.
+    pub fn delete_category(&self, id: &str) -> Result<(), EditError> {
+        if Self::is_default_category(id) {
+            return Err(EditError::DefaultCategory);
+        }
+        let vault = self.category_vault(id).ok_or(EditError::ReadOnly)?;
+        let parent = vault.categories[id].parent.as_deref().unwrap_or(ALL);
+        let default = vault.categories.contains_key(DEFAULT_CATEGORY).then_some(DEFAULT_CATEGORY);
+        edit::delete_category(&vault.dir, id, parent, if parent == ALL { default } else { Some(parent) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::{crypto::tests::KEY_FILE, workspace::Source};
+
+    fn load(dir: &Path) -> Catalog {
+        let vault = Vault::load(&Source { dir: dir.into(), writable: true, own: true }).unwrap();
+        Catalog::of(Default::default(), vec![vault])
+    }
+
+    fn read(dir: &Path, file: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn changes_the_categories() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let write = |path: &str, value: Value| {
+            std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(path), value.to_string()).unwrap();
+        };
+        std::fs::create_dir(dir.join(".git")).unwrap();
+        std::fs::write(dir.join("vaultversion"), "25.4").unwrap();
+        std::fs::write(dir.join("vaultkey"), KEY_FILE).unwrap();
+        for (id, parent) in [(DEFAULT_CATEGORY, ALL), ("work", ALL), ("client", "work"), ("keys", "identities")] {
+            write(&format!("categories/{id}/category.json"), json!({"name": id, "parentUuid": parent, "new": 1}));
+        }
+        let ssh = json!({"type": "ssh", "host": "h", "port": 22});
+        let inside = json!({"type": "shellEnvironment", "host": "web", "shell": "bash"});
+        for (id, category, store) in [("web", "client", &ssh), ("shell", "client", &inside), ("db", "work", &ssh)] {
+            write(&format!("stores/{id}/entry.json"), json!({"name": id, "categoryUuid": category}));
+            write(&format!("stores/{id}/store.json"), store.clone());
+        }
+        let category_of = |id: &str| read(dir, &format!("stores/{id}/entry.json"))["categoryUuid"].clone();
+        let c = load(dir);
+        assert!(c.category_draft("keys").is_none(), "the one of the identities");
+        assert_eq!(c.parents_for(Some("work"), None).len(), 1, "neither itself nor what is in it");
+        assert!(c.categories_for(Some("shell")).is_empty() && c.categories_for(Some("web")).len() == 3);
+
+        let draft =
+            |name: &str, parent: Option<&str>| CategoryDraft { name: name.into(), parent: parent.map(Into::into) };
+        assert!(matches!(c.save_category(Some("work"), &draft("x", Some("client"))), Err(EditError::InsideItself)));
+        assert!(matches!(c.save_category(None, &draft(" ", None)), Err(EditError::Invalid(_))));
+        assert!(matches!(c.save_category(None, &draft("x", Some("keys"))), Err(EditError::ReadOnly)));
+        let moved = draft("Default", Some("work"));
+        assert!(matches!(c.save_category(Some(DEFAULT_CATEGORY), &moved), Err(EditError::DefaultCategory)));
+        assert!(matches!(c.delete_category(DEFAULT_CATEGORY), Err(EditError::DefaultCategory)));
+
+        c.save_category(None, &draft("Nuova", Some("client"))).unwrap();
+        c.save_category(Some("client"), &draft("ACME", Some("work"))).unwrap();
+        let expected = json!({"name": "ACME", "parentUuid": "work", "new": 1});
+        assert_eq!(read(dir, "categories/client/category.json"), expected);
+        let c = load(dir);
+        let new = c.parents_for(None, None).into_iter().find(|n| n.name == "work / ACME / Nuova").unwrap().id;
+        let file = read(dir, &format!("categories/{new}/category.json"));
+        assert_eq!((&file["uuid"], &file["config"]["sync"]), (&json!(new), &json!(true)));
+        assert!(c.category_places().iter().any(|p| p.last().is_some_and(|s| s.name == "Nuova")), "though empty");
+
+        let mut web = c.draft("web").unwrap();
+        web.category = "nowhere".into();
+        assert!(matches!(c.save(Some("web"), &web), Err(EditError::ReadOnly)));
+        web.category = new.clone();
+        c.save(Some("web"), &web).unwrap();
+        assert_eq!((category_of("web"), category_of("shell")), (json!(new), json!(new)), "with what is inside");
+
+        load(dir).delete_category("client").unwrap();
+        assert_eq!(read(dir, &format!("categories/{new}/category.json"))["parentUuid"], "work");
+        load(dir).delete_category(&new).unwrap();
+        assert_eq!(category_of("web"), "work");
+        load(dir).delete_category("work").unwrap();
+        assert_eq!((category_of("web"), category_of("db")), (json!(DEFAULT_CATEGORY), json!(DEFAULT_CATEGORY)));
+        assert!(!dir.join("categories/work").exists());
+    }
+}

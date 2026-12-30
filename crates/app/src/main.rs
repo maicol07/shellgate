@@ -9,6 +9,7 @@ macro_rules! tr {
 
 mod agents;
 mod branches;
+mod category;
 mod cleanup;
 mod details;
 mod exchange;

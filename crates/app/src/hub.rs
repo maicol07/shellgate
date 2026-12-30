@@ -19,14 +19,15 @@ use gpui_winui::{
     theme::{Color, ThemeVariant, keys},
 };
 use shellgate_core::{
-    Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, cancel_refreshes,
-    distributions, ides, open_in_terminal, remote_url, sync, tree,
+    Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, add_empty,
+    cancel_refreshes, distributions, ides, open_in_terminal, remote_url, sync, tree,
 };
 
 use crate::{
     agents::Agents,
     branches::Line,
     branches::{Tree, groups},
+    category::Removal,
     cleanup::Cleanup,
     details::Diagnosis,
     files::Browser,
@@ -86,6 +87,7 @@ pub struct Hub {
     pub form: Option<Form>,
     pub diagnosis: Option<Diagnosis>,
     pub deleting: Option<Item>,
+    pub removing: Option<Removal>,
     /// The repository of the selected connection.
     pub project: Option<ProjectView>,
     pub ports: Ports,
@@ -117,7 +119,7 @@ pub struct Hub {
     pub browser: Browser,
     query: SharedString,
     /// The category chosen in the menu, by id.
-    category: Option<String>,
+    pub category: Option<String>,
     pub tree: Tree,
     /// The open systems, and the one that is shown: `None` is the list.
     pub tabs: Vec<Tab>,
@@ -157,6 +159,7 @@ impl Hub {
             form: None,
             diagnosis: None,
             deleting: None,
+            removing: None,
             project: None,
             ports: Ports::default(),
             icons: Rc::default(),
@@ -372,7 +375,8 @@ impl Hub {
 
     /// The categories of the vault, then the pages about it.
     fn navigation(&self, content: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
-        let categories = tree(&self.items, |_| true);
+        let mut categories = tree(&self.items, |_| true);
+        add_empty(&mut categories, &self.catalog.as_ref().map(|c| c.category_places()).unwrap_or_default());
         let all = NavigationViewItem::new(LIST, tr!("All connections"));
         let all = all.icon(glyphs::HOME);
         let catalog = self.catalog.as_deref();
@@ -457,10 +461,11 @@ impl Hub {
             actions = actions.child(icon_button("new", glyphs::ADD, tr!("New SSH connection")).on_click(cx.listener(
                 |hub, _, _, cx| {
                     hub.select(None, cx);
-                    hub.form = hub.catalog.as_ref().and_then(|c| Form::new(c));
+                    hub.form = hub.catalog.as_ref().and_then(|c| Form::new(c, hub.shown_category()));
                     cx.notify();
                 },
             )));
+            actions = actions.children(self.category_buttons(cx));
         }
         let (glyph, label) = if has_vaults {
             (glyphs::SYNC, tr!("Sync the vaults: send and receive the changes"))
@@ -520,7 +525,10 @@ impl Hub {
 
     fn category_name(&self, id: &str) -> SharedString {
         let spots = self.items.iter().flat_map(|i| &i.place);
-        let name = spots.into_iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_default();
+        let name = spots.into_iter().find(|s| s.id == id).map(|s| s.name.clone());
+        // One without connections is only in the vault.
+        let empty = || Some(self.catalog.as_ref()?.category_draft(self.shown_category()?)?.name);
+        let name = name.or_else(empty).unwrap_or_default();
         if name.is_empty() { tr!("No group") } else { name.into() }
     }
 

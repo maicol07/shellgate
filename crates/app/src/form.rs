@@ -1,12 +1,135 @@
 //! Creates and changes the entries of a vault.
 
-use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled, div, px};
 use gpui_winui::{Button, ComboBox, InfoBar, NumberBox, TextBox, TextWrapping};
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
-use crate::{hub::Hub, text};
+use crate::{category::CategoryForm, hub::Hub, text};
 
-pub struct Form {
+/// What the side pane is changing.
+pub enum Form {
+    Connection(Box<ConnectionForm>),
+    Category(CategoryForm),
+}
+
+/// One of the forms, for the controls that change it.
+pub trait Part: Sized + 'static {
+    fn of(form: &mut Form) -> Option<&mut Self>;
+}
+
+impl Part for ConnectionForm {
+    fn of(form: &mut Form) -> Option<&mut Self> {
+        if let Form::Connection(form) = form { Some(form) } else { None }
+    }
+}
+
+fn change<F: Part>(hub: &Entity<Hub>, cx: &mut App, set: impl FnOnce(&mut F)) {
+    hub.update(cx, |hub, cx| {
+        if let Some(form) = hub.form.as_mut().and_then(F::of) {
+            set(form);
+        }
+        cx.notify();
+    })
+}
+
+pub fn text_box<F: Part>(
+    id: ElementId,
+    label: SharedString,
+    value: &str,
+    cx: &mut Context<Hub>,
+    set: fn(&mut F, String),
+) -> TextBox {
+    let hub = cx.entity();
+    TextBox::new(id).header(label).text(value.to_string()).on_text_changed(move |text, _, cx| {
+        let text = text.to_string();
+        change(&hub, cx, |form| set(form, text));
+    })
+}
+
+pub fn number<F: Part>(
+    id: ElementId,
+    label: SharedString,
+    port: u16,
+    cx: &mut Context<Hub>,
+    set: fn(&mut F, u16),
+) -> NumberBox {
+    let hub = cx.entity();
+    NumberBox::new(id).header(label).value(f64::from(port)).minimum(1.0).maximum(f64::from(u16::MAX)).on_value_changed(
+        move |value, _, cx| {
+            // An empty box is not a number: the last valid port stays.
+            if !value.is_nan() {
+                change(&hub, cx, |form| set(form, value as u16));
+            }
+        },
+    )
+}
+
+pub fn choice<F: Part>(
+    id: ElementId,
+    label: SharedString,
+    options: Vec<String>,
+    selected: Option<usize>,
+    cx: &mut Context<Hub>,
+    set: fn(&mut F, usize),
+) -> ComboBox {
+    let hub = cx.entity();
+    ComboBox::new(id).header(label).stretch(true).items(options).selected_index(selected).on_selection_changed(
+        move |index, _, cx| {
+            if let Some(index) = index {
+                change(&hub, cx, |form| set(form, index));
+            }
+        },
+    )
+}
+
+pub fn pane(title: SharedString, error: Option<InfoBar>) -> gpui::Div {
+    let title = div().text_size(px(20.0)).child(title);
+    div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(title).children(error)
+}
+
+impl Form {
+    /// A new connection, in `category` if it can have one.
+    pub fn new(catalog: &Catalog, category: Option<&str>) -> Option<Self> {
+        ConnectionForm::new(catalog, category).map(|form| Self::Connection(Box::new(form)))
+    }
+
+    pub fn edit(catalog: &Catalog, id: &str) -> Option<Self> {
+        ConnectionForm::edit(catalog, id).map(|form| Self::Connection(Box::new(form)))
+    }
+
+    pub fn render(&self, error: Option<InfoBar>, cx: &mut Context<Hub>) -> AnyElement {
+        match self {
+            Self::Connection(form) => form.render(error, cx),
+            Self::Category(form) => form.render(error, cx),
+        }
+    }
+
+    pub fn buttons(&self, cx: &mut Context<Hub>) -> gpui::Div {
+        let save =
+            Button::new("save").accent().content(tr!("Save")).on_click(cx.listener(|hub, _, _, cx| match &hub.form {
+                Some(Form::Connection(form)) => {
+                    let (id, draft) = (form.id.clone(), form.finished());
+                    hub.change(move |c| c.save(id.as_deref(), &draft).map(Some), text::edit_error, cx);
+                }
+                Some(Form::Category(form)) => {
+                    let (id, draft) = (form.id.clone(), form.finished());
+                    hub.change(move |c| c.save_category(id.as_deref(), &draft).map(|()| None), text::edit_error, cx);
+                }
+                None => {}
+            }));
+        let cancel = Button::new("cancel").content(tr!("Cancel")).on_click(cx.listener(|hub, _, _, cx| {
+            hub.error = None;
+            match hub.selected {
+                Some(_) => hub.form = None,
+                None => hub.close_pane(cx),
+            }
+            cx.notify();
+        }));
+        div().flex().gap(px(8.0)).px(px(24.0)).py(px(16.0)).child(save).child(cancel)
+    }
+}
+
+pub struct ConnectionForm {
     /// `None` for a new connection.
     id: Option<String>,
     draft: Draft,
@@ -15,17 +138,23 @@ pub struct Form {
     user: String,
     identities: Vec<Named>,
     gateways: Vec<Named>,
+    /// Empty when the connection cannot change category.
+    categories: Vec<Named>,
 }
 
-impl Form {
-    pub fn new(catalog: &Catalog) -> Option<Self> {
+impl ConnectionForm {
+    fn new(catalog: &Catalog, category: Option<&str>) -> Option<Self> {
         let ssh =
             SshDraft { host: Some(String::new()), port: 22, gateway: None, login: LoginDraft::User(String::new()) };
         let draft = Draft { category: catalog.new_category()?, ssh: Some(ssh), ..Default::default() };
-        Some(Self::with(catalog, None, draft))
+        let mut form = Self::with(catalog, None, draft);
+        if let Some(category) = category.filter(|id| form.categories.iter().any(|c| c.id == *id)) {
+            form.draft.category = category.into();
+        }
+        Some(form)
     }
 
-    pub fn edit(catalog: &Catalog, id: &str) -> Option<Self> {
+    fn edit(catalog: &Catalog, id: &str) -> Option<Self> {
         Some(Self::with(catalog, Some(id.into()), catalog.draft(id)?))
     }
 
@@ -37,7 +166,8 @@ impl Form {
             _ => String::new(),
         };
         let identities = catalog.identities_for(id.as_deref());
-        Self { tags: draft.tags.join(", "), identities, gateways, user, id, draft }
+        let categories = catalog.categories_for(id.as_deref());
+        Self { tags: draft.tags.join(", "), identities, gateways, categories, user, id, draft }
     }
 
     fn finished(&self) -> Draft {
@@ -49,16 +179,10 @@ impl Form {
         draft
     }
 
-    pub fn render(&self, error: Option<InfoBar>, cx: &mut Context<Hub>) -> AnyElement {
+    fn render(&self, error: Option<InfoBar>, cx: &mut Context<Hub>) -> AnyElement {
         let title = if self.id.is_some() { tr!("Edit") } else { tr!("New SSH connection") };
-        let mut form = div()
-            .p(px(24.0))
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(div().text_size(px(20.0)).child(title))
-            .children(error)
-            .child(self.text_box(tr!("Name"), &self.draft.name, cx, |form, text| form.draft.name = text));
+        let name = self.text_box(tr!("Name"), &self.draft.name, cx, |form, text| form.draft.name = text);
+        let mut form = pane(title, error).child(name).children(self.category(cx));
         if let Some(ssh) = &self.draft.ssh {
             let host = ssh.host.as_ref();
             form = form
@@ -94,23 +218,6 @@ impl Form {
         .into_any_element()
     }
 
-    pub fn buttons(&self, cx: &mut Context<Hub>) -> gpui::Div {
-        let save = Button::new("save").accent().content(tr!("Save")).on_click(cx.listener(|hub, _, _, cx| {
-            let Some(form) = &hub.form else { return };
-            let (id, draft) = (form.id.clone(), form.finished());
-            hub.change(move |c| c.save(id.as_deref(), &draft).map(Some), text::edit_error, cx);
-        }));
-        let cancel = Button::new("cancel").content(tr!("Cancel")).on_click(cx.listener(|hub, _, _, cx| {
-            hub.error = None;
-            match hub.selected {
-                Some(_) => hub.form = None,
-                None => hub.close_pane(cx),
-            }
-            cx.notify();
-        }));
-        div().flex().gap(px(8.0)).px(px(24.0)).py(px(16.0)).child(save).child(cancel)
-    }
-
     fn ssh(&mut self, change: impl FnOnce(&mut SshDraft)) {
         if let Some(ssh) = &mut self.draft.ssh {
             change(ssh);
@@ -122,38 +229,30 @@ impl Form {
         SharedString::from(format!("form/{}/{name}", self.id.as_deref().unwrap_or_default())).into()
     }
 
-    fn text_box(&self, label: SharedString, value: &str, cx: &mut Context<Hub>, set: fn(&mut Form, String)) -> TextBox {
-        let hub = cx.entity();
-        TextBox::new(self.control(&label)).header(label).text(value.to_string()).on_text_changed(move |text, _, cx| {
-            let text = text.to_string();
-            hub.update(cx, |hub, cx| {
-                if let Some(form) = &mut hub.form {
-                    set(form, text);
-                }
-                cx.notify();
-            })
-        })
+    fn text_box(
+        &self,
+        label: SharedString,
+        value: &str,
+        cx: &mut Context<Hub>,
+        set: fn(&mut ConnectionForm, String),
+    ) -> TextBox {
+        text_box(self.control(&label), label, value, cx, set)
     }
 
     fn port(&self, port: u16, cx: &mut Context<Hub>) -> NumberBox {
-        let hub = cx.entity();
-        NumberBox::new(self.control("port"))
-            .header(tr!("Port"))
-            .value(f64::from(port))
-            .minimum(1.0)
-            .maximum(f64::from(u16::MAX))
-            .on_value_changed(move |value, _, cx| {
-                // An empty box is not a number: the last valid port stays.
-                if value.is_nan() {
-                    return;
-                }
-                hub.update(cx, |hub, cx| {
-                    if let Some(form) = &mut hub.form {
-                        form.ssh(|s| s.port = value as u16);
-                    }
-                    cx.notify();
-                })
-            })
+        number(self.control("port"), tr!("Port"), port, cx, |form: &mut Self, port| form.ssh(|s| s.port = port))
+    }
+
+    fn category(&self, cx: &mut Context<Hub>) -> Option<ComboBox> {
+        let names = self.categories.iter().map(|c| c.name.clone()).collect();
+        let selected = self.categories.iter().position(|c| c.id == self.draft.category);
+        let set = |form: &mut Self, index: usize| {
+            if let Some(category) = form.categories.get(index) {
+                form.draft.category.clone_from(&category.id);
+            }
+        };
+        let is_open = !self.categories.is_empty();
+        is_open.then(|| choice(self.control("category"), tr!("Category"), names, selected, cx, set))
     }
 
     fn login(&self, ssh: &SshDraft, cx: &mut Context<Hub>) -> ComboBox {
@@ -194,22 +293,9 @@ impl Form {
         options: &[Named],
         selected: Option<usize>,
         cx: &mut Context<Hub>,
-        set: fn(&mut Form, usize),
+        set: fn(&mut ConnectionForm, usize),
     ) -> ComboBox {
-        let hub = cx.entity();
-        ComboBox::new(self.control(&label))
-            .header(label)
-            .stretch(true)
-            .items(std::iter::once(none.to_string()).chain(options.iter().map(|o| o.name.clone())))
-            .selected_index(selected)
-            .on_selection_changed(move |index, _, cx| {
-                let Some(index) = index else { return };
-                hub.update(cx, |hub, cx| {
-                    if let Some(form) = &mut hub.form {
-                        set(form, index);
-                    }
-                    cx.notify();
-                })
-            })
+        let options = std::iter::once(none.to_string()).chain(options.iter().map(|o| o.name.clone())).collect();
+        choice(self.control(&label), label, options, selected, cx, set)
     }
 }

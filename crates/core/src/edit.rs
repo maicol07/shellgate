@@ -1,6 +1,6 @@
 //! Changes to the entries of a vault clone. Unknown fields stay as they are.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -26,6 +26,12 @@ pub enum EditError {
     Personal,
     #[error("the gateway or the identity is in another vault")]
     OtherVault,
+    #[error("the default category cannot be moved or deleted")]
+    DefaultCategory,
+    #[error("a category cannot go inside itself")]
+    InsideItself,
+    #[error("the vault has no other category for the connections of this one")]
+    NoOtherCategory,
     #[error("other entries depend on it: {}", .0.join(", "))]
     InUse(Vec<String>),
     #[error("cannot change {file}: {source}")]
@@ -64,13 +70,16 @@ pub enum LoginDraft {
     Identity(String),
 }
 
+pub(crate) fn is_line(text: &str) -> bool {
+    !text.trim().is_empty() && !text.contains(char::is_control)
+}
+
 impl Draft {
     pub fn check(&self) -> Result<(), EditError> {
-        let line = |text: &str| !text.trim().is_empty() && !text.contains(char::is_control);
-        if !line(&self.name) {
+        if !is_line(&self.name) {
             return Err(EditError::Invalid("name"));
         }
-        if !self.tags.iter().all(|t| line(t)) {
+        if !self.tags.iter().all(|t| is_line(t)) {
             return Err(EditError::Invalid("tag"));
         }
         let Some(ssh) = &self.ssh else { return Ok(()) };
@@ -159,6 +168,74 @@ pub fn delete(vault: &Path, id: &str) -> Result<(), EditError> {
     let _lock = lock(vault)?;
     let dir = vault.join("stores").join(id);
     std::fs::remove_dir_all(&dir).map_err(|source| EditError::File { file: id.into(), source })
+}
+
+fn category_file(vault: &Path, id: &str) -> PathBuf {
+    vault.join("categories").join(id).join("category.json")
+}
+
+pub fn create_category(vault: &Path, id: &str, name: &str, parent: &str, now: &str) -> Result<(), EditError> {
+    let _lock = lock(vault)?;
+    let category = json!({
+        "uuid": id, "name": name, "parentUuid": parent,
+        "config": {
+            "color": null, "confirmAllConfigurationChanges": null, "confirmAllModifications": null,
+            "defaultGatewayStore": null, "defaultIdentityStore": null, "dontAllowScripts": null,
+            // Otherwise XPipe would keep it out of the repository.
+            "sync": true,
+        },
+        "icon": null, "orderIndex": 0.0, "created": now,
+    });
+    write(&category_file(vault, id), &category)
+}
+
+pub fn update_category(vault: &Path, id: &str, name: &str, parent: &str) -> Result<(), EditError> {
+    let _lock = lock(vault)?;
+    let file = category_file(vault, id);
+    let old = read(&file)?;
+    let mut new = old.clone();
+    (new["name"], new["parentUuid"]) = (json!(name), json!(parent));
+    if new != old { write(&file, &new) } else { Ok(()) }
+}
+
+/// Deletes a category, after moving the categories in it to `parent` and the entries to `entries`.
+pub fn delete_category(vault: &Path, id: &str, parent: &str, entries: Option<&str>) -> Result<(), EditError> {
+    let _lock = lock(vault)?;
+    // Everything is read before the first change: what is encrypted stops it in time.
+    let mut changes = Vec::new();
+    for file in files(&vault.join("stores"), "entry.json")? {
+        let mut entry = read(&file)?;
+        let (is_inside, is_above) = (entry["categoryUuid"] == id, entry["breakOutCategoryUuid"] == id);
+        if is_inside {
+            entry["categoryUuid"] = json!(entries.ok_or(EditError::NoOtherCategory)?);
+        }
+        if is_above {
+            entry["breakOutCategoryUuid"] = Value::Null;
+        }
+        if is_inside || is_above {
+            changes.push((file, entry));
+        }
+    }
+    for file in files(&vault.join("categories"), "category.json")? {
+        let mut category = read(&file)?;
+        if category["parentUuid"] == id {
+            category["parentUuid"] = json!(parent);
+            changes.push((file, category));
+        }
+    }
+    changes.iter().try_for_each(|(file, value)| write(file, value))?;
+    std::fs::remove_dir_all(vault.join("categories").join(id))
+        .map_err(|source| EditError::File { file: id.into(), source })
+}
+
+/// The file `name` of each folder in `dir`, where there is one.
+fn files(dir: &Path, name: &str) -> Result<Vec<PathBuf>, EditError> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let error = |source| EditError::File { file: dir.display().to_string(), source };
+    let folders = std::fs::read_dir(dir).map_err(error)?.collect::<Result<Vec<_>, _>>().map_err(error)?;
+    Ok(folders.into_iter().map(|f| f.path().join(name)).filter(|f| f.exists()).collect())
 }
 
 /// Changes one of the files that only Shellgate has in a vault.

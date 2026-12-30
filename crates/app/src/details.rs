@@ -266,7 +266,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 10] {
+    pub fn dialogs(&self, colors: Colors, cx: &mut Context<Self>) -> [ContentDialog; 11] {
         let hub = cx.entity();
         let name = self.deleting.as_ref().map(|i| i.name.clone()).unwrap_or_default();
         let warning = match self.deleting.as_ref().is_some_and(|i| i.production) {
@@ -313,6 +313,7 @@ impl Hub {
         let script = self.confirm_script(colors, cx);
         [
             delete,
+            self.removal_dialog(cx),
             conflicts,
             script,
             self.confirm_many(cx),

@@ -58,6 +58,17 @@ pub fn tree<'a>(items: &'a [Item], is_wanted: impl Fn(&Item) -> bool) -> Vec<Bra
     roots
 }
 
+/// Adds the categories without connections, each given with those above it.
+pub fn add_empty(roots: &mut Vec<Branch<'_>>, categories: &[Vec<Spot>]) {
+    for category in categories {
+        let mut level = &mut *roots;
+        for spot in category {
+            level = &mut enter(level, spot, &[]).children;
+        }
+    }
+    sort(roots);
+}
+
 fn enter<'a, 'b>(level: &'b mut Vec<Branch<'a>>, spot: &Spot, items: &'a [Item]) -> &'b mut Branch<'a> {
     let at = level.iter().position(|b| b.spot.id == spot.id).unwrap_or_else(|| {
         let item = items.iter().find(|i| i.id == spot.id);

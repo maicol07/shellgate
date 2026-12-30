@@ -26,10 +26,10 @@ use crate::{
     workspace::Workspace,
 };
 
-const MAX_DEPTH: usize = 16;
+pub(crate) const MAX_DEPTH: usize = 16;
 const LOCAL_SHELLS: [&str; 3] = ["powershell", "pwsh", "cmd"];
 /// The category "Default" of every XPipe vault.
-const DEFAULT_CATEGORY: &str = "97458c07-75c0-4f9d-a06e-92d8cdf67c40";
+pub(crate) const DEFAULT_CATEGORY: &str = "97458c07-75c0-4f9d-a06e-92d8cdf67c40";
 /// Prefix of the ids of hosts that exist only in `~/.ssh/config`.
 const CONFIG_PREFIX: &str = "ssh-config:";
 
@@ -1111,7 +1111,7 @@ impl Catalog {
 
     /// The vault of a connection, or the one for a new connection. That one is
     /// the vault of a team only for who has no other: to share is a choice.
-    fn target(&self, id: Option<&str>) -> Option<&Vault> {
+    pub(crate) fn target(&self, id: Option<&str>) -> Option<&Vault> {
         match id {
             Some(id) => self.vault_of(id),
             None if self.vaults.iter().all(|v| v.team.is_some()) => self.vaults.iter().find(|v| v.writable),
@@ -1191,6 +1191,20 @@ impl Catalog {
             }
         }
         match (id, old) {
+            (Some(id), Some(old)) if old.category != draft.category => {
+                if !vault.categories.contains_key(&draft.category) {
+                    return Err(EditError::ReadOnly);
+                }
+                edit::update(&vault.dir, id, &old, draft)?;
+                // As in XPipe, what is inside follows, unless it is already elsewhere.
+                let follows =
+                    |e: &&Entry| e.category == old.category && self.parents(e, false).iter().any(|p| p.id == id);
+                for old in vault.entries.values().filter(follows).filter_map(|e| Some((e, self.draft(&e.id)?))) {
+                    let new = Draft { category: draft.category.clone(), ..old.1.clone() };
+                    edit::update(&vault.dir, &old.0.id, &old.1, &new)?;
+                }
+                Ok(id.into())
+            }
             (Some(id), Some(old)) => edit::update(&vault.dir, id, &old, draft).map(|()| id.into()),
             _ => {
                 let id = uuid::Uuid::new_v4().to_string();
@@ -1473,7 +1487,7 @@ impl Catalog {
     }
 
     /// A category and the ones above it, without those that hold a whole vault.
-    fn categories(&self, id: &str) -> Vec<Spot> {
+    pub(crate) fn categories(&self, id: &str) -> Vec<Spot> {
         let spot =
             |id: &str, name: &str| Spot { id: format!("category/{id}"), name: name.into(), kind: None, role: None };
         let Some(mut category) = self.category(id) else { return vec![spot("", "")] };
@@ -1743,7 +1757,7 @@ fn is_identity(entry: &Entry) -> bool {
     matches!(entry.store, Store::LocalIdentity(_) | Store::SyncedIdentity(_))
 }
 
-fn sorted(named: impl Iterator<Item = Named>) -> Vec<Named> {
+pub(crate) fn sorted(named: impl Iterator<Item = Named>) -> Vec<Named> {
     let mut named: Vec<Named> = named.collect();
     named.sort_by_cached_key(|n| (n.name.to_lowercase(), n.id.clone()));
     named

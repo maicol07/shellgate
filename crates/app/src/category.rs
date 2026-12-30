@@ -1,0 +1,136 @@
+//! Creates, changes and deletes the categories of a vault.
+
+use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString};
+use gpui_winui::{ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, icons::glyphs};
+use shellgate_core::{Catalog, CategoryDraft, Named};
+
+use crate::{
+    form::{Form, Part, choice, pane, text_box},
+    hub::{Hub, IconButton, icon_button},
+    text,
+};
+
+pub struct CategoryForm {
+    /// `None` for a new category.
+    pub id: Option<String>,
+    pub draft: CategoryDraft,
+    parents: Vec<Named>,
+}
+
+/// What the user is asked to confirm before it is deleted, besides the connections.
+pub enum Removal {
+    Category(Named),
+}
+
+impl Part for CategoryForm {
+    fn of(form: &mut Form) -> Option<&mut Self> {
+        if let Form::Category(form) = form { Some(form) } else { None }
+    }
+}
+
+impl CategoryForm {
+    fn new(catalog: &Catalog, parent: Option<&str>) -> Self {
+        // One that cannot be changed, such as that of a team, cannot have others in it.
+        let parent = parent.filter(|p| catalog.category_draft(p).is_some());
+        let draft = CategoryDraft { name: String::new(), parent: parent.map(Into::into) };
+        Self { id: None, parents: catalog.parents_for(None, parent), draft }
+    }
+
+    fn edit(catalog: &Catalog, id: &str) -> Option<Self> {
+        let draft = catalog.category_draft(id)?;
+        Some(Self { id: Some(id.into()), parents: catalog.parents_for(Some(id), None), draft })
+    }
+
+    pub fn finished(&self) -> CategoryDraft {
+        CategoryDraft { name: self.draft.name.trim().into(), ..self.draft.clone() }
+    }
+
+    pub fn render(&self, error: Option<InfoBar>, cx: &mut Context<Hub>) -> AnyElement {
+        let title = if self.id.is_some() { tr!("Edit category") } else { tr!("New category") };
+        let control = |name| SharedString::from(format!("category/{}/{name}", self.id.as_deref().unwrap_or_default()));
+        let form = pane(title, error).child(text_box(
+            control("name").into(),
+            tr!("Name"),
+            &self.draft.name,
+            cx,
+            |form: &mut Self, text| form.draft.name = text,
+        ));
+        if self.id.as_deref().is_some_and(Catalog::is_default_category) {
+            return form.into_any_element();
+        }
+        let selected = self.parents.iter().position(|p| Some(&p.id) == self.draft.parent.as_ref());
+        let names = self.parents.iter().map(|p| p.name.clone());
+        let names = std::iter::once(tr!("No category: at the top").to_string()).chain(names).collect();
+        let selected = Some(selected.map_or(0, |i| i + 1));
+        form.child(choice(control("parent").into(), tr!("Inside"), names, selected, cx, |form: &mut Self, index| {
+            form.draft.parent = index.checked_sub(1).and_then(|i| form.parents.get(i)).map(|p| p.id.clone());
+        }))
+        .into_any_element()
+    }
+}
+
+impl Hub {
+    /// The category that is shown, as the vault calls it.
+    pub fn shown_category(&self) -> Option<&str> {
+        self.category.as_deref()?.strip_prefix("category/")
+    }
+
+    /// What can be done with the categories, and with the one that is shown.
+    pub fn category_buttons(&self, cx: &mut Context<Self>) -> Vec<IconButton> {
+        let new = cx.listener(|hub, _, _, cx| {
+            hub.select(None, cx);
+            let parent = hub.shown_category();
+            hub.form = hub.catalog.as_ref().map(|c| Form::Category(CategoryForm::new(c, parent)));
+            cx.notify();
+        });
+        let mut out = vec![icon_button("new-category", glyphs::NEW_FOLDER, tr!("New category")).on_click(new)];
+        let shown = self.shown_category().and_then(|id| Some((id, self.catalog.as_ref()?.category_draft(id)?)));
+        let Some((id, draft)) = shown else { return out };
+        let edit = cx.listener(|hub, _, _, cx| {
+            hub.select(None, cx);
+            let form = hub.shown_category().and_then(|id| CategoryForm::edit(hub.catalog.as_ref()?, id));
+            hub.form = form.map(Form::Category);
+            cx.notify();
+        });
+        out.push(icon_button("edit-category", glyphs::EDIT, tr!("Edit category")).on_click(edit));
+        if !Catalog::is_default_category(id) {
+            let category = Named { id: id.into(), name: draft.name };
+            let delete = cx.listener(move |hub, _, _, cx| {
+                hub.removing = Some(Removal::Category(category.clone()));
+                cx.notify();
+            });
+            out.push(icon_button("delete-category", glyphs::DELETE, tr!("Delete category")).on_click(delete));
+        }
+        out
+    }
+
+    pub fn removal_dialog(&self, cx: &mut Context<Self>) -> ContentDialog {
+        let (name, warning) = match &self.removing {
+            Some(Removal::Category(category)) => (
+                category.name.clone(),
+                tr!("Its connections and the categories in it are not deleted: they move to the category above."),
+            ),
+            None => Default::default(),
+        };
+        let hub = cx.entity();
+        ContentDialog::new("confirm-removal")
+            .open(self.removing.is_some())
+            .title(tr!("Delete “%{name}”?", name = name))
+            .content(warning)
+            .primary_button_text(tr!("Delete"))
+            .close_button_text(tr!("Cancel"))
+            .default_button(ContentDialogButton::Close)
+            .on_result(move |result, _, cx| {
+                hub.update(cx, |hub, cx| {
+                    match hub.removing.take().filter(|_| result == ContentDialogResult::Primary) {
+                        Some(Removal::Category(category)) => {
+                            hub.category = None;
+                            hub.change(move |c| c.delete_category(&category.id).map(|()| None), text::edit_error, cx);
+                        }
+                        None => {}
+                    }
+                    cx.notify();
+                })
+            })
+    }
+}
