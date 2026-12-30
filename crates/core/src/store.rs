@@ -31,6 +31,11 @@ pub enum Store {
     Docker {
         context: String,
         container_name: String,
+        /// The entry of the project, for those that XPipe added with it.
+        compose_project: Option<String>,
+    },
+    DockerComposeProject {
+        name: String,
     },
     WslCmd {
         host: String,

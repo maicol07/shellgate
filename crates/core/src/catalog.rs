@@ -20,7 +20,7 @@ use crate::{
     store::{Identity, Login, Store},
     sync,
     team::{self, Mapped},
-    tree::Spot,
+    tree::{Role, Spot},
     vault::{Category, Entry, Vault, VaultError},
     workspace::Workspace,
 };
@@ -36,8 +36,9 @@ const CONFIG_PREFIX: &str = "ssh-config:";
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Server,
+    /// Containers, and the tasks of a Swarm.
     Container,
-    /// Compose projects, and the services and tasks of a Swarm.
+    /// Compose projects, and the services of a Swarm.
     Service,
     Kubernetes,
     Aws,
@@ -141,6 +142,8 @@ pub struct Item {
     /// Where [`crate::tree`] puts it, from the category down.
     #[serde(skip)]
     pub place: Vec<Spot>,
+    #[serde(skip)]
+    pub role: Option<Role>,
     pub tags: Vec<String>,
     pub notes: Option<String>,
     /// Seconds since the Unix epoch.
@@ -305,7 +308,14 @@ impl Catalog {
         };
         let known: HashSet<Place> = catalog.entries().filter_map(|(id, _)| catalog.place(id)).collect();
         let found = catalog.live.iter().flat_map(|(source, snapshot)| places(source, snapshot));
-        let new = found.filter(|p| !known.contains(p)).map(|p| (p.id(), p));
+        // The vault may have the container of a task.
+        let is_known = |p: &Place| match p {
+            Place::Task { source, container, .. } => {
+                known.contains(&Place::Container { source: source.clone(), name: container.clone() })
+            }
+            _ => known.contains(p),
+        };
+        let new = found.filter(|p| !is_known(p)).map(|p| (p.id(), p));
         // Ids end up in command lines, and the names come from other systems.
         catalog.discovered = new.filter(|(id, _)| is_plain_id(id)).collect();
         let mut servers: Vec<(&str, &str)> = catalog
@@ -459,7 +469,7 @@ impl Catalog {
             return Some(place.clone());
         }
         match &self.entry(id).ok()?.store {
-            Store::Docker { context, container_name } => {
+            Store::Docker { context, container_name, .. } => {
                 self.refer(id, context).ok()?;
                 Some(Place::Container { source: context.clone(), name: container_name.clone() })
             }
@@ -605,6 +615,9 @@ impl Catalog {
     pub(crate) fn owner(&self, id: &str) -> Option<Place> {
         let place = self.place(id)?;
         Some(match &place {
+            Place::Container { source, name } if let Some(service) = swarm_service(name) => {
+                Place::Service { source: source.clone(), name: service.into() }
+            }
             Place::Container { source, .. } => {
                 let project = &self.container(&place)?.project;
                 Place::Project { source: source.clone(), name: project.clone() }
@@ -1225,7 +1238,13 @@ impl Catalog {
             group: "~/.ssh/config".into(),
             detail: String::new(),
             path: vec![host.into()],
-            place: vec![Spot { id: "category/ssh-config".into(), name: "~/.ssh/config".into(), kind: None }],
+            place: vec![Spot {
+                id: "category/ssh-config".into(),
+                name: "~/.ssh/config".into(),
+                kind: None,
+                role: None,
+            }],
+            role: None,
             tags: Vec::new(),
             notes: None,
             last_used: self.recent.get(&id).copied(),
@@ -1251,13 +1270,14 @@ impl Catalog {
             kind: match place {
                 Place::Instance { .. } | Place::Bucket { .. } => Kind::Aws,
                 Place::Pod { .. } => Kind::Kubernetes,
-                Place::Container { .. } => Kind::Container,
-                Place::Project { .. } | Place::Service { .. } | Place::Task { .. } => Kind::Service,
+                Place::Container { .. } | Place::Task { .. } => Kind::Container,
+                Place::Project { .. } | Place::Service { .. } => Kind::Service,
             },
             group: String::new(),
             detail: String::new(),
             path,
             place: Vec::new(),
+            role: None,
             tags: Vec::new(),
             notes: None,
             last_used: self.recent.get(id).copied(),
@@ -1291,6 +1311,12 @@ impl Catalog {
         item.logs = item.source.is_some() && !matches!(place, Place::Bucket { .. });
         let state = |running: bool, text: &str| Some(State { running, text: text.into() });
         let mut stack = "";
+        let mut group = Role::Stack;
+        item.role = match place {
+            Place::Project { .. } => Some(Role::Compose),
+            Place::Service { .. } => Some(Role::Service),
+            _ => None,
+        };
         let mut service = None;
         // The vault has things that a later answer no longer lists.
         let gone = self.live.contains_key(place.source()).then(|| State { running: false, text: "missing".into() });
@@ -1310,11 +1336,26 @@ impl Catalog {
                 let pod = pods.find(|p| p.name == *name && Some(&p.namespace) == namespace.as_ref());
                 pod.and_then(|p| state(p.phase == "Running", &p.phase))
             }
-            Place::Container { .. } => self.container(place).and_then(|c| {
-                item.detail = without_digest(&c.image);
-                stack = if c.stack.is_empty() { &c.project } else { &c.stack };
-                state(c.state == "running", &c.state)
-            }),
+            Place::Container { source, name } => {
+                service = swarm_service(name);
+                if let Some(name) = service {
+                    let mut services = self.live.get(source).into_iter().flat_map(|s| &s.services);
+                    stack = match services.find(|s| s.name == name) {
+                        Some(service) => &service.stack,
+                        None => name.split_once('_').map_or("", |(stack, _)| stack),
+                    };
+                } else if let Some(project) = self.compose_project(&item.id) {
+                    (stack, group) = (project, Role::Compose);
+                }
+                self.container(place).and_then(|c| {
+                    item.detail = without_digest(&c.image);
+                    if let Some(known) = [&c.stack, &c.project].into_iter().find(|s| !s.is_empty()) {
+                        stack = known;
+                        group = if c.stack.is_empty() { Role::Compose } else { Role::Stack };
+                    }
+                    state(c.state == "running", &c.state)
+                })
+            }
             Place::Project { source, name } => {
                 stack = name;
                 let all = self.live.get(source).into_iter().flat_map(|s| &s.containers).filter(|c| c.project == *name);
@@ -1333,8 +1374,9 @@ impl Catalog {
             Place::Task { source, .. } => self.task(place).and_then(|t| {
                 item.detail.clone_from(&t.node);
                 let mut services = self.live.get(source).into_iter().flat_map(|s| &s.services);
-                service = services.find(|s| s.owns(t));
-                stack = service.map_or("", |s| &s.stack);
+                let owner = services.find(|s| s.owns(t));
+                stack = owner.map_or("", |s| &s.stack);
+                service = owner.map(|s| s.name.as_str());
                 // The rest is the time, relative to the refresh.
                 state(t.is_running(), t.state.split(' ').next().unwrap_or_default())
             }),
@@ -1343,13 +1385,27 @@ impl Catalog {
         if !stack.is_empty() {
             item.group = format!("{} · {stack}", item.group);
         }
-        let inside = |place: Place, name: &str| Spot { id: place.id(), name: name.into(), kind: Some(Kind::Service) };
+        let inside = |place: Place, name: &str, role| Spot {
+            id: place.id(),
+            name: name.into(),
+            kind: Some(Kind::Service),
+            role: Some(role),
+        };
         let source = || place.source().to_string();
         if !stack.is_empty() && !matches!(place, Place::Project { .. }) {
-            item.place.push(inside(Place::Project { source: source(), name: stack.into() }, stack));
+            item.place.push(inside(Place::Project { source: source(), name: stack.into() }, stack, group));
         }
         if let Some(service) = service {
-            item.place.push(inside(Place::Service { source: source(), name: service.name.clone() }, &service.name));
+            item.place.push(inside(Place::Service { source: source(), name: service.into() }, service, Role::Service));
+        }
+    }
+
+    /// The project that the vault says a container is of.
+    fn compose_project(&self, id: &str) -> Option<&str> {
+        let Store::Docker { compose_project: Some(project), .. } = &self.entry(id).ok()?.store else { return None };
+        match &self.refer(id, project).ok()?.store {
+            Store::DockerComposeProject { name } => Some(name),
+            _ => None,
         }
     }
 
@@ -1368,7 +1424,7 @@ impl Catalog {
         let mut systems = above[..end].iter().filter_map(|e| Some((e, kind(e)?)));
         let mut spots: Vec<Spot> = systems
             .clone()
-            .map(|(e, kind)| Spot { id: e.id.clone(), name: e.name.clone(), kind: Some(kind) })
+            .map(|(e, kind)| Spot { id: e.id.clone(), name: e.name.clone(), kind: Some(kind), role: None })
             .collect();
         let outermost = systems.next_back().map_or(entry, |(e, _)| e);
         spots.extend(self.categories(&outermost.category));
@@ -1382,7 +1438,8 @@ impl Catalog {
 
     /// A category and the ones above it, without those that hold a whole vault.
     fn categories(&self, id: &str) -> Vec<Spot> {
-        let spot = |id: &str, name: &str| Spot { id: format!("category/{id}"), name: name.into(), kind: None };
+        let spot =
+            |id: &str, name: &str| Spot { id: format!("category/{id}"), name: name.into(), kind: None, role: None };
         let Some(mut category) = self.category(id) else { return vec![spot("", "")] };
         let mut spots = vec![spot(id, &category.name)];
         while let Some(id) = category.parent.as_deref().filter(|_| spots.len() < MAX_DEPTH) {
@@ -1468,6 +1525,7 @@ impl Catalog {
             detail,
             path,
             place: self.spots(inside, entry),
+            role: None,
             tags: entry.tags.clone(),
             notes: entry.notes.clone(),
             last_used: self.recent.get(id).copied().max(used),
@@ -1530,6 +1588,15 @@ fn kind_of(type_name: &str) -> Option<Kind> {
 
 fn without_digest(image: &str) -> String {
     image.split('@').next().unwrap_or_default().into()
+}
+
+/// The service of a container that Swarm made: `shop_web.1.<task>`, or with the node in place of the number.
+fn swarm_service(container: &str) -> Option<&str> {
+    let is_id = |t: &str| t.len() == 25 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let (rest, task) = container.rsplit_once('.')?;
+    let (service, slot) = rest.rsplit_once('.')?;
+    let is_slot = is_id(slot) || (!slot.is_empty() && slot.bytes().all(|b| b.is_ascii_digit()));
+    (is_id(task) && is_slot && !service.is_empty()).then_some(service)
 }
 
 fn is_source(entry: &Entry) -> bool {
@@ -1897,6 +1964,50 @@ mod tests {
         assert_eq!(stale, [("Xcopy".to_string(), twin), ("old".into(), Why::Gone), ("in-old".into(), Why::Gone)]);
         let (_, logs) = c.log_command(&shown("web.2").id, None).unwrap();
         assert_eq!(logs.join(" "), "docker --context swarm service logs --follow --tail 200 t2");
+    }
+
+    #[test]
+    fn groups_the_containers_of_a_swarm() {
+        const TASK: &str = "abcdefghij0123456789klmno";
+        assert_eq!(swarm_service(&format!("shop_web.1.{TASK}")), Some("shop_web"));
+        assert_eq!(swarm_service(&format!("shop_agent.{TASK}.{TASK}")), Some("shop_agent"));
+        for name in ["web", "web.1", "web.1.t1", "db.example.com", &format!(".1.{TASK}"), &format!("web..{TASK}")] {
+            assert_eq!(swarm_service(name), None, "{name}");
+        }
+        let name = format!("shop_web.1.{TASK}");
+        let stores = [
+            ("Manager", ssh("10.0.0.1", None)),
+            ("cmd", json!({"type": "dockerCmd", "host": "Manager"})),
+            ("ctx", json!({"type": "dockerContext", "cmd": "cmd", "name": "swarm"})),
+            ("known", json!({"type": "docker", "context": "ctx", "containerName": name})),
+            ("project", json!({"type": "dockerComposeProject", "context": "ctx", "name": "nvr"})),
+            (
+                "cam",
+                json!({"type": "docker", "context": "ctx", "containerName": "nvr-cam-1", "composeProject": "project"}),
+            ),
+            ("alone", json!({"type": "docker", "context": "ctx", "containerName": "alone", "composeProject": null})),
+        ];
+        let place = |c: &Catalog| c.find("known").unwrap().place.into_iter().map(|s| s.name).collect::<Vec<_>>();
+        // Before any answer of Docker only the name tells, or the vault.
+        let c = catalog(&stores, "");
+        let roles = |name: &str| c.find(name).unwrap().place.into_iter().filter_map(|s| s.role).collect::<Vec<_>>();
+        assert_eq!(roles("known"), [Role::Stack, Role::Service]);
+        assert_eq!((roles("cam"), roles("alone")), (vec![Role::Compose], vec![]));
+        assert_eq!(place(&c)[2..], ["Manager", "shop", "shop_web"]);
+
+        let live = |stack: &str| {
+            let value = json!({
+                "containers": [{"name": name, "state": "running", "image": "x", "project": "", "stack": stack}],
+                "services": [{"id": "s", "name": "shop_web", "mode": "replicated", "replicas": "1/1", "image": "x", "stack": stack}],
+                "tasks": [{"id": TASK, "name": "shop_web.1", "node": "m", "state": "Running"}],
+            });
+            HashMap::from([("ctx".to_string(), serde_json::from_value::<Snapshot>(value).unwrap())])
+        };
+        let c = Catalog::new(Workspace::default(), c.vaults, "", HashMap::new(), live("shop"));
+        assert_eq!(place(&c)[2..], ["Manager", "shop", "shop_web"]);
+        assert_eq!(c.items().iter().filter(|i| i.kind == Kind::Container).count(), 3, "not again as a task");
+        let c = Catalog::new(Workspace::default(), c.vaults, "", HashMap::new(), live(""));
+        assert_eq!(place(&c)[2..], ["Manager", "shop_web"], "a service without a stack");
     }
 
     #[test]

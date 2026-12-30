@@ -751,7 +751,7 @@ mod tests {
     #[test]
     fn a_group_counts_only_its_own_systems() {
         let branch = |name: &str, kind, count, children| Branch {
-            spot: Spot { id: name.into(), name: name.into(), kind },
+            spot: Spot { id: name.into(), name: name.into(), kind, role: None },
             item: None,
             count,
             children,

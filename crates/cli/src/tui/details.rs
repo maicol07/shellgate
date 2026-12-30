@@ -241,9 +241,9 @@ impl App {
         commands.retain(|c| c.label != ALL);
         flow.buttons(ui, &commands);
         let label = match item.kind {
-            Kind::Container => "Image",
+            Kind::Container => "Image or node",
             Kind::Kubernetes => "Namespace",
-            Kind::Service => "Image or node",
+            Kind::Service => "Image",
             _ => "Address",
         };
         flow.field(ui, label, &item.detail);

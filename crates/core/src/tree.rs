@@ -2,6 +2,16 @@
 
 use crate::{Item, Kind};
 
+/// What a group of containers is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Of a Swarm.
+    Stack,
+    /// Of a Swarm.
+    Service,
+    Compose,
+}
+
 /// A level above a connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spot {
@@ -10,6 +20,7 @@ pub struct Spot {
     pub name: String,
     /// `None` for a category of the vault.
     pub kind: Option<Kind>,
+    pub role: Option<Role>,
 }
 
 #[derive(Debug)]
@@ -22,6 +33,14 @@ pub struct Branch<'a> {
     pub children: Vec<Branch<'a>>,
 }
 
+impl Branch<'_> {
+    /// How many containers are below it.
+    pub fn containers(&self) -> usize {
+        let is_container = |b: &Branch| usize::from(b.spot.kind == Some(Kind::Container));
+        self.children.iter().map(|b| is_container(b) + b.containers()).sum()
+    }
+}
+
 /// The categories with the wanted connections, and what is above each of them.
 pub fn tree<'a>(items: &'a [Item], is_wanted: impl Fn(&Item) -> bool) -> Vec<Branch<'a>> {
     let mut roots = Vec::new();
@@ -32,7 +51,8 @@ pub fn tree<'a>(items: &'a [Item], is_wanted: impl Fn(&Item) -> bool) -> Vec<Bra
             branch.count += 1;
             level = &mut branch.children;
         }
-        enter(level, &Spot { id: item.id.clone(), name: item.name.clone(), kind: Some(item.kind) }, items);
+        let spot = Spot { id: item.id.clone(), name: item.name.clone(), kind: Some(item.kind), role: item.role };
+        enter(level, &spot, items);
     }
     sort(&mut roots);
     roots

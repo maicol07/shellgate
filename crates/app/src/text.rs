@@ -22,9 +22,9 @@ pub fn kind(kind: Kind) -> SharedString {
 /// What the detail of an item of this kind is.
 pub fn detail(kind: Kind) -> SharedString {
     match kind {
-        Kind::Container => tr!("Image"),
+        Kind::Container => tr!("Image or node"),
         Kind::Kubernetes => tr!("Namespace"),
-        Kind::Service => tr!("Image or node"),
+        Kind::Service => tr!("Image"),
         _ => tr!("Address"),
     }
 }
