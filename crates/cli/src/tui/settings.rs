@@ -201,6 +201,11 @@ impl App {
         rows.push(Row::note("Connections they see", self.agents.len().to_string()));
         rows.push(Row::new("What they did", "", App::show_agents));
         rows.push(Row::new("Copy the MCP command", MCP, |app| app.copy(MCP)));
+        rows.extend([Row::note("", ""), Row::note("REFRESH", "")]);
+        let is_on = self.settings.auto_refresh;
+        let shown = if is_on { "every 5 minutes, what you have refreshed once" } else { "off" };
+        let switch = move |app: &mut App| app.configure(|s| s.auto_refresh = !is_on);
+        rows.push(Row::new("AWS, Kubernetes and Docker", shown, switch));
         rows.extend([Row::note("", ""), Row::note("FILES AND PROJECTS", "")]);
         let known: Vec<&str> = editors().into_iter().map(|(name, _)| name).collect();
         let editor = known.iter().find(|n| Some(**n) == self.settings.editor.as_deref()).or(known.first());

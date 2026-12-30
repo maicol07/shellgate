@@ -516,7 +516,7 @@ impl App {
     /// Keeps up to date what the user has already refreshed: the rest may ask for an approval, and nobody would know why.
     fn refresh_known(&mut self) {
         let known: Vec<String> = self.asked.iter().filter(|(_, e)| e.is_none()).map(|(id, _)| id.clone()).collect();
-        if !known.is_empty() {
+        if !known.is_empty() && self.settings.auto_refresh {
             self.refresh(known);
         }
         self.after(REFRESH, App::refresh_known);
