@@ -9,11 +9,12 @@ use ratatui::{
     text::Span,
 };
 use ratatui_textarea::TextArea;
-use shellgate_core::{Branch, Item, Kind, tree};
+use shellgate_core::{Branch, Item, Kind, add_empty, tree};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
     App,
+    dialog::Row,
     ui::{
         ACCENT, BAD, BASE, CARD, Command, Cursor, DIM, FAINT, GOOD, HOVER, Hit, LAYER, SELECTED, TEXT, Ui, act,
         movement, scroll, text_area,
@@ -204,7 +205,7 @@ impl App {
                 }));
             }
         }
-        let branches = tree(&self.items, |i| {
+        let mut branches = tree(&self.items, |i| {
             let texts = [&i.name, &i.group, &i.detail]
                 .into_iter()
                 .chain(&i.tags)
@@ -214,6 +215,12 @@ impl App {
             self.home.section.is_none_or(|s| s == i.kind)
                 && texts.into_iter().any(|t| t.to_lowercase().contains(&query))
         });
+        if query.is_empty()
+            && self.home.section.is_none()
+            && let Some(catalog) = &self.catalog
+        {
+            add_empty(&mut branches, &catalog.category_places());
+        }
         self.home.add(branches, 0, &mut lines);
         lines
     }
@@ -227,6 +234,24 @@ impl App {
     pub fn chosen_item(&self) -> Option<&Item> {
         let lines = self.lines();
         lines.get(self.position(&lines))?.item
+    }
+
+    /// What only holds others, by its id: a category, or an AWS profile that is not a connection.
+    fn chosen_title(&self) -> Option<String> {
+        let lines = self.lines();
+        match lines.get(self.position(&lines)) {
+            Some(Line { place: Place::Branch(id), item: None, .. }) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Everything that can be done with the chosen line.
+    fn show_line_menu(&mut self) {
+        let Some(id) = self.chosen_title() else { return self.show_item_menu() };
+        let commands = self.title_commands(&id);
+        if !commands.is_empty() {
+            self.menu(self.title_name(&id), move |_| commands.iter().map(Row::from).collect());
+        }
     }
 
     fn step_home(&mut self, by: isize) {
@@ -358,13 +383,17 @@ impl App {
                     commands.insert(at, Command::new(keys, "Open or close", App::unfold_line));
                 }
             }
-            None => commands.push(Command::new(&["Enter"], "Open or close", App::open_line)),
+            None => {
+                commands.push(Command::new(&["Enter"], "Open or close", App::open_line));
+                commands.extend(self.chosen_title().map(|id| self.title_commands(&id)).unwrap_or_default());
+            }
         }
         let at = usize::from(!commands.is_empty());
         let mut others = vec![
             Command::new(&["/"], "Search", |app| app.home.searching = true),
             Command::new(&["n"], "New", App::new_connection),
             Command::new(&["r"], "Refresh", |app| app.refresh(app.sources())),
+            Command::new(&["N"], "New category", |app| app.new_category(app.chosen_title())),
         ];
         commands.insert(at, others.remove(0));
         commands.extend(others);
@@ -407,6 +436,8 @@ impl App {
             ui.fill(details, LAYER);
             if let Some(item) = self.chosen_item() {
                 self.draw_details(item, ui, details.inner(Margin::new(2, 1)));
+            } else if let Some(id) = self.chosen_title() {
+                self.draw_title(&id, ui, details.inner(Margin::new(2, 1)));
             }
             ui.wheel(details, |app, by| scroll(&app.home.scroll, by));
         }
@@ -483,12 +514,10 @@ impl App {
                     }
                 }),
                 double: is_item.then(|| act(App::open_line)),
-                menu: is_item.then(|| {
-                    act(move |app: &mut App| {
-                        choose(app);
-                        app.show_item_menu();
-                    })
-                }),
+                menu: Some(act(move |app: &mut App| {
+                    choose(app);
+                    app.show_line_menu();
+                })),
             });
             if is_item && lines[i].is_open.is_some() {
                 let unfold = act(move |app| {

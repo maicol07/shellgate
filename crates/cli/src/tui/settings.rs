@@ -2,8 +2,8 @@
 
 use ratatui::{crossterm::event::KeyEvent, layout::Rect, style::Stylize};
 use shellgate_core::{
-    KEYRING, Mapped, Named, Settings, Workspace, bridge_agent, clone, create_team, editors, remote_url, running_agents,
-    unbridge_agent, visible, xpipe_dir,
+    KEYRING, Mapped, Named, Settings, SharedPassword, SharedState, Workspace, bridge_agent, clone, create_team,
+    editors, remote_url, running_agents, unbridge_agent, visible, xpipe_dir,
 };
 
 use super::{
@@ -11,7 +11,7 @@ use super::{
     dialog::{Field, Row},
     ui::{ACCENT, Command, Cursor, TEXT, Ui, act, movement},
 };
-use crate::{PasswordFrom, agent_action, set_password};
+use crate::{PasswordFrom, agent_action, approve_password, set_password, shared_text};
 
 /// How to add Shellgate to Claude Code.
 const MCP: &str = "claude mcp add --scope user shellgate -- shellgate mcp";
@@ -156,6 +156,7 @@ impl App {
                 rows.push(Row::new(identity.name.clone(), shown, move |app| app.choose_identity(&identity)));
             }
         }
+        rows.push(Row::new("Identities…", "add, change and delete", App::show_identities));
         rows.push(Row::new("Create a team…", "to join one, add its vault", App::new_team));
         rows.extend([Row::note("", ""), Row::note("SSH AGENT", "")]);
         let agent = self.workspace.agent.clone();
@@ -199,6 +200,11 @@ impl App {
         }
         rows.extend([Row::note("", ""), Row::note("AI AGENTS", "")]);
         rows.push(Row::note("Connections they see", self.agents.len().to_string()));
+        let sees_all = self.workspace.agents_see_all;
+        let shown = if sees_all { "shown, except those of the teams" } else { "hidden" };
+        rows.push(Row::new("Connections you said nothing about", shown, move |app| {
+            app.configure_workspace(|w| w.agents_see_all = !sees_all);
+        }));
         rows.push(Row::new("What they did", "", App::show_agents));
         rows.push(Row::new("Copy the MCP command", MCP, |app| app.copy(MCP)));
         rows.extend([Row::note("", ""), Row::note("REFRESH", "")]);
@@ -284,11 +290,14 @@ impl App {
         });
     }
 
-    fn choose_password(&mut self, identity: &Named) {
+    pub fn choose_password(&mut self, identity: &Named) {
         let identity = identity.clone();
         let targets = self.catalog.as_ref().map(|c| c.password_targets(&identity.id)).unwrap_or_default();
         let is_kept = self.workspace.passwords.contains_key(&identity.id);
         let title = format!("Password of {}", identity.name);
+        let shared = self.catalog.as_ref().and_then(|c| c.shared_password(&identity.id));
+        // Without targets the user has not said yet what the identity is.
+        let shared = shared.filter(|s| s.state != SharedState::Approved && !s.targets.is_empty());
         self.menu(title, move |_| {
             let mut rows = vec![Row::note("Only these systems will receive it:", "")];
             rows.extend(targets.iter().map(|t| Row::note(format!("  {t}"), "")));
@@ -308,6 +317,11 @@ impl App {
             let reference = || Field::text("Reference", "op://", "Such as op://Private/server/password");
             let reference = ask("Password in 1Password", reference, PasswordFrom::OnePassword);
             rows.push(Row::new("Read it from 1Password…", "", reference));
+            if let Some(shared) = &shared {
+                let (identity, shared) = (identity.clone(), shared.clone());
+                let approve = move |app: &mut App| app.ask_shared_password(&identity, &shared);
+                rows.push(Row::new("Use the one that the team shares…", "from your 1Password", approve));
+            }
             if is_kept {
                 let identity = identity.clone();
                 rows.push(Row::new("Ask every time", "forgets the saved one", move |app| {
@@ -317,6 +331,22 @@ impl App {
                 }));
             }
             rows
+        });
+    }
+
+    /// What is approved is what the user has read here, even if the vault changes in the meantime.
+    fn ask_shared_password(&mut self, identity: &Named, shared: &SharedPassword) {
+        let (text, title) = (shared_text(shared), format!("Shared password of {}", identity.name));
+        let (id, shared) = (identity.id.clone(), shared.clone());
+        self.ask(title, &text, "Use it", move |app| {
+            let Some(catalog) = app.catalog.clone() else { return };
+            match approve_password(&catalog, &id, &shared) {
+                Ok(settings) => {
+                    app.settings = settings;
+                    app.reload();
+                }
+                Err(error) => app.fail(error),
+            }
         });
     }
 

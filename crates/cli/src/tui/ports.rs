@@ -6,7 +6,9 @@ use std::{
 };
 
 use ratatui::style::Stylize;
-use shellgate_core::{Entrance, Item, Kind, Tunnel, declared_ports, page, web_page};
+use shellgate_core::{
+    Entrance, Item, Kind, Named, PortService, Protocol, ServiceDraft, Tunnel, declared_ports, page, web_page,
+};
 
 use super::{
     App,
@@ -16,6 +18,29 @@ use super::{
 
 /// How often to look for tunnels that ended by themselves.
 const POLL: Duration = Duration::from_secs(2);
+
+const PROTOCOLS: [Protocol; 4] = [Protocol::None, Protocol::Http, Protocol::Https, Protocol::Custom];
+
+fn service_row(host: &str, service: &PortService) -> Row {
+    let text = format!("{}, port {}", service.draft.name, service.draft.port);
+    if !service.editable {
+        return Row::note(text, "made by XPipe, or read-only");
+    }
+    let (host, edited) = (host.to_string(), service.clone());
+    let mut row = Row::new(text, "Enter changes it", move |app| app.service_form(&host, Some(&edited))).stays();
+    let named = Named { id: service.id.clone(), name: service.draft.name.clone() };
+    let icon = named.clone();
+    row.more = vec![
+        Command::new(&["i"], "Icon…", move |app| app.choose_other_icon(&icon)),
+        Command::new(&["Del"], "Delete", move |app| {
+            let id = named.id.clone();
+            let about =
+                "The service disappears from every device that uses the vault. The remote system does not change.";
+            app.confirm_removal(&named.name, about, move |c| c.delete(&id));
+        }),
+    ];
+    row
+}
 
 #[derive(Default)]
 pub struct Ports {
@@ -54,7 +79,7 @@ impl App {
         self.menu(format!("Ports of {}", item.name), move |app| app.port_rows(&shown));
     }
 
-    /// Where each port comes from, and whether the user keeps it. The services of XPipe are not ours to change.
+    /// Where each port comes from, and whether the user keeps it. The services of XPipe have their own menu.
     fn known_ports(&self, id: &str) -> BTreeMap<u16, (String, Option<bool>)> {
         let typed = || (String::new(), Some(false));
         let mut ports = BTreeMap::new();
@@ -108,6 +133,12 @@ impl App {
                 }));
             }
             rows.push(row.stays());
+        }
+        if let Some(catalog) = &self.catalog
+            && (catalog.takes_services(&item.id) || !catalog.services(&item.id).is_empty())
+        {
+            let chosen = item.clone();
+            rows.push(Row::new("Services…", "of XPipe", move |app| app.show_services(&chosen)).stays());
         }
         let chosen = item.clone();
         rows.push(
@@ -210,6 +241,47 @@ impl App {
         for Open { name, port, .. } in &ended {
             self.fail(format!("the connection to port {port} of {name} ended"));
         }
+    }
+
+    fn show_services(&mut self, item: &Item) {
+        let host = item.id.clone();
+        self.menu(format!("Services of {}", item.name), move |app| {
+            let Some(catalog) = &app.catalog else { return Vec::new() };
+            let mut rows: Vec<Row> = catalog.services(&host).iter().map(|s| service_row(&host, s)).collect();
+            if catalog.takes_services(&host) {
+                let host = host.clone();
+                rows.push(Row::new("New service…", "", move |app| app.service_form(&host, None)).stays());
+            }
+            rows
+        });
+    }
+
+    fn service_form(&mut self, host: &str, service: Option<&PortService>) {
+        let new = ServiceDraft { name: String::new(), port: 80, protocol: Protocol::Http, path: String::new() };
+        let draft = service.map_or(new, |s| s.draft.clone());
+        let is_custom = draft.protocol == Protocol::Custom;
+        let names =
+            ["Not specified", "HTTP", "HTTPS", "Command of XPipe"].into_iter().take(if is_custom { 4 } else { 3 });
+        let at = PROTOCOLS.iter().position(|p| *p == draft.protocol).unwrap_or(0);
+        let fields = vec![
+            Field::text("Name", &draft.name, ""),
+            Field::text("Port", &draft.port.to_string(), ""),
+            Field::choice("Protocol", names.map(String::from).collect(), at),
+            Field::text("Path", &draft.path, "The page to open, such as /login. Only for HTTP and HTTPS"),
+        ];
+        let (host, id) = (host.to_string(), service.map(|s| s.id.clone()));
+        let title = if id.is_some() { "Edit service" } else { "New service" };
+        self.form(title, "Save", fields, move |app, form| {
+            let text = |index: usize| form.fields[index].value().trim().to_string();
+            let Ok(port) = text(1).parse() else {
+                return app.end_form(form.id, Err("A port is a number from 1 to 65535.".into()));
+            };
+            let protocol = PROTOCOLS[form.fields[2].index()];
+            let path = if matches!(protocol, Protocol::Http | Protocol::Https) { text(3) } else { String::new() };
+            let draft = ServiceDraft { name: text(0), port, protocol, path };
+            let (host, id) = (host.clone(), id.clone());
+            app.submit_change(form, move |c| c.save_service(&host, id.as_deref(), &draft));
+        });
     }
 
     pub fn show_tunnels(&mut self) {

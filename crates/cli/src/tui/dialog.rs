@@ -152,6 +152,9 @@ pub enum Input {
     Switch(bool),
 }
 
+/// The condition of a field that is never shown: it only keeps its value.
+pub const NEVER: (usize, usize) = (0, usize::MAX);
+
 pub struct Field {
     pub label: String,
     pub hint: String,

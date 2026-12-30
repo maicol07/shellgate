@@ -3,11 +3,13 @@
 //! Screens draw from an [`App`] that they cannot change, and leave behind the areas that answer to the mouse. Keys and
 //! clicks run the same [`Command`]s. What is slow runs in a thread, and ends in the main one.
 
+mod categories;
 mod cleanup;
 mod details;
 mod dialog;
 mod files;
 mod home;
+mod identities;
 mod log;
 mod many;
 mod ports;
@@ -488,6 +490,17 @@ impl App {
         );
     }
 
+    /// Like [`App::change`], for a form that closes only if it works.
+    fn submit_change<T: Send + 'static, E: ToString>(
+        &mut self,
+        form: &dialog::Form,
+        work: impl FnOnce(&Catalog) -> Result<T, E> + Send + 'static,
+    ) {
+        let Some(catalog) = self.catalog.clone() else { return };
+        let work = move || work(&catalog).map_err(|e| sentence(&e.to_string()));
+        self.submit(form, work, |app, _| app.changed());
+    }
+
     fn changed(&mut self) {
         self.reload();
         self.sync();
@@ -644,6 +657,7 @@ impl App {
         if self.can_sync() {
             all.push(Command::new(&["S"], "Sync", App::sync));
         }
+        all.push(Command::new(&["I"], "Identities", App::show_identities));
         if self.is_refreshing() {
             all.push(Command::new(&["K"], "Stop refreshing", |_| cancel_refreshes()));
         }
@@ -920,7 +934,7 @@ mod tests {
     #[test]
     fn every_page_fits_any_terminal() {
         for page in ['1', '3', '4', '5'] {
-            for dialog in ["", "?", "a", "n"] {
+            for dialog in ["", "?", "a", "n", "I"] {
                 let mut app = app();
                 app.key(KeyEvent::from(KeyCode::Tab));
                 for key in [page].into_iter().chain(dialog.chars()) {
@@ -945,6 +959,57 @@ mod tests {
         assert_eq!(app.chosen_item().map(|i| i.name.as_str()), Some("Box"));
         app.key(KeyEvent::from(KeyCode::Char('5')));
         assert!(screen(&mut app, 120, 30).contains("Settings of this PC"));
+    }
+
+    #[test]
+    fn the_vault_can_be_managed() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let key = "0b9ce9c5-6fd1-4c4b-9e1c-0d6a4e3f1a11\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        write(".git/HEAD", "");
+        write("vaultversion", "25.4");
+        write("vaultkey", key);
+        // Under "All connections" of XPipe.
+        let category = r#"{"name": "Empty", "parentUuid": "bfb0b51a-e7a3-4ce4-8878-8d4cb5828d6c"}"#;
+        write("categories/empty/category.json", category);
+        write("stores/web/entry.json", r#"{"name": "web", "categoryUuid": "empty"}"#);
+        write("stores/web/store.json", r#"{"type": "ssh", "host": "h", "port": 22}"#);
+        write("stores/site/entry.json", r#"{"name": "Site", "categoryUuid": "empty"}"#);
+        let service = r#"{"type": "customService", "host": "web", "remotePort": 81, "serviceProtocolType": null}"#;
+        write("stores/site/store.json", service);
+        let workspace = Workspace { vaults: vec![dir.path().into()], ..Default::default() };
+        let open = |keys: &[KeyCode]| {
+            let mut app = App::new(workspace.clone()).unwrap();
+            app.catalog = Some(Arc::new(Catalog::load(&workspace).unwrap()));
+            app.items = app.catalog.as_ref().unwrap().items();
+            app.home_loaded();
+            app.key(KeyEvent::from(KeyCode::Tab));
+            for key in keys {
+                app.key(KeyEvent::from(*key));
+            }
+            for (width, height) in [(1, 1), (30, 9), (80, 24)] {
+                screen(&mut app, width, height);
+            }
+            screen(&mut app, 120, 50)
+        };
+        let key = KeyCode::Char;
+        let shows = |keys: &[KeyCode], texts: &[&str]| {
+            let shown = open(keys);
+            texts.iter().for_each(|t| assert!(shown.contains(t), "{t} is not in\n{shown}"));
+        };
+        shows(&[key('I')], &["The vault has no identities.", "New identity…"]);
+        shows(&[key('I'), KeyCode::Enter], &["New identity", "SSH key", "User"]);
+        shows(&[KeyCode::Up], &["Edit category", "Delete category"]);
+        shows(&[KeyCode::Up, key('e')], &["Edit category", "Inside", "Default identity"]);
+        shows(&[KeyCode::Up, key('N')], &["New category", "Inside", "Empty"]);
+        shows(&[key('e')], &["Category", "Empty"]);
+        shows(&[key('p'), KeyCode::Down, KeyCode::Enter], &["Site, port 81", "New service…"]);
+        shows(&[key('p'), KeyCode::Down, KeyCode::Enter, KeyCode::Enter], &["Edit service", "Protocol", "Path"]);
+        shows(&[key('i')], &["From a file…"]);
     }
 
     #[test]

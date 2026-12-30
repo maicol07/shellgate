@@ -4,13 +4,13 @@ use std::{sync::Arc, time::Duration};
 
 use ratatui::{layout::Rect, style::Stylize};
 use shellgate_core::{
-    Action, Draft, Entrance, Failure, IconError, Item, Kind, LAST_WINDOW, LoginDraft, Mapped, Named, Png, Script,
-    SshDraft, Step, check, open_in_terminal, page, repository_icon, site_icon, steps, visible,
+    Action, Draft, Entrance, Failure, IconError, Item, Kind, LAST_WINDOW, LoginDraft, Mapped, Named, Png, Repository,
+    Script, SshDraft, Step, check, file_icon, open_in_terminal, page, repository_icon, site_icon, steps, visible,
 };
 
 use super::{
     App, ago,
-    dialog::{Field, Form, Row},
+    dialog::{Field, Form, NEVER, Row},
     home::{dot, kind_name},
     log::LogView,
     ui::{ACCENT, BAD, Command, DIM, FAINT, Flow, GOOD, TEXT, Ui},
@@ -97,6 +97,9 @@ impl App {
         }
         if catalog.is_some_and(|c| c.is_linkable(&item.id)) {
             add(&["i"], "Icon in the app…", App::choose_icon);
+        }
+        if catalog.is_some_and(|c| !c.identities_for_group(&item.id).is_empty()) {
+            add(&["d"], "Identity of its instances…", |app, item| app.choose_group_identity(&item.id));
         }
         if catalog.is_some_and(|c| c.missing_identity(&item.id).is_some()) {
             add(&["w"], "Choose the identity…", App::choose_missing);
@@ -488,6 +491,10 @@ impl App {
             let identity = if let LoginDraft::Identity(id) = &ssh.login { Some(id) } else { None };
             keep(&mut identities, identity, "An identity that is not readable");
         }
+        // What is inside another system follows it.
+        let mut categories = catalog.categories_for(id.as_deref());
+        let has_categories = !categories.is_empty();
+        keep(&mut categories, Some(&draft.category), "A category that is not readable");
         let options = |first: &str, named: &[Named]| {
             std::iter::once(first.to_string()).chain(named.iter().map(|n| n.name.clone())).collect()
         };
@@ -502,7 +509,7 @@ impl App {
             let mut host = Field::text("Host", ssh.host.as_deref().unwrap_or_default(), "");
             if ssh.host.is_none() {
                 // AWS gives the address: the field is never shown.
-                host.only = Some((0, usize::MAX));
+                host.only = Some(NEVER);
             }
             fields.extend([
                 host,
@@ -516,13 +523,17 @@ impl App {
                 ),
             ]);
         }
+        let names = categories.iter().map(|c| c.name.clone()).collect();
+        let at = categories.iter().position(|c| c.id == draft.category).unwrap_or(0);
+        let category = Field::choice("Category", names, at);
         fields.extend([
+            if has_categories { category } else { Field { only: Some(NEVER), ..category } },
             Field::text("Tags", &draft.tags.join(", "), "Separated by commas. “prod” marks a production system"),
             Field::lines("Notes", &draft.notes),
         ]);
         let title = if id.is_some() { "Edit" } else { "New SSH connection" };
         self.form(title, "Save", fields, move |app, form| {
-            let draft = match finished(&draft, form, &identities, &gateways) {
+            let draft = match finished(&draft, form, &identities, &gateways, &categories) {
                 Ok(draft) => draft,
                 Err(error) => return app.end_form(form.id, Err(error)),
             };
@@ -553,8 +564,17 @@ impl App {
         let Some(catalog) = &self.catalog else { return };
         let id = item.id.clone();
         let linked = catalog.repository(&id).map(|(r, _)| (r.clone(), catalog.repository_owner(&id)));
-        let has_icon = catalog.icon(&id).is_some();
         let ports = self.ports.of(&id);
+        self.icon_menu(id, linked, ports);
+    }
+
+    /// The icon of a category, a service or an identity.
+    pub fn choose_other_icon(&mut self, named: &Named) {
+        self.icon_menu(named.id.clone(), None, Vec::new());
+    }
+
+    fn icon_menu(&mut self, id: String, linked: Option<(Repository, String)>, ports: Vec<(u16, u16)>) {
+        let has_icon = self.catalog.as_ref().is_some_and(|c| c.icon(&id).is_some());
         self.menu("Icon in the window of Shellgate", move |_| {
             let mut rows = Vec::new();
             if let Some(linked) = &linked {
@@ -579,6 +599,16 @@ impl App {
                     app.set_icon(id.clone(), move || site_icon(&address).map(Some));
                 });
             }));
+            let file = id.clone();
+            rows.push(Row::new("From a file…", "", move |app| {
+                let (id, field) = (file.clone(), Field::text("Image of this PC", "", "Its path"));
+                app.form("Icon from a file", "Use", vec![field], move |app, form| {
+                    // Explorer copies a path with its quotes.
+                    let path = form.fields[0].value().trim().trim_matches('"').to_string();
+                    app.end_form(form.id, Ok(()));
+                    app.set_icon(id.clone(), move || file_icon(path.as_ref()).map(Some));
+                });
+            }));
             if has_icon {
                 let id = id.clone();
                 rows.push(Row::new("Usual icon", "", move |app| app.set_icon(id.clone(), || Ok(None))));
@@ -593,18 +623,25 @@ impl App {
     }
 }
 
-fn keep(known: &mut Vec<Named>, id: Option<&String>, name: &str) {
+pub fn keep(known: &mut Vec<Named>, id: Option<&String>, name: &str) {
     if let Some(id) = id.filter(|id| known.iter().all(|n| n.id != **id)) {
         known.push(Named { id: id.clone(), name: name.into() });
     }
 }
 
 /// The entry with what the user has written in the form.
-fn finished(draft: &Draft, form: &Form, identities: &[Named], gateways: &[Named]) -> Result<Draft, String> {
+fn finished(
+    draft: &Draft,
+    form: &Form,
+    identities: &[Named],
+    gateways: &[Named],
+    categories: &[Named],
+) -> Result<Draft, String> {
     let count = form.fields.len();
     let text = |index: usize| form.fields[index].value().trim().to_string();
     let tags = text(count - 2).split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect();
-    let mut draft = Draft { name: text(0), tags, notes: form.fields[count - 1].value(), ..draft.clone() };
+    let category = categories[form.fields[count - 3].index()].id.clone();
+    let mut draft = Draft { name: text(0), tags, notes: form.fields[count - 1].value(), category, ..draft.clone() };
     if let Some(ssh) = &mut draft.ssh {
         ssh.host = ssh.host.is_some().then(|| text(1));
         ssh.port = text(2).parse().ok().filter(|p| *p > 0).ok_or("The port is a number from 1 to 65535.")?;
