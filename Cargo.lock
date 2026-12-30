@@ -2639,7 +2639,7 @@ dependencies = [
 [[package]]
 name = "gpui-winui"
 version = "0.1.0"
-source = "git+https://github.com/maicol07/gpui-winui?rev=11525c1b2adbbc5081d02980c0cfd386556546a4#11525c1b2adbbc5081d02980c0cfd386556546a4"
+source = "git+https://github.com/maicol07/gpui-winui?rev=c3ddec7ae293571bf6fdea8f8d539e18efe500d9#c3ddec7ae293571bf6fdea8f8d539e18efe500d9"
 dependencies = [
  "gpui-winui-controls",
  "gpui-winui-core",
@@ -2650,7 +2650,7 @@ dependencies = [
 [[package]]
 name = "gpui-winui-controls"
 version = "0.1.0"
-source = "git+https://github.com/maicol07/gpui-winui?rev=11525c1b2adbbc5081d02980c0cfd386556546a4#11525c1b2adbbc5081d02980c0cfd386556546a4"
+source = "git+https://github.com/maicol07/gpui-winui?rev=c3ddec7ae293571bf6fdea8f8d539e18efe500d9#c3ddec7ae293571bf6fdea8f8d539e18efe500d9"
 dependencies = [
  "gpui-base",
  "gpui-pre",
@@ -2663,7 +2663,7 @@ dependencies = [
 [[package]]
 name = "gpui-winui-core"
 version = "0.1.0"
-source = "git+https://github.com/maicol07/gpui-winui?rev=11525c1b2adbbc5081d02980c0cfd386556546a4#11525c1b2adbbc5081d02980c0cfd386556546a4"
+source = "git+https://github.com/maicol07/gpui-winui?rev=c3ddec7ae293571bf6fdea8f8d539e18efe500d9#c3ddec7ae293571bf6fdea8f8d539e18efe500d9"
 dependencies = [
  "gpui-base",
  "gpui-pre",
@@ -2676,12 +2676,12 @@ dependencies = [
 [[package]]
 name = "gpui-winui-icons"
 version = "0.1.0"
-source = "git+https://github.com/maicol07/gpui-winui?rev=11525c1b2adbbc5081d02980c0cfd386556546a4#11525c1b2adbbc5081d02980c0cfd386556546a4"
+source = "git+https://github.com/maicol07/gpui-winui?rev=c3ddec7ae293571bf6fdea8f8d539e18efe500d9#c3ddec7ae293571bf6fdea8f8d539e18efe500d9"
 
 [[package]]
 name = "gpui-winui-theme"
 version = "0.1.0"
-source = "git+https://github.com/maicol07/gpui-winui?rev=11525c1b2adbbc5081d02980c0cfd386556546a4#11525c1b2adbbc5081d02980c0cfd386556546a4"
+source = "git+https://github.com/maicol07/gpui-winui?rev=c3ddec7ae293571bf6fdea8f8d539e18efe500d9#c3ddec7ae293571bf6fdea8f8d539e18efe500d9"
 
 [[package]]
 name = "granit-parser"
