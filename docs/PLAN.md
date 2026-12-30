@@ -106,7 +106,7 @@ The user picks the one to show: a selector lists all the icons found (project, g
 2. favicon of the linked domain or service (`<link rel="icon">`, then `/favicon.ico`);
 3. icon of the connection type.
 
-- Favicons are requested straight from the host, never from third-party services: they would reveal internal names.
+- Favicons are requested straight from the host. Google and DuckDuckGo are used only if the user picks them in the settings, because they learn the names of the systems.
 - The GitHub or GitLab token goes only to its own host, never to redirects towards other domains.
 - Limits on size and time, images only, local cache that is not synchronised. An error neither blocks the connection nor marks it as broken.
 
@@ -223,6 +223,7 @@ Link to GitHub and GitLab, cloning and opening in the IDEs on Windows and WSL, t
 - A command on several systems: the same line of `sh` (PowerShell on this PC) on 8 systems at a time, with a two-minute limit; without a terminal nor questions, so `sudo` works only if it does not ask for the password.
 - "Open environment": terminal, last IDE used if there is a clone, saved ports; only what answers like a site opens in the browser.
 - Icons: from the repository (GitHub, GitLab) or from a site, an open port included; they are chosen by hand. The image, reduced to 64 px, is in `shellgate/icons.json`: the other devices contact nobody. A private GitLab project does not give its icon, because the request is made without signing in.
+- Logos of the sites: off by default, one setting for each workspace. The site is the name of the SSH host, the record of Route 53 for a public address, or the host of the Ingress or `HTTPRoute` that leads to a pod. The names are read after the refresh (`domains.rs`), those of Route 53 once a day: an account can have hundreds of zones. An EC2 behind a load balancer has none. The cache is in `%LOCALAPPDATA%\shellgate\logos`: 30 days, 7 for a site without a logo, 1 for one that did not answer.
 - Agent bridge: in WSL a `systemd` socket starts `shellgate agent-relay`, which talks to the agent of the active workspace. No `socat` nor `npiperelay`; distributions without `systemd` are refused. Shells opened by Shellgate use it by themselves, the others with `SSH_AUTH_SOCK` in the profile.
 - Installer: Inno Setup, for the current user only and without administrator rights; it adds `shellgate` to `PATH`. It is not signed, so SmartScreen warns; no automatic update.
 

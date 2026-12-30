@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
+    domains,
     edit::{self, Draft, EditError, LoginDraft, SshDraft},
     hop::{Cluster, Hop, Profile, Route},
     live::{Container, Instance, Service, Snapshot, Task},
@@ -137,6 +138,8 @@ pub struct Item {
     pub kind: Kind,
     pub group: String,
     pub detail: String,
+    /// The site that it serves, as far as Shellgate knows.
+    pub site: Option<String>,
     /// The systems crossed to get there, this one included.
     pub path: Vec<String>,
     /// Where [`crate::tree`] puts it, from the category down.
@@ -266,7 +269,9 @@ impl Catalog {
         let live = sources
             .filter_map(|(id, _)| {
                 let text = std::fs::read(dir.join(format!("{id}.json"))).ok()?;
-                Some((id.clone(), serde_json::from_slice(&text).ok()?))
+                let mut snapshot: Snapshot = serde_json::from_slice(&text).ok()?;
+                snapshot.domains = domains::load(&dir, id);
+                Some((id.clone(), snapshot))
             })
             .collect();
         Ok(Self::new(workspace.clone(), vaults, &config, recent, live))
@@ -363,6 +368,9 @@ impl Catalog {
             .chain(hosts.map(|h| self.config_item(h)))
             .chain(self.discovered.iter().filter_map(|(id, place)| self.discovered_item(id, place)))
             .collect();
+        for item in &mut items {
+            item.site = self.site(&item.id);
+        }
         items.sort_by_cached_key(|i| (i.kind, i.group.to_lowercase(), i.name.to_lowercase(), i.id.clone()));
         items
     }
@@ -558,6 +566,14 @@ impl Catalog {
             })),
             _ => Err(ResolveError::MissingReference),
         }
+    }
+
+    pub(crate) fn snapshot(&self, source: &str) -> Option<&Snapshot> {
+        self.live.get(source)
+    }
+
+    pub(crate) fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
+        self.live.values()
     }
 
     pub(crate) fn instance(&self, place: &Place) -> Option<&Instance> {
@@ -1245,6 +1261,7 @@ impl Catalog {
                 role: None,
             }],
             role: None,
+            site: None,
             tags: Vec::new(),
             notes: None,
             last_used: self.recent.get(&id).copied(),
@@ -1278,6 +1295,7 @@ impl Catalog {
             path,
             place: Vec::new(),
             role: None,
+            site: None,
             tags: Vec::new(),
             notes: None,
             last_used: self.recent.get(id).copied(),
@@ -1526,6 +1544,7 @@ impl Catalog {
             path,
             place: self.spots(inside, entry),
             role: None,
+            site: None,
             tags: entry.tags.clone(),
             notes: entry.notes.clone(),
             last_used: self.recent.get(id).copied().max(used),

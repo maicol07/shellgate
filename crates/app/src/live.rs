@@ -69,6 +69,7 @@ impl Hub {
                     hub.live.insert(source, Source { running: false, error: result.err() });
                     // One reading of the vault is enough for sources that end together.
                     if !hub.live.values().any(|s| s.running) {
+                        hub.logos_wanted = true;
                         hub.reload(cx);
                     }
                     cx.notify();

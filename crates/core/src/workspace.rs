@@ -8,6 +8,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    logo::Logos,
     paths::{self, PathsError},
     ssh_config,
     sync::remote_url,
@@ -73,6 +74,8 @@ pub struct Workspace {
     pub identities: BTreeMap<String, Mapped>,
     /// Whether agents see the connections the user said nothing about. See [`crate::Catalog::agent_connections`].
     pub agents_see_all: bool,
+    /// Who gives the logos of the sites that the systems serve.
+    pub logos: Logos,
     /// A vault given on the command line, read-only.
     #[serde(skip)]
     pub only: Option<PathBuf>,

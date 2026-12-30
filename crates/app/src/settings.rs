@@ -12,7 +12,8 @@ use gpui_winui::{
     theme::Thickness,
 };
 use shellgate_core::{
-    Language, Settings, Workspace, bridge_agent, clone, editors, remote_url, running_agents, unbridge_agent, xpipe_dir,
+    Language, Logos, Settings, Workspace, bridge_agent, clone, editors, remote_url, running_agents, unbridge_agent,
+    xpipe_dir,
 };
 
 use crate::{
@@ -22,6 +23,8 @@ use crate::{
 
 /// Each language in its own words, so that everyone finds theirs.
 const LANGUAGES: [(Language, &str); 2] = [(Language::English, "English"), (Language::Italian, "Italiano")];
+
+const LOGOS: [Logos; 4] = [Logos::Off, Logos::Site, Logos::Google, Logos::DuckDuckGo];
 
 #[derive(Default)]
 pub struct NewVault {
@@ -149,7 +152,29 @@ impl Hub {
                 hub.update(cx, |hub, cx| hub.configure(|s| s.language = language, cx))
             });
         let detail = tr!("Some messages of other programs stay in English");
+        let hub = cx.entity();
+        let logos = ComboBox::new("logos")
+            .width(260.0)
+            .accessibility_label(tr!("Logos of the sites"))
+            .selected_index(LOGOS.iter().position(|l| *l == self.settings.active().logos))
+            .items(LOGOS.map(|logos| match logos {
+                Logos::Off => tr!("Off"),
+                Logos::Site => tr!("From the site itself"),
+                Logos::Google => "Google".into(),
+                Logos::DuckDuckGo => "DuckDuckGo".into(),
+            }))
+            .on_selection_changed(move |index, _, cx| {
+                let Some(logos) = index.and_then(|i| LOGOS.get(i)).copied() else { return };
+                hub.update(cx, |hub, cx| {
+                    hub.logos_wanted = true;
+                    hub.configure(|s| s.active_mut().logos = logos, cx)
+                })
+            });
+        let about = tr!(
+            "In place of the usual icons, for this workspace. Refresh the state to find the sites of EC2 and Kubernetes. Google and DuckDuckGo learn the names of your systems."
+        );
         vec![
+            card(glyphs::PICTURE, tr!("Logos of the sites"), about, logos, colors),
             card(glyphs::TIME_LANGUAGE, tr!("Language"), detail, languages, colors),
             card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica, colors),
         ]

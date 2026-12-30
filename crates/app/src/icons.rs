@@ -26,13 +26,35 @@ pub struct IconChoice {
 
 pub fn load(catalog: &Catalog, items: &[Item]) -> Vec<(String, Arc<Image>)> {
     let icon = |item: &Item| {
-        let image = Image::from_bytes(ImageFormat::Png, catalog.icon(&item.id)?.to_vec());
+        let icon = catalog.icon(&item.id).or_else(|| catalog.logo(&item.id))?;
+        let image = Image::from_bytes(ImageFormat::Png, icon.to_vec());
         Some((item.id.clone(), Arc::new(image)))
     };
     items.iter().filter_map(icon).collect()
 }
 
 impl Hub {
+    /// Looks for the logos of the sites, after the user asked for what may give new ones.
+    pub fn fetch_logos(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.logos_wanted) {
+            return;
+        }
+        let Some(catalog) = self.catalog.clone() else { return };
+        let work = cx.background_spawn(async move { catalog.fetch_logos() });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                match result {
+                    Ok(true) => hub.reload(cx),
+                    Ok(false) => {}
+                    Err(error) => hub.error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Finds an icon in the background, then keeps it in the vault for `target`.
     fn choose_icon(
         &mut self,
@@ -88,7 +110,7 @@ impl Hub {
             hub.icon = IconChoice { id: id.clone(), site: Some(String::new()), ..Default::default() };
             cx.notify();
         }));
-        if self.icons.contains_key(&item.id) {
+        if catalog.icon(&item.id).is_some() {
             let id = item.id.clone();
             menu.push(command(tr!("Usual icon"), cx, move |hub, cx| hub.choose_icon(id.clone(), || Ok(None), cx)));
         }

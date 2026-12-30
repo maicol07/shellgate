@@ -68,6 +68,11 @@ pub fn site_icon(address: &str) -> Result<Png, IconError> {
     found.iter().find_map(|url| small(&get(url).ok()?.1)).ok_or(IconError::NotFound)
 }
 
+/// An image at a known address.
+pub(crate) fn picture(address: &str) -> Result<Png, IconError> {
+    small(&get(&site(address)?)?.1).ok_or(IconError::NotFound)
+}
+
 /// The picture of a project on GitLab, or of the owner on GitHub.
 pub fn repository_icon(repository: &Repository) -> Result<Png, IconError> {
     let page = Url::parse(&repository.page()).map_err(|_| IconError::Address)?;

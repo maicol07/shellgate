@@ -1,6 +1,7 @@
 //! What exists right now on Docker, Kubernetes and AWS, read from their own programs.
 
 use std::{
+    collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -55,6 +56,9 @@ pub struct Snapshot {
     pub nodes: Vec<Node>,
     /// The names of the S3 buckets.
     pub buckets: Vec<String>,
+    /// The sites behind each public address, or each `namespace/pod`. See [`crate::domains`].
+    #[serde(skip)]
+    pub domains: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

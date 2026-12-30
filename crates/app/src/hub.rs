@@ -93,6 +93,8 @@ pub struct Hub {
     pub icons: Rc<HashMap<String, Arc<Image>>>,
     /// The menu of the lines.
     pub menu: LineMenu,
+    /// Whether the user asked for something that may give new logos, since the last search.
+    pub logos_wanted: bool,
     pub icon: IconChoice,
     pub many: Many,
     /// The scripts of the workspace, and the one to confirm with its connection.
@@ -158,6 +160,7 @@ impl Hub {
             project: None,
             ports: Ports::default(),
             icons: Rc::default(),
+            logos_wanted: false,
             menu: LineMenu::default(),
             icon: IconChoice::default(),
             many: Many::default(),
@@ -226,6 +229,7 @@ impl Hub {
                         hub.keep_tabs(cx);
                         hub.load_project(cx);
                         hub.load_ports();
+                        hub.fetch_logos(cx);
                         if hub.page == Page::Cleanup {
                             hub.search_stale(cx);
                         }
@@ -874,7 +878,15 @@ pub fn now() -> u64 {
 /// The icon chosen for a connection, or the one of its kind.
 pub fn picture(icons: &HashMap<String, Arc<Image>>, item: &Item, size: f32, colors: Colors) -> AnyElement {
     match icons.get(&item.id) {
-        Some(icon) => gpui::img(icon.clone()).size(px(size)).flex_none().into_any_element(),
+        // Most logos are made for a light page: on a dark one some would disappear.
+        Some(icon) => div()
+            .size(px(size))
+            .flex_none()
+            .p(px(size * 0.1))
+            .rounded(px(size * 0.2))
+            .bg(gpui::white())
+            .child(gpui::img(icon.clone()).size_full())
+            .into_any_element(),
         None => tile(item.kind, size, colors).into_any_element(),
     }
 }
