@@ -19,6 +19,7 @@ mod icons;
 mod live;
 mod log;
 mod many;
+mod menu;
 mod motion;
 mod ports;
 mod project;

@@ -183,7 +183,7 @@ impl Hub {
         Some(div().flex().items_end().gap(px(8.0)).child(number).child(scale))
     }
 
-    fn request(&mut self, item: Item, action: Action, cx: &mut Context<Self>) {
+    pub fn request(&mut self, item: Item, action: Action, cx: &mut Context<Self>) {
         // Turning something off is never a surprise, and production even less so.
         let ask = action == Action::Stop || action == Action::Scale(0) || (item.production && action.interrupts());
         let request = Request { item, action };

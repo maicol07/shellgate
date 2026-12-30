@@ -3,8 +3,8 @@
 use gpui::{App, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
 use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, FlyoutPlacementMode, FontIcon,
-    MenuFlyout, MenuFlyoutItem, ScrollViewer, ToggleSplitButton, ToolTip, ToolTipExt, icons::glyphs, paint::hsla,
-    theme::Thickness,
+    MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ScrollViewer, ToggleSplitButton, ToolTip, ToolTipExt,
+    icons::glyphs, paint::hsla, theme::Thickness,
 };
 use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
 
@@ -17,9 +17,9 @@ const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "sh"];
 
 impl Hub {
     /// The other ways to open a terminal, which only systems other than Windows understand.
-    fn terminal_menu(&self, item: &Item, cx: &mut Context<Self>) -> Option<MenuFlyout> {
+    pub fn terminal_entries(&self, item: &Item, cx: &mut Context<Self>) -> Vec<MenuFlyoutItemBase> {
         if item.kind == Kind::Local {
-            return None;
+            return Vec::new();
         }
         let root = (tr!("As root"), Entrance { sudo: true, shell: None });
         let shells = SHELLS.map(|s| (SharedString::from(s), Entrance { sudo: false, shell: Some(s.into()) }));
@@ -29,7 +29,12 @@ impl Hub {
                 .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open(&item, &entrance, cx)))
                 .into()
         });
-        Some(MenuFlyout::new("open-menu").items(menu))
+        menu.collect()
+    }
+
+    fn terminal_menu(&self, item: &Item, cx: &mut Context<Self>) -> Option<MenuFlyout> {
+        let menu = self.terminal_entries(item, cx);
+        (!menu.is_empty()).then(|| MenuFlyout::new("open-menu").items(menu))
     }
 
     /// A split button as light as the other icons of a line. The keyboard has the line itself.
@@ -76,14 +81,11 @@ impl Hub {
         div().flex().child(button)
     }
 
-    pub fn scripts_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<DropDownButton> {
-        let route = self.catalog.as_ref()?.route(&item.id).ok()?;
+    pub fn script_entries(&self, item: &Item, cx: &mut Context<Self>) -> Vec<MenuFlyoutItemBase> {
+        let Some(route) = self.catalog.as_ref().and_then(|c| c.route(&item.id).ok()) else { return Vec::new() };
         // Scripts for another kind of shell cannot run there.
-        let scripts: Vec<_> = self.scripts.iter().filter(|s| s.command(&route).is_ok()).collect();
-        if scripts.is_empty() {
-            return None;
-        }
-        let menu = scripts.into_iter().map(|script| {
+        let scripts = self.scripts.iter().filter(|s| s.command(&route).is_ok());
+        let entries = scripts.map(|script| {
             let (hub, chosen) = (cx.entity(), (item.clone(), script.clone()));
             MenuFlyoutItem::new(script.name.clone())
                 .on_click(move |_, cx| {
@@ -94,6 +96,14 @@ impl Hub {
                 })
                 .into()
         });
+        entries.collect()
+    }
+
+    pub fn scripts_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<DropDownButton> {
+        let menu = self.script_entries(item, cx);
+        if menu.is_empty() {
+            return None;
+        }
         let button = DropDownButton::new("scripts").content(tr!("Run a script"));
         Some(button.flyout(MenuFlyout::new("scripts-menu").items(menu)))
     }

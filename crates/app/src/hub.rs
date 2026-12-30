@@ -25,6 +25,7 @@ use shellgate_core::{
 
 use crate::{
     agents::Agents,
+    branches::Line,
     branches::{Tree, groups},
     cleanup::Cleanup,
     details::Diagnosis,
@@ -33,6 +34,7 @@ use crate::{
     icons::{self, IconChoice},
     live::{Request, Source},
     many::Many,
+    menu::LineMenu,
     motion::{Pane, Wheel, appear, clip, enter},
     ports::Ports,
     project::ProjectView,
@@ -89,6 +91,8 @@ pub struct Hub {
     pub ports: Ports,
     /// The icons chosen for the connections, by id.
     pub icons: Rc<HashMap<String, Arc<Image>>>,
+    /// The menu of the lines.
+    pub menu: LineMenu,
     pub icon: IconChoice,
     pub many: Many,
     /// The scripts of the workspace, and the one to confirm with its connection.
@@ -154,6 +158,7 @@ impl Hub {
             project: None,
             ports: Ports::default(),
             icons: Rc::default(),
+            menu: LineMenu::default(),
             icon: IconChoice::default(),
             many: Many::default(),
             scripts: Vec::new(),
@@ -627,7 +632,8 @@ impl Hub {
                 hub.open_tab(&chosen, Part::Overview, cx);
             }
         });
-        div().id(("recent-card", index)).on_aux_click(open_tab).flex_1().min_w(px(0.0)).child(
+        let card = div().id(("recent-card", index)).on_aux_click(open_tab).flex_1().min_w(px(0.0));
+        self.with_menu(card, Line::of(item.clone()), cx).child(
             Button::new(("recent", index))
                 .stretch(true)
                 .accessibility_label(tr!("Open %{name}", name = item.name))

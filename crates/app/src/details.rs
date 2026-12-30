@@ -8,7 +8,8 @@ use gpui::{
 };
 use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity, ProgressRing,
-    RadioButtons, ScrollViewer, ToolTip, ToolTipExt, icons::glyphs,
+    RadioButtons, ScrollViewer, ToolTip, ToolTipExt,
+    icons::{Glyph, glyphs},
 };
 use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
 
@@ -23,6 +24,20 @@ use crate::{
 
 /// How long a copy says that it was done.
 const COPIED: Duration = Duration::from_secs(2);
+
+/// What a tab can show of a system, with the id of the button.
+pub fn parts(item: &Item) -> impl Iterator<Item = (&'static str, Glyph, SharedString, Part)> + use<> {
+    let parts = [
+        item.files.then(|| ("files", glyphs::FOLDER, tr!("Files"), Part::Files)),
+        item.logs.then(|| ("log", glyphs::DOCUMENT, tr!("Live log"), Part::Log)),
+        Some(("tab", glyphs::OPEN_IN_NEW_WINDOW, tr!("Open in a tab"), Part::Overview)),
+    ];
+    parts.into_iter().flatten()
+}
+
+pub fn exec_command(item: &Item) -> String {
+    format!("shellgate exec {}", item.id)
+}
 
 pub struct Diagnosis {
     steps: Vec<Step>,
@@ -102,12 +117,7 @@ impl Hub {
 
     /// Opens a system in a tab, on what it can show.
     pub fn part_icons(&self, item: &Item, cx: &mut Context<Self>) -> Vec<IconButton> {
-        let parts = [
-            item.files.then(|| ("files", glyphs::FOLDER, tr!("Files"), Part::Files)),
-            item.logs.then(|| ("log", glyphs::DOCUMENT, tr!("Live log"), Part::Log)),
-            Some(("tab", glyphs::OPEN_IN_NEW_WINDOW, tr!("Open in a tab"), Part::Overview)),
-        ];
-        let icon = parts.into_iter().flatten().map(|(id, glyph, label, part)| {
+        let icon = parts(item).map(|(id, glyph, label, part)| {
             let item = item.clone();
             icon_button(id, glyph, label).on_click(cx.listener(move |hub, _, _, cx| hub.open_tab(&item, part, cx)))
         });
@@ -136,13 +146,15 @@ impl Hub {
         }))
     }
 
+    pub fn edit_item(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.pane.keep();
+        self.form = self.catalog.as_ref().and_then(|c| Form::edit(c, id));
+        cx.notify();
+    }
+
     pub fn edit_buttons(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
         let (id, deleting) = (item.id.clone(), item.clone());
-        let edit = cx.listener(move |hub, _, _, cx| {
-            hub.pane.keep();
-            hub.form = hub.catalog.as_ref().and_then(|c| Form::edit(c, &id));
-            cx.notify();
-        });
+        let edit = cx.listener(move |hub, _, _, cx| hub.edit_item(&id, cx));
         let delete = cx.listener(move |hub, _, _, cx| {
             hub.deleting = Some(deleting.clone());
             cx.notify();
@@ -197,8 +209,7 @@ impl Hub {
     }
 
     pub fn tools(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
-        let command = format!("shellgate exec {}", item.id);
-        let copy = self.copy_button("copy", command, cx).disabled(item.blocked.is_some());
+        let copy = self.copy_button("copy", exec_command(item), cx).disabled(item.blocked.is_some());
         div()
             .w_full()
             .flex()

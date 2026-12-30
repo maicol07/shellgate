@@ -113,14 +113,21 @@ fn slide(from: Option<f32>, to: f32, t: f32) -> (f32, f32) {
 }
 
 #[derive(Clone)]
-struct Line {
+pub struct Line {
     id: String,
     /// What to remember about it, if it can be folded.
-    fold: Option<(String, bool)>,
+    pub fold: Option<(String, bool)>,
     parent: Option<String>,
-    item: Option<Item>,
+    pub item: Option<Item>,
     /// Its place, from the top of the tree.
     y: f32,
+}
+
+impl Line {
+    /// A connection shown outside the tree.
+    pub fn of(item: Item) -> Self {
+        Self { id: item.id.clone(), fold: None, parent: None, item: Some(item), y: 0.0 }
+    }
 }
 
 /// Systems shown together, in a frame with their category.
@@ -184,7 +191,7 @@ impl Tree {
         self.marked.retain(|id| is_there(id));
     }
 
-    fn set(&mut self, key: String, open: bool) {
+    pub fn set(&mut self, key: String, open: bool) {
         self.moving.insert(key.clone(), Cell::default());
         self.changed.insert(key, open);
     }
@@ -412,11 +419,13 @@ impl Drawing<'_> {
                 hub.open_tab(item, Part::Overview, cx);
             }
         });
-        let line = line.clone();
-        row.on_click(cx.listener(move |hub, event: &gpui::ClickEvent, window, cx| {
-            hub.click(&line, event.click_count(), event.modifiers(), window, cx);
-        }))
-        .on_aux_click(open_tab)
+        let (line, menu) = (line.clone(), line.clone());
+        let row = row
+            .on_click(cx.listener(move |hub, event: &gpui::ClickEvent, window, cx| {
+                hub.click(&line, event.click_count(), event.modifiers(), window, cx);
+            }))
+            .on_aux_click(open_tab);
+        self.hub.with_menu(row, menu, cx)
     }
 
     /// `holds` says what the line contains, under its name.
@@ -609,6 +618,7 @@ impl Hub {
             .on_key_down(cx.listener(|hub, event: &KeyDownEvent, window, cx| hub.press(event, window, cx)))
             .child(canvas(measure, |_, _, _, _| {}).absolute().top_0().left_0().size_0())
             .child(out)
+            .child(self.line_menu(cx))
             .into_any_element()
     }
 
@@ -676,6 +686,8 @@ impl Hub {
                 }
                 return cx.stop_propagation();
             }
+            ("menu" | "contextmenu", _) => return self.open_menu_at(line, window, cx),
+            ("f10", _) if event.keystroke.modifiers.shift => return self.open_menu_at(line, window, cx),
             ("a", _) if event.keystroke.modifiers.control => {
                 self.mark_all(cx);
                 return cx.stop_propagation();
@@ -692,6 +704,15 @@ impl Hub {
             self.select(Some(line.id.clone()), cx);
         }
         cx.notify();
+    }
+
+    /// Below a line, for who uses the keyboard.
+    fn open_menu_at(&mut self, line: Option<Line>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if let (Some(line), Some(origin)) = (line, self.menu_origin(cx)) {
+            let at = origin + point(px(INDENT), px(line.y + ROW));
+            self.open_menu(line, at, window, cx);
+        }
     }
 
     fn fold_line(&mut self, key: String, open: bool, cx: &mut Context<Self>) {
@@ -724,6 +745,7 @@ impl Drawing<'_> {
         let is_moving = t < 1.0;
         let id = SharedString::from(key.clone());
         let line = Line { id: group.id.clone(), fold: Some((key, open)), parent: None, item: None, y: self.y };
+        let menu = line.clone();
         let has_cursor = self.cursor_shown && self.hub.tree.cursor.as_ref() == Some(&line.id);
         let header = div()
             .flex()
@@ -770,6 +792,7 @@ impl Drawing<'_> {
         // The control takes all its space at once: here what is below follows its edge.
         let space = div().relative().top(px(shift)).opacity(opacity).w_full().flex_none().child(expander);
         let space = space.children(cursor);
+        let space = self.hub.with_menu(space, menu, cx);
         if is_moving { space.h(px(HEADER + height)).overflow_hidden() } else { space }
     }
 }

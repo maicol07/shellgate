@@ -26,7 +26,7 @@ const RECORDS: usize = 20;
 
 #[derive(Default)]
 pub struct Agents {
-    allowed: BTreeSet<String>,
+    pub allowed: BTreeSet<String>,
     records: Vec<Record>,
 }
 
