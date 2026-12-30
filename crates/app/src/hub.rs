@@ -362,8 +362,8 @@ impl Hub {
     /// The categories of the vault, then the pages about it.
     fn navigation(&self, content: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
         let categories = tree(&self.items, |_| true);
-        let label = |name: SharedString, count| format!("{name}  {count}");
-        let all = NavigationViewItem::new(LIST, label(tr!("All connections"), self.items.len())).icon(glyphs::HOME);
+        let all = NavigationViewItem::new(LIST, tr!("All connections"));
+        let all = all.icon(glyphs::HOME);
         let catalog = self.catalog.as_deref();
         let categories = categories.iter().map(|b| category_item(catalog, b));
         let menu = std::iter::once(all.into()).chain(categories).collect::<Vec<_>>();
@@ -542,7 +542,7 @@ impl Hub {
 
     /// The kinds of connection there are, to show one at a time.
     fn filters(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let filter = |kind: Option<Kind>, icon: Glyph, label: String| {
+        let filter = |kind: Option<Kind>, icon: Glyph, label: SharedString, count: usize| {
             let id = SharedString::from(format!("filter/{kind:?}"));
             let (hub, checked) = (cx.entity(), self.section == kind);
             let icon = FontIcon::new(icon).font_size(16.0);
@@ -551,10 +551,10 @@ impl Hub {
                 Some(kind) if !checked => icon.foreground(tint(kind, colors)),
                 _ => icon,
             };
-            let content = div().flex().items_center().gap(px(8.0)).child(icon).child(label.clone());
+            let content = div().flex().items_center().gap(px(8.0)).child(icon).child(label.clone()).child(total(count));
             ToggleButton::new(id)
                 .checked(checked)
-                .accessibility_label(label)
+                .accessibility_label(format!("{label}: {count}"))
                 .content(content.into_any_element())
                 .on_change(move |_, _, cx| {
                     hub.update(cx, |hub, cx| {
@@ -566,9 +566,10 @@ impl Hub {
         };
         let kinds = KINDS.into_iter().filter_map(|kind| {
             let count = self.items.iter().filter(|i| i.kind == kind && self.is_in_category(i)).count();
-            (count > 0).then(|| filter(Some(kind), glyph(kind), format!("{}  {count}", text::kind(kind))))
+            (count > 0).then(|| filter(Some(kind), glyph(kind), text::kind(kind), count))
         });
-        let all = filter(None, glyphs::ALL_APPS, tr!("All").into());
+        let total = self.items.iter().filter(|i| self.is_in_category(i)).count();
+        let all = filter(None, glyphs::ALL_APPS, tr!("All"), total);
         div().flex().flex_wrap().gap(px(6.0)).pb(px(8.0)).child(all).children(kinds)
     }
 
@@ -755,11 +756,17 @@ fn category_item(catalog: Option<&Catalog>, branch: &Branch) -> NavigationViewMe
     let inside = branch.children.iter().filter(|b| b.spot.kind.is_none());
     let inside: Vec<_> = inside.map(|b| category_item(catalog, b)).collect();
     let is_shared = catalog.is_some_and(|c| c.is_of_team(&branch.spot.id));
-    NavigationViewItem::new(branch.spot.id.clone(), format!("{name}  {}", branch.count))
+    NavigationViewItem::new(branch.spot.id.clone(), name)
         .icon(if is_shared { glyphs::PEOPLE } else { glyphs::FOLDER })
         .expanded(true)
         .children(inside)
         .into()
+}
+
+/// How many there are of something.
+pub fn total(count: usize) -> gpui::Div {
+    // Dimmed, not coloured: it must also hold on the accent colour.
+    div().opacity(0.7).font_weight(gpui::FontWeight::NORMAL).child(count.to_string())
 }
 
 pub fn page(title: SharedString, actions: Option<gpui::Div>) -> gpui::Div {

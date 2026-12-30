@@ -4,7 +4,7 @@ use gpui::SharedString;
 use gpui_winui::icons::{Glyph, glyphs};
 use shellgate_core::{
     Action, AskError, BridgeError, Difference, EditError, Failure, FilesError, IconError, Kind, LiveError, Reason,
-    RepoError, ResolveError, SyncError, TeamError, TunnelError,
+    RepoError, ResolveError, Role, SyncError, TeamError, TunnelError,
 };
 
 pub fn kind(kind: Kind) -> SharedString {
@@ -18,6 +18,22 @@ pub fn kind(kind: Kind) -> SharedString {
         Kind::Shell => tr!("Shell environments"),
         Kind::Other => tr!("Other"),
     }
+}
+
+/// What a line that holds others is, and how many there are in it.
+pub fn holds(role: Option<Role>, containers: usize, count: usize) -> String {
+    let name = role.map(|role| match role {
+        Role::Stack => tr!("Swarm stack"),
+        Role::Service => tr!("Swarm service"),
+        Role::Compose => tr!("Compose project"),
+    });
+    let inside = match (role, containers, count) {
+        (Some(_), 0, _) | (None, _, 0) => None,
+        (Some(_), 1, _) => Some(tr!("1 container")),
+        (Some(_), n, _) => Some(tr!("%{count} containers", count = n)),
+        (None, _, n) => Some(tr!("%{count} inside", count = n)),
+    };
+    name.into_iter().chain(inside).collect::<Vec<_>>().join(" · ")
 }
 
 /// What the detail of an item of this kind is.

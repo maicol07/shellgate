@@ -18,10 +18,11 @@ use gpui_winui::{
 use shellgate_core::{Branch, Item, Kind};
 
 use crate::{
-    hub::{Colors, Hub, picture, production, tag, tile, two_lines},
+    hub::{Colors, Hub, picture, production, tag, tile, total, two_lines},
     live,
     motion::{Fade, ease_out},
     tabs::Part,
+    text,
 };
 
 const ROW: f32 = 48.0;
@@ -249,13 +250,14 @@ impl Drawing<'_> {
     }
 
     fn branch(&mut self, branch: Branch, parent: &str, depth: usize, cx: &mut Context<Hub>) -> Div {
-        let Branch { spot, item, count, children } = branch;
+        let holds = text::holds(branch.spot.role, branch.containers(), branch.count);
+        let Branch { spot, item, children, .. } = branch;
         let (key, open, shown) = self.fold(&spot.id, self.is_open);
         let fold = (!children.is_empty()).then_some((key, open));
         let line = Line { id: spot.id.clone(), fold, parent: Some(parent.into()), item: item.cloned() };
         let row = match self.is_near() {
             true => {
-                let row = self.row(&line, &spot.name, spot.kind.unwrap_or(Kind::Other), count, depth, shown, cx);
+                let row = self.row(&line, &spot.name, spot.kind.unwrap_or(Kind::Other), holds, depth, shown, cx);
                 row.into_any_element()
             }
             false => div().h(px(ROW)).into_any_element(),
@@ -272,7 +274,7 @@ impl Drawing<'_> {
         line: &Line,
         name: &str,
         kind: Kind,
-        count: usize,
+        holds: String,
         depth: usize,
         shown: f32,
         cx: &mut Context<Hub>,
@@ -342,7 +344,7 @@ impl Drawing<'_> {
                     .when(has_cursor, |d| d.border_1().border_color(colors.primary))
                     .child(div().w(px(20.0)).h(px(32.0)).flex_none().children(check))
                     .child(div().size(px(24.0)).flex_none().children(arrow))
-                    .children(self.content(line, name, kind, count, cx)),
+                    .children(self.content(line, name, kind, holds, cx)),
             )
             .when(is_selected && !is_marked, |d| d.child(self.bar(&line.id)));
         if has_cursor && tree.reveal.get() {
@@ -375,22 +377,27 @@ impl Drawing<'_> {
         .on_aux_click(open_tab)
     }
 
-    fn content(&self, line: &Line, name: &str, kind: Kind, count: usize, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    /// `holds` says what the line contains, under its name.
+    fn content(&self, line: &Line, name: &str, kind: Kind, holds: String, cx: &mut Context<Hub>) -> Vec<AnyElement> {
         let (icons, colors) = (&self.hub.icons, self.colors);
-        let small =
-            |count: usize| div().flex_none().text_size(px(12.0)).text_color(colors.secondary).child(count.to_string());
         let Some(item) = &line.item else {
             let icon = tile(kind, 28.0, colors);
-            let name = div().child(name.to_string());
-            return vec![icon.into_any_element(), name.into_any_element(), small(count).into_any_element()];
+            let name = two_lines(name.to_string(), holds, colors).flex_1();
+            return vec![icon.into_any_element(), name.into_any_element()];
         };
-        let detail = if item.detail.is_empty() { item.path.join(" › ") } else { item.detail.clone() };
+        let detail = match (item.role, item.detail.is_empty()) {
+            // Its path says nothing more than the lines above.
+            (Some(_), true) => holds,
+            (Some(_), false) => format!("{holds} · {}", item.detail),
+            (None, is_empty) => {
+                let detail = if is_empty { item.path.join(" › ") } else { item.detail.clone() };
+                if holds.is_empty() { detail } else { format!("{detail} · {holds}") }
+            }
+        };
         let mut out = vec![
             picture(icons, item, 28.0, colors),
             two_lines(item.name.clone(), detail, colors).flex_1().into_any_element(),
         ];
-        // The state of a stack already says how many.
-        out.extend((count > 0 && item.state.is_none()).then(|| small(count).into_any_element()));
         out.extend(live::state(item, colors).map(IntoElement::into_any_element));
         out.extend(item.production.then(|| production(colors).into_any_element()));
         out.extend(item.tags.iter().map(|t| tag(t, colors).into_any_element()));
@@ -678,7 +685,7 @@ impl Drawing<'_> {
             .items_center()
             .gap(px(8.0))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(group.name.clone()))
-            .child(div().text_size(px(12.0)).text_color(colors.secondary).child(group.count.to_string()));
+            .child(total(group.count));
         let (hub, clicked) = (cx.entity(), line.clone());
         let mut expander = Expander::new(id)
             .header(header.into_any_element())
