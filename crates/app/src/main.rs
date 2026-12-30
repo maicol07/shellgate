@@ -21,6 +21,7 @@ mod live;
 mod log;
 mod many;
 mod menu;
+mod metrics;
 mod motion;
 mod ports;
 mod project;

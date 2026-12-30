@@ -184,7 +184,7 @@ fn docker(context: &str, rest: &[&str]) -> Vec<String> {
     ["docker", "--context", context].iter().chain(rest).map(|a| a.to_string()).collect()
 }
 
-/// A log that grows until this is dropped.
+/// The output of a command, which grows until this is dropped.
 pub struct Log {
     child: Child,
     lines: Arc<Mutex<Lines>>,
@@ -201,7 +201,11 @@ struct Lines {
 impl Log {
     pub fn follow(catalog: &Catalog, id: &str, unit: Option<&str>) -> Result<Self, LiveError> {
         let (route, command) = catalog.log_command(id, unit)?;
-        let mut command = terminal::background(catalog, &route, &command)?;
+        Self::start(catalog, &route, &command)
+    }
+
+    pub(crate) fn start(catalog: &Catalog, route: &Route, command: &[String]) -> Result<Self, LiveError> {
+        let mut command = terminal::background(catalog, route, command)?;
         let program = command.get_program().to_string_lossy().into_owned();
         process::hide(&mut command);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());

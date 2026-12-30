@@ -2025,6 +2025,16 @@ mod tests {
         assert_eq!(stale, [("Xcopy".to_string(), twin), ("old".into(), Why::Gone), ("in-old".into(), Why::Gone)]);
         let (_, logs) = c.log_command(&shown("web.2").id, None).unwrap();
         assert_eq!(logs.join(" "), "docker --context swarm service logs --follow --tail 200 t2");
+        let on_request = |name: &str| c.meter(&shown(name).id).map(|m| m.is_on_request()).ok();
+        assert_eq!(
+            (on_request("box"), on_request("cache"), on_request("web.2")),
+            (Some(false), Some(true), Some(true))
+        );
+        assert_eq!((on_request("ssm"), on_request("pod")), (Some(true), Some(true)));
+        assert_eq!(
+            (on_request("ctx/service/web"), on_request("ctx/project/shop"), on_request("Batch")),
+            (None, None, None)
+        );
     }
 
     #[test]

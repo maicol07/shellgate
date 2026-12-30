@@ -52,6 +52,7 @@ impl Hub {
             (tr!("SSH agent"), self.ssh_settings(colors, cx)),
             (tr!("Files and projects"), self.project_settings(colors, cx)),
             (tr!("AI agents"), self.agents_settings(colors, cx)),
+            (tr!("In the background"), self.background_settings(colors, cx)),
             (tr!("Appearance"), self.appearance_settings(colors, cx)),
         ];
         let sections = sections.into_iter().map(|(title, cards)| {
@@ -126,6 +127,20 @@ impl Hub {
             cards.push(expander("bridges", glyphs::COMMAND_PROMPT, tr!("Agent in WSL"), detail, bridges, colors));
         }
         cards
+    }
+
+    fn background_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hub = cx.entity();
+        let metrics = ToggleSwitch::new("auto-metrics")
+            .is_on(self.settings.auto_metrics)
+            .on_content(tr!("On"))
+            .off_content(tr!("Off"))
+            .accessibility_label(tr!("Automatic metrics"))
+            .on_change(move |on, _, cx| hub.update(cx, |hub, cx| hub.configure(|s| s.auto_metrics = on, cx)));
+        let measured = tr!(
+            "The overview of a system connects over SSH or WSL to measure it. For the others, and when this is off, there is a button."
+        );
+        vec![card(glyphs::HEALTH, tr!("Automatic metrics"), measured, metrics, colors)]
     }
 
     fn appearance_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {

@@ -20,6 +20,7 @@ use crate::{
     hub::{Colors, Hub, glyph, icon_button, picture, production},
     live,
     log::LogView,
+    metrics::MetricsView,
     motion::enter,
     text,
 };
@@ -49,6 +50,10 @@ pub struct Tab {
     pub part: Part,
     /// It keeps reading while the tab is open.
     pub log: Option<LogView>,
+    /// While the overview is shown, and a little longer.
+    pub metrics: Option<MetricsView>,
+    /// Whether the user asked for the metrics since the tab is open.
+    pub measured: bool,
 }
 
 fn inside<'a>(branches: Vec<Branch<'a>>, id: &str) -> Option<Vec<Branch<'a>>> {
@@ -59,7 +64,7 @@ impl Hub {
     /// Shows a system in its tab, which opens if there is none.
     pub fn open_tab(&mut self, item: &Item, part: Part, cx: &mut Context<Self>) {
         if self.tabs.iter().all(|t| t.id != item.id) {
-            self.tabs.push(Tab { id: item.id.clone(), part, log: None });
+            self.tabs.push(Tab { id: item.id.clone(), part, log: None, metrics: None, measured: false });
         }
         self.enter_tab(Some(item.id.clone()), Some(part), cx);
     }
@@ -74,10 +79,13 @@ impl Hub {
         self.select(id.clone().or_else(|| self.at_home.clone()), cx);
         cx.notify();
         let item = self.items.iter().find(|i| Some(&i.id) == id.as_ref()).cloned();
-        let (Some(item), Some(tab)) = (item, self.tabs.iter_mut().find(|t| Some(&t.id) == id.as_ref())) else { return };
+        let (Some(item), Some(tab)) = (item, self.tabs.iter_mut().find(|t| Some(&t.id) == id.as_ref())) else {
+            return self.leave_metrics(cx);
+        };
         tab.part = part.unwrap_or(tab.part);
         let part = tab.part;
         match part {
+            Part::Overview => self.measure_if_wanted(&item.id, cx),
             Part::Files => self.browse(&item, cx),
             Part::Log if tab.log.as_ref().is_none_or(|l| !l.is_open()) => {
                 if let Some(catalog) = self.catalog.clone() {
@@ -86,6 +94,7 @@ impl Hub {
             }
             _ => {}
         }
+        self.leave_metrics(cx);
     }
 
     fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -317,6 +326,7 @@ impl Hub {
             .flex_col()
             .gap(px(12.0))
             .children(blocked)
+            .children(self.metrics_section(item, colors, cx).map(|m| panel(Some(tr!("Metrics")), m, colors)))
             .child(div().flex().flex_wrap().items_start().gap(px(12.0)).child(left).child(right))
     }
 }
