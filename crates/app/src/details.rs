@@ -1,22 +1,28 @@
 //! The side pane: details of a connection and diagnosis of its path.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div,
     prelude::*, px,
 };
 use gpui_winui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity, ProgressRing,
-    RadioButtons, ScrollViewer, icons::glyphs,
+    RadioButtons, ScrollViewer, ToolTip, ToolTipExt, icons::glyphs,
 };
 use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
 
 use crate::{
     form::Form,
-    hub::{Colors, Hub, field, icon_button, picture, production, two_lines, used},
+    hub::{Colors, Hub, IconButton, field, icon_button, picture, production, two_lines, used},
     live,
-    tabs::{Part, button},
+    motion::appear,
+    tabs::{Part, button, labelled},
     text,
 };
+
+/// How long a copy says that it was done.
+const COPIED: Duration = Duration::from_secs(2);
 
 pub struct Diagnosis {
     steps: Vec<Step>,
@@ -58,22 +64,25 @@ impl Hub {
         }
         pane = pane.children(live::state(&item, colors)).children(self.blocked_bar(&item, cx));
         pane = pane.child(self.path(&item, colors, cx));
-        let tab = |id, icon, label, part, cx: &mut Context<Self>| {
-            let item = item.clone();
-            button(id, icon, label).on_click(cx.listener(move |hub, _, _, cx| hub.open_tab(&item, part, cx)))
-        };
-        let main = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.0))
-            .child(self.terminal_button(&item, cx))
-            .child(tab("tab", glyphs::OPEN_IN_NEW_WINDOW, tr!("Open in a tab"), Part::Overview, cx))
-            .children(item.files.then(|| tab("files", glyphs::FOLDER, tr!("Files"), Part::Files, cx)))
-            .children(item.logs.then(|| tab("log", glyphs::DOCUMENT, tr!("Live log"), Part::Log, cx)));
-        pane = pane.child(main.children(self.environment_button(&item, cx)).children(self.scripts_button(&item, cx)));
-        if !item.actions.is_empty() {
-            pane = pane.child(self.action_buttons(&item, cx));
-        }
+        let icon = |glyph| FontIcon::new(glyph).font_size(16.0).into_any_element();
+        let environment = self.environment_button(&item, cx).map(|b| {
+            let label = tr!("Open environment");
+            let button = b.subtle().accessibility_label(label.clone()).content(icon(glyphs::LIBRARY));
+            button.tool_tip("environment-tip", ToolTip::new(label))
+        });
+        let scripts = self.scripts_button(&item, cx).map(|b| {
+            let label = tr!("Run a script");
+            let button = b.accessibility_label(label.clone()).content(icon(glyphs::CODE));
+            button.tool_tip("scripts-tip", ToolTip::new(label))
+        });
+        let row = || div().flex().flex_wrap().items_center();
+        // Exactly as wide as the pane: a gap would send the last icon below.
+        let open = row().child(self.terminal_button(&item, cx)).children(self.part_icons(&item, cx));
+        let has_more = environment.is_some() || scripts.is_some() || !item.actions.is_empty();
+        let more = has_more
+            .then(|| row().gap(px(4.0)).children(scripts).children(environment).children(self.action_icons(&item, cx)));
+        let buttons = div().flex().flex_col().gap(px(4.0)).child(open).children(more);
+        pane = pane.child(buttons).children(self.scale_box(&item, cx));
         let project = self.project_section(&item, colors, cx);
         let project = project.map(|p| self.fold("details/project", tr!("Project"), true, p, cx));
         let ports = self.ports_section(&item, colors, cx);
@@ -89,6 +98,42 @@ impl Hub {
         let tools = self.fold("details/tools", tr!("Tools"), false, tools, cx);
         let folds = div().flex().flex_col().gap(px(4.0));
         pane.child(folds.children(facts).children(project).children(ports).child(tools)).into_any_element()
+    }
+
+    /// Opens a system in a tab, on what it can show.
+    pub fn part_icons(&self, item: &Item, cx: &mut Context<Self>) -> Vec<IconButton> {
+        let parts = [
+            item.files.then(|| ("files", glyphs::FOLDER, tr!("Files"), Part::Files)),
+            item.logs.then(|| ("log", glyphs::DOCUMENT, tr!("Live log"), Part::Log)),
+            Some(("tab", glyphs::OPEN_IN_NEW_WINDOW, tr!("Open in a tab"), Part::Overview)),
+        ];
+        let icon = parts.into_iter().flatten().map(|(id, glyph, label, part)| {
+            let item = item.clone();
+            icon_button(id, glyph, label).on_click(cx.listener(move |hub, _, _, cx| hub.open_tab(&item, part, cx)))
+        });
+        icon.collect()
+    }
+
+    /// Says for a moment that it did it.
+    pub fn copy_button(&self, id: &'static str, text: String, cx: &mut Context<Self>) -> Button {
+        let is_done = self.copied.as_ref().is_some_and(|(copied, _)| *copied == id);
+        let (glyph, label) =
+            if is_done { (glyphs::CHECK_MARK, tr!("Copied")) } else { (glyphs::COPY, tr!("Copy command")) };
+        let content = div().child(labelled(glyph, label.clone()));
+        let content = appear(format!("{id}/{is_done}"), content).into_any_element();
+        Button::new(id).accessibility_label(label).content(content).on_click(cx.listener(move |hub, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            let timer = cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(COPIED).await;
+                let _ = hub.update(cx, |hub, cx| {
+                    hub.copied = None;
+                    cx.notify();
+                });
+            });
+            // It also stops the timer of the copy before this one.
+            hub.copied = Some((id, timer));
+            cx.notify();
+        }))
     }
 
     pub fn edit_buttons(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
@@ -143,15 +188,17 @@ impl Hub {
         let running = self.diagnosis.as_ref().is_some_and(Diagnosis::is_running);
         let diagnose = button("diagnose", glyphs::HEALTH, tr!("Check the path"))
             .disabled(item.blocked.is_some() || running)
-            .on_click(cx.listener(|hub, _, _, cx| hub.diagnose(cx)));
+            .on_click(cx.listener(|hub, _, _, cx| hub.diagnose(cx)))
+            .tool_tip(
+                "diagnose-tip",
+                ToolTip::new(tr!("Tries the systems on the way one at a time, and tells which one fails and why")),
+            );
         div().flex().child(diagnose)
     }
 
     pub fn tools(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
         let command = format!("shellgate exec {}", item.id);
-        let copy = button("copy", glyphs::COPY, tr!("Copy command"))
-            .disabled(item.blocked.is_some())
-            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
+        let copy = self.copy_button("copy", command, cx).disabled(item.blocked.is_some());
         div()
             .w_full()
             .flex()

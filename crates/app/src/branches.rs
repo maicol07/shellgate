@@ -10,12 +10,12 @@ use std::{
 use gpui::{
     AccessibleAction, AnyElement, App, Bounds, Canvas, ContentMask, Context, Div, FocusHandle, Hitbox, HitboxBehavior,
     Hsla, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Role,
-    SharedString, Styled, Window, canvas, div, fill, point, prelude::*, px, size,
+    SharedString, Stateful, Styled, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use gpui_winui::{
-    Button, CheckBox, Expander, HorizontalAlignment, ScrollViewHandle, theme::Thickness, visual_state::KeySpline,
+    CheckBox, Expander, HorizontalAlignment, ScrollViewHandle, theme::Thickness, visual_state::KeySpline,
 };
-use shellgate_core::{Branch, Entrance, Item, Kind};
+use shellgate_core::{Branch, Item, Kind};
 
 use crate::{
     hub::{Colors, Hub, picture, production, tag, tile, two_lines},
@@ -254,7 +254,10 @@ impl Drawing<'_> {
         let fold = (!children.is_empty()).then_some((key, open));
         let line = Line { id: spot.id.clone(), fold, parent: Some(parent.into()), item: item.cloned() };
         let row = match self.is_near() {
-            true => self.row(&line, &spot.name, spot.kind.unwrap_or(Kind::Other), count, depth, shown, cx),
+            true => {
+                let row = self.row(&line, &spot.name, spot.kind.unwrap_or(Kind::Other), count, depth, shown, cx);
+                row.into_any_element()
+            }
             false => div().h(px(ROW)).into_any_element(),
         };
         self.lines.push(line);
@@ -273,7 +276,7 @@ impl Drawing<'_> {
         depth: usize,
         shown: f32,
         cx: &mut Context<Hub>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let (tree, colors) = (&self.hub.tree, self.colors);
         let is_marked = tree.marked.contains(&line.id);
         let is_selected = is_marked || self.hub.selected.as_ref() == Some(&line.id);
@@ -332,7 +335,8 @@ impl Drawing<'_> {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .pl(px(4.0 + INDENT * depth as f32))
+                    // Clear of the bar of the selected line.
+                    .pl(px(12.0 + INDENT * depth as f32))
                     .pr(px(8.0))
                     .rounded(px(4.0))
                     .when(has_cursor, |d| d.border_1().border_color(colors.primary))
@@ -358,11 +362,17 @@ impl Drawing<'_> {
                 .on_a11y_action(AccessibleAction::Expand, move |_, _, cx| set(true, cx))
                 .on_a11y_action(AccessibleAction::Collapse, move |_, _, cx| close(false, cx));
         }
+        let item = line.item.clone();
+        let open_tab = cx.listener(move |hub, event: &gpui::ClickEvent, _, cx| {
+            if let Some(item) = item.as_ref().filter(|_| event.is_middle_click()) {
+                hub.open_tab(item, Part::Overview, cx);
+            }
+        });
         let line = line.clone();
         row.on_click(cx.listener(move |hub, event: &gpui::ClickEvent, window, cx| {
             hub.click(&line, event.click_count(), event.modifiers(), window, cx);
         }))
-        .into_any_element()
+        .on_aux_click(open_tab)
     }
 
     fn content(&self, line: &Line, name: &str, kind: Kind, count: usize, cx: &mut Context<Hub>) -> Vec<AnyElement> {
@@ -384,17 +394,15 @@ impl Drawing<'_> {
         out.extend(live::state(item, colors).map(IntoElement::into_any_element));
         out.extend(item.production.then(|| production(colors).into_any_element()));
         out.extend(item.tags.iter().map(|t| tag(t, colors).into_any_element()));
-        if item.blocked.is_none() {
-            let (hub, open) = (cx.entity(), item.clone());
-            let terminal = Button::new("terminal")
-                .subtle()
-                .tab_stop(false)
-                .accessibility_label(tr!("Open a terminal on %{name}", name = item.name))
-                .content(tr!("Terminal"))
-                .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.open(&open, &Entrance::default(), cx)));
-            let button = div().id("terminal-area").flex_none().on_click(|_, _, cx| cx.stop_propagation());
-            out.push(button.child(terminal).into_any_element());
-        }
+        let actions = div()
+            .id("actions")
+            .flex_none()
+            .flex()
+            .items_center()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .children(item.blocked.is_none().then(|| self.hub.terminal_icons(item, cx)))
+            .children(self.hub.part_icons(item, cx).into_iter().map(|icon| icon.tab_stop(false)));
+        out.push(actions.into_any_element());
         out
     }
 

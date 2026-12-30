@@ -129,6 +129,11 @@ pub fn enter(id: impl Into<SharedString>, page: impl IntoElement) -> impl IntoEl
     })
 }
 
+/// Something that fades in whenever `id` changes.
+pub fn appear(id: impl Into<SharedString>, content: Div) -> impl IntoElement {
+    content.with_animation(id.into(), Animation::new(OPEN).with_easing(ease_out), |content, t| content.opacity(t))
+}
+
 /// The side pane, while it opens, stays or closes.
 #[derive(Default)]
 pub struct Pane {

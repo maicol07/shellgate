@@ -9,7 +9,7 @@ use gpui_winui::{
 use shellgate_core::{Action, Item, Kind, refresh};
 
 use crate::{
-    hub::{Colors, Hub, now},
+    hub::{Colors, Hub, IconButton, icon_button, now},
     text,
 };
 
@@ -118,6 +118,24 @@ impl Hub {
         })
     }
 
+    /// The actions as icons, for where there is little room.
+    pub fn action_icons(&self, item: &Item, cx: &mut Context<Self>) -> Vec<IconButton> {
+        let actions = item.actions.iter().copied().filter(|a| !matches!(a, Action::Scale(_)));
+        let icon = actions.map(|action| {
+            let id = match action {
+                Action::Start => "start",
+                Action::Stop => "stop",
+                Action::Restart => "restart",
+                Action::Update | Action::Scale(_) => "update",
+            };
+            let item = item.clone();
+            icon_button(id, text::action_glyph(action), text::action(action))
+                .disabled(self.acting.is_some())
+                .on_click(cx.listener(move |hub, _, _, cx| hub.request(item.clone(), action, cx)))
+        });
+        icon.collect()
+    }
+
     pub fn action_buttons(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let busy = self.acting.is_some();
         let mut row = div().flex().flex_wrap().gap(px(8.0));
@@ -134,30 +152,32 @@ impl Hub {
                     .on_click(cx.listener(move |hub, _, _, cx| hub.request(item.clone(), action, cx))),
             );
         }
-        if let Some(present) = item.actions.iter().find_map(|a| if let Action::Scale(n) = a { Some(*n) } else { None })
-        {
-            let wanted = self.scale.unwrap_or(present);
-            let (hub, item) = (cx.entity(), item.clone());
-            let number = NumberBox::new(SharedString::from(format!("scale/{}", item.id)))
-                .header(tr!("Replicas"))
-                .value(f64::from(wanted))
-                .minimum(0.0)
-                .maximum(1000.0)
-                .on_value_changed(move |value, _, cx| {
-                    if !value.is_nan() {
-                        hub.update(cx, |hub, cx| {
-                            hub.scale = Some(value as u32);
-                            cx.notify();
-                        })
-                    }
-                });
-            let scale = Button::new("scale")
-                .content(tr!("Scale"))
-                .disabled(busy || wanted == present)
-                .on_click(cx.listener(move |hub, _, _, cx| hub.request(item.clone(), Action::Scale(wanted), cx)));
-            row = row.child(div().flex().items_end().gap(px(8.0)).child(number).child(scale));
-        }
-        row
+        row.children(self.scale_box(item, cx))
+    }
+
+    /// The number of tasks of a service, if it can change.
+    pub fn scale_box(&self, item: &Item, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let present = item.actions.iter().find_map(|a| if let Action::Scale(n) = a { Some(*n) } else { None })?;
+        let wanted = self.scale.unwrap_or(present);
+        let (hub, item) = (cx.entity(), item.clone());
+        let number = NumberBox::new(SharedString::from(format!("scale/{}", item.id)))
+            .header(tr!("Replicas"))
+            .value(f64::from(wanted))
+            .minimum(0.0)
+            .maximum(1000.0)
+            .on_value_changed(move |value, _, cx| {
+                if !value.is_nan() {
+                    hub.update(cx, |hub, cx| {
+                        hub.scale = Some(value as u32);
+                        cx.notify();
+                    })
+                }
+            });
+        let scale = Button::new("scale")
+            .content(tr!("Scale"))
+            .disabled(self.acting.is_some() || wanted == present)
+            .on_click(cx.listener(move |hub, _, _, cx| hub.request(item.clone(), Action::Scale(wanted), cx)));
+        Some(div().flex().items_end().gap(px(8.0)).child(number).child(scale))
     }
 
     fn request(&mut self, item: Item, action: Action, cx: &mut Context<Self>) {

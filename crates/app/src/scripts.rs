@@ -2,21 +2,25 @@
 
 use gpui::{App, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
 use gpui_winui::{
-    Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, MenuFlyout, MenuFlyoutItem,
-    ScrollViewer, ToggleSplitButton, icons::glyphs, paint::hsla,
+    Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, FlyoutPlacementMode, FontIcon,
+    MenuFlyout, MenuFlyoutItem, ScrollViewer, ToggleSplitButton, ToolTip, ToolTipExt, icons::glyphs, paint::hsla,
+    theme::Thickness,
 };
 use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
 
 use crate::{
-    hub::{Colors, Hub},
+    hub::{Colors, Hub, icon_button},
     tabs::labelled,
 };
 
 const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "sh"];
 
 impl Hub {
-    /// The menu has what only systems other than Windows understand.
-    pub fn terminal_button(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
+    /// The other ways to open a terminal, which only systems other than Windows understand.
+    fn terminal_menu(&self, item: &Item, cx: &mut Context<Self>) -> Option<MenuFlyout> {
+        if item.kind == Kind::Local {
+            return None;
+        }
         let root = (tr!("As root"), Entrance { sudo: true, shell: None });
         let shells = SHELLS.map(|s| (SharedString::from(s), Entrance { sudo: false, shell: Some(s.into()) }));
         let menu = std::iter::once(root).chain(shells).map(|(label, entrance)| {
@@ -25,27 +29,54 @@ impl Hub {
                 .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open(&item, &entrance, cx)))
                 .into()
         });
+        Some(MenuFlyout::new("open-menu").items(menu))
+    }
+
+    /// A split button as light as the other icons of a line. The keyboard has the line itself.
+    pub fn terminal_icons(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
+        let chosen = item.clone();
+        let open = icon_button("terminal", glyphs::COMMAND_PROMPT, tr!("Open terminal"))
+            .tab_stop(false)
+            .on_click(cx.listener(move |hub, _, _, cx| hub.open(&chosen, &Entrance::default(), cx)));
+        let more = self.terminal_menu(item, cx).map(|menu| {
+            menu.placement(FlyoutPlacementMode::BottomEdgeAlignedRight).target(|handle, _, _| {
+                let handle = handle.clone();
+                let label = tr!("Other ways to open a terminal");
+                Button::new("terminal-more")
+                    .subtle()
+                    .tab_stop(false)
+                    .padding(Thickness::new(4.0, 5.0, 4.0, 6.0))
+                    .accessibility_label(label.clone())
+                    .content(FontIcon::new(glyphs::CHEVRON_DOWN).font_size(10.0).into_any_element())
+                    .on_click(move |_, window, cx| handle.show(window, cx))
+                    .tool_tip("terminal-more-tip", ToolTip::new(label))
+            })
+        });
+        div().flex().items_center().child(open).children(more)
+    }
+
+    pub fn terminal_button(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
         let (hub, chosen) = (cx.entity(), item.clone());
         let open = move |cx: &mut App| hub.update(cx, |hub, cx| hub.open(&chosen, &Entrance::default(), cx));
         let label = tr!("Open terminal");
         let content = labelled(glyphs::COMMAND_PROMPT, label.clone());
         let blocked = item.blocked.is_some();
-        if item.kind == Kind::Local {
+        let Some(menu) = self.terminal_menu(item, cx) else {
             let button = Button::new("open").accent().disabled(blocked).accessibility_label(label).content(content);
             return div().flex().child(button.on_click(move |_, _, cx| open(cx)));
-        }
+        };
         // Always checked: the library has no accent style for a `SplitButton`.
         let button = ToggleSplitButton::new("open")
             .checked(true)
             .disabled(blocked)
             .accessibility_label(label)
             .content(content)
-            .flyout(MenuFlyout::new("open-menu").items(menu))
+            .flyout(menu)
             .on_click(move |_, cx| open(cx));
         div().flex().child(button)
     }
 
-    pub fn scripts_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub fn scripts_button(&self, item: &Item, cx: &mut Context<Self>) -> Option<DropDownButton> {
         let route = self.catalog.as_ref()?.route(&item.id).ok()?;
         // Scripts for another kind of shell cannot run there.
         let scripts: Vec<_> = self.scripts.iter().filter(|s| s.command(&route).is_ok()).collect();

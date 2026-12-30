@@ -1,6 +1,7 @@
 //! Interface text for values that come from the core.
 
 use gpui::SharedString;
+use gpui_winui::icons::{Glyph, glyphs};
 use shellgate_core::{
     Action, AskError, BridgeError, Difference, EditError, Failure, FilesError, IconError, Kind, LiveError, Reason,
     RepoError, ResolveError, SyncError, TeamError, TunnelError,
@@ -85,6 +86,16 @@ pub fn action(action: Action) -> SharedString {
         Action::Restart => tr!("Restart"),
         Action::Update => tr!("Update image"),
         Action::Scale(_) => tr!("Scale"),
+    }
+}
+
+pub fn action_glyph(action: Action) -> Glyph {
+    match action {
+        Action::Start => glyphs::POWER_BUTTON,
+        Action::Stop => glyphs::STOP,
+        Action::Restart => glyphs::REFRESH,
+        Action::Update => glyphs::CLOUD_DOWNLOAD,
+        Action::Scale(_) => glyphs::MULTI_SELECT,
     }
 }
 

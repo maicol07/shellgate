@@ -8,7 +8,7 @@ use std::{
 
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Point, Render,
-    SharedString, Styled, WeakEntity, Window, div, prelude::*, px, relative, size,
+    SharedString, Styled, Task, WeakEntity, Window, div, prelude::*, px, relative, size,
 };
 use gpui_winui::{
     AutoSuggestBox, Button, Expander, FontIcon, HorizontalAlignment, InfoBar, InfoBarSeverity, KeyboardAccelerator,
@@ -37,7 +37,7 @@ use crate::{
     ports::Ports,
     project::ProjectView,
     settings::NewVault,
-    tabs::Tab,
+    tabs::{Part, Tab},
     team::Teams,
     text,
 };
@@ -121,6 +121,8 @@ pub struct Hub {
     /// The sections of the details that are not as they start.
     folded: HashSet<&'static str>,
     pub selected: Option<String>,
+    /// The button that has just copied something, until its timer ends.
+    pub copied: Option<(&'static str, Task<()>)>,
     /// The menu of the categories.
     pub pane_open: bool,
     pub pane: Pane,
@@ -174,6 +176,7 @@ impl Hub {
             at_home: None,
             folded: HashSet::new(),
             selected: None,
+            copied: None,
             pane_open: true,
             pane: Pane::default(),
             wheel: Wheel::default(),
@@ -339,6 +342,7 @@ impl Hub {
         self.pane.keep();
         if self.selected != id {
             (self.selected, self.form, self.diagnosis, self.scale) = (id, None, None, None);
+            self.copied = None;
             self.load_project(cx);
             self.load_ports();
         }
@@ -613,7 +617,13 @@ impl Hub {
             .p(px(4.0))
             .child(picture(&self.icons, &item, 28.0, colors))
             .child(two_lines(item.name.clone(), format!("{} · {}", item.group, used(&item)), colors));
-        div().flex_1().min_w(px(0.0)).child(
+        let chosen = item.clone();
+        let open_tab = cx.listener(move |hub, event: &ClickEvent, _, cx| {
+            if event.is_middle_click() {
+                hub.open_tab(&chosen, Part::Overview, cx);
+            }
+        });
+        div().id(("recent-card", index)).on_aux_click(open_tab).flex_1().min_w(px(0.0)).child(
             Button::new(("recent", index))
                 .stretch(true)
                 .accessibility_label(tr!("Open %{name}", name = item.name))
@@ -779,6 +789,11 @@ pub fn icon_button(id: &'static str, glyph: Glyph, label: SharedString) -> IconB
 }
 
 impl IconButton {
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.button = self.button.tab_stop(tab_stop);
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.button = self.button.disabled(disabled);
         self
