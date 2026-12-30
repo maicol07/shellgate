@@ -40,7 +40,7 @@ struct Cli {
 enum Action {
     /// List connections
     Ls {
-        /// Show only connections whose name, group or tags contain this text
+        /// Show only connections whose name, group, tags, public IP or site contain this text
         filter: Option<String>,
         #[arg(long)]
         json: bool,
@@ -1095,7 +1095,8 @@ fn answer_ssh(request: &str, prompt: &str) -> Result<ExitCode, Box<dyn Error>> {
 }
 
 fn matches(item: &Item, filter: &str) -> bool {
-    [&item.name, &item.group].into_iter().chain(&item.tags).any(|t| t.to_lowercase().contains(filter))
+    let texts = [&item.name, &item.group].into_iter().chain(&item.tags).chain(&item.public_ip).chain(&item.site);
+    texts.into_iter().any(|t| t.to_lowercase().contains(filter))
 }
 
 fn print_table(items: &[Item]) {
@@ -1104,6 +1105,6 @@ fn print_table(items: &[Item]) {
     for i in items {
         let mark = if i.blocked.is_some() { "-" } else { " " };
         let state = i.state.as_ref().map(|s| format!("  [{}]", s.text)).unwrap_or_default();
-        println!("{}", visible(&format!("{mark} {:name$}  {:group$}  {}{state}", i.name, i.group, i.detail)));
+        println!("{}", visible(&format!("{mark} {:name$}  {:group$}  {}{state}", i.name, i.group, i.summary())));
     }
 }
