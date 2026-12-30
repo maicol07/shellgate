@@ -584,7 +584,14 @@ fn tunnel(catalog: &Catalog, id: &str, port: u16, local: Option<u16>, browse: bo
     let mut tunnel = Tunnel::open(catalog, id, port, local)?;
     println!("localhost:{}", tunnel.local);
     if browse {
-        std::process::Command::new("explorer.exe").arg(page(port, tunnel.local)).spawn()?;
+        let address = match catalog.service_on(id, port) {
+            Some(service) => service.page(tunnel.local),
+            None => Some(page(port, tunnel.local)),
+        };
+        match address {
+            Some(address) => drop(std::process::Command::new("explorer.exe").arg(address).spawn()?),
+            None => println!("only XPipe opens this service, with a command"),
+        }
     }
     if tunnel.is_direct() {
         println!("this PC reaches it without a tunnel");
@@ -651,7 +658,11 @@ fn environment(workspace: &Workspace, catalog: &Catalog, item: &Item) -> Result<
         match Tunnel::open(catalog, &item.id, port.number, None) {
             Ok(tunnel) => {
                 println!("port {} on localhost:{}", port.number, tunnel.local);
-                if let Some(page) = web_page(port.number, tunnel.local) {
+                let address = match catalog.service_on(&item.id, port.number) {
+                    Some(service) => service.page(tunnel.local),
+                    None => web_page(port.number, tunnel.local),
+                };
+                if let Some(page) = address {
                     std::process::Command::new("explorer.exe").arg(page).spawn()?;
                 }
                 tunnels.push(tunnel);

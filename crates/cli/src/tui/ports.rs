@@ -152,7 +152,7 @@ impl App {
     fn open_port(&mut self, item: &Item, port: u16, browsing: bool) {
         let open = self.ports.of(&item.id).into_iter().find(|(p, _)| *p == port);
         if let Some((_, local)) = open.filter(|_| browsing) {
-            self.browse_port(port, local);
+            self.browse_port(&item.id, port, local);
         }
         let Some(catalog) = self.catalog.clone() else { return };
         let key = (item.id.clone(), port);
@@ -166,7 +166,7 @@ impl App {
             match result {
                 Ok(tunnel) => {
                     if browsing {
-                        app.browse_port(port, tunnel.local);
+                        app.browse_port(&key.0, port, tunnel.local);
                     }
                     app.say(format!("Port {port} of {name} is on localhost:{}", tunnel.local));
                     app.ports.open.push(Open { id: key.0, name, port, tunnel });
@@ -176,8 +176,14 @@ impl App {
         });
     }
 
-    /// Opens the site on a port, if there is one: databases and other services have none.
-    fn browse_port(&mut self, port: u16, local: u16) {
+    /// Opens the site on a port, as its service says or if one answers: databases and others have none.
+    fn browse_port(&mut self, id: &str, port: u16, local: u16) {
+        if let Some(service) = self.catalog.as_ref().and_then(|c| c.service_on(id, port)) {
+            return match service.page(local) {
+                Some(page) => self.browse(&page),
+                None => self.say(format!("Only XPipe opens “{}”, with a command", service.name)),
+            };
+        }
         self.work(
             "Looking for a site",
             move || web_page(port, local),
@@ -210,11 +216,12 @@ impl App {
         self.menu("Open ports", |app| {
             let row = |open: &Open| {
                 let (id, port, local) = (open.id.clone(), open.port, open.tunnel.local);
+                let browsed = id.clone();
                 let detail = format!("localhost:{local}  Enter closes it");
                 let mut row =
                     Row::new(format!("{}, port {port}", open.name), detail, move |app| app.close_port(&id, port));
                 row.more = vec![
-                    Command::new(&["b"], "Browser", move |app| app.browse_port(port, local)),
+                    Command::new(&["b"], "Browser", move |app| app.browse_port(&browsed, port, local)),
                     Command::new(&["y"], "Copy address", move |app| app.copy(&format!("localhost:{local}"))),
                 ];
                 row.marked("●", GOOD).stays()

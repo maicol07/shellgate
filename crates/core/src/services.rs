@@ -105,6 +105,12 @@ impl Catalog {
         out
     }
 
+    /// The service that says how to open a port, if there is one.
+    pub fn service_on(&self, host: &str, port: u16) -> Option<ServiceDraft> {
+        let mut services = self.services(host).into_iter().map(|s| s.draft);
+        services.find(|s| s.port == port && s.protocol != Protocol::None)
+    }
+
     /// Whether a service can be added to a connection. Not in the vault of a
     /// team, which has only what [`Catalog::publication`] allows.
     pub fn takes_services(&self, host: &str) -> bool {
@@ -188,6 +194,8 @@ mod tests {
             (3000, true, site("https://localhost:80/d/1?a=b")),
         ];
         assert_eq!(shown, expected);
+        let said = |port| load().service_on("web", port).map(|s| s.name);
+        assert_eq!((said(9), said(10), said(3000)), (Some("run".into()), None, Some("Grafana".into())));
         assert_eq!(services[2].draft, draft);
         assert_eq!(load().ports("web").len(), 3);
 
