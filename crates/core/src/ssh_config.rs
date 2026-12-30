@@ -24,21 +24,28 @@ pub struct Host {
 }
 
 impl Host {
-    /// Whether `prompt`, written by `ssh`, asks for a secret of this host.
+    /// What to give to `prompt`, written by `ssh`; `None` if it is not about this host. The inner
+    /// `None` is a password of this host that nobody may give, not even another host of the same name.
     ///
     /// `ssh` puts the user and the host in front of what the server sends, so
     /// a server cannot ask for the password of another one.
-    pub fn answer(&self, prompt: &str) -> Option<&Password> {
+    pub fn answer(&self, prompt: &str) -> Option<Option<&Password>> {
         let prompt = prompt.trim();
         if let Some(file) = &self.identity_file
             && prompt == format!("Enter passphrase for key '{file}':")
         {
-            return self.passphrase.as_ref();
+            // Only the local `ssh` reads it.
+            return self.passphrase.as_ref().map(Some);
         }
         let prompt = prompt.to_lowercase();
-        let login = format!("{}@{}", self.user.as_ref()?, self.host).to_lowercase();
-        let interactive = prompt.strip_prefix(&format!("({login}) ")).is_some_and(|rest| rest.ends_with("password:"));
-        (interactive || prompt == format!("{login}'s password:")).then_some(self.password.as_ref()).flatten()
+        let login = match prompt.strip_prefix('(') {
+            Some(rest) => rest.split_once(") ").filter(|(_, rest)| rest.ends_with("password:"))?.0,
+            None => prompt.strip_suffix("'s password:")?,
+        };
+        let (user, host) = login.rsplit_once('@')?;
+        // Without a user `ssh` chooses it: it could be anyone.
+        let is_user = self.user.as_ref().is_none_or(|u| u.to_lowercase() == user);
+        (is_user && self.host.to_lowercase() == host).then_some(self.password.as_ref())
     }
 
     /// The keys that the user accepted for this system under another name, as lines for this one.
@@ -243,7 +250,7 @@ mod tests {
             known_as: Vec::new(),
         };
         for prompt in ["me@a.example's password: ", "(me@a.example) Password: "] {
-            assert!(host.answer(prompt) == password.as_ref() && password.is_some(), "{prompt}");
+            assert!(host.answer(prompt) == Some(password.as_ref()) && password.is_some(), "{prompt}");
         }
         for prompt in [
             "me@b.example's password: ",

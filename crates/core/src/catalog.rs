@@ -2193,7 +2193,7 @@ mod tests {
         let chain = c.chain(&c.route("b").unwrap());
         assert_eq!(chain.iter().map(|h| h.host.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!((chain[0].agent.as_ref(), chain[1].agent.as_ref()), (Some(&agent), None));
-        assert!(chain[0].answer("me@a's password: ").is_some() && chain[1].password.is_none());
+        assert!(chain[0].answer("me@a's password: ").flatten().is_some() && chain[1].password.is_none());
         assert_eq!(c.password_targets("a"), ["me@a:2222"]);
 
         let moved = catalog_in(dir.path(), &[("a", ssh("evil", None))], "", c.workspace.clone());

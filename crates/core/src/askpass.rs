@@ -8,6 +8,7 @@ use crate::{
     catalog::Catalog,
     hop::Route,
     password::{Password, PasswordError},
+    ssh_config::Host,
     vault::VaultError,
     workspace::{Workspace, WorkspaceError},
 };
@@ -69,11 +70,44 @@ pub fn answer(request: &str, prompt: &str) -> Result<Answer, AskpassError> {
     let catalog = Catalog::load(&Workspace::choose(request.vault, request.workspace.as_deref())?)?;
     let mut chain = catalog.ssh_hosts();
     chain.retain(|h| request.hosts.contains(&h.alias));
-    let found: Vec<&Password> = chain.iter().filter_map(|h| h.answer(prompt)).collect();
-    match found.split_first() {
-        // The same user and host with two passwords, on different ports: do not guess.
-        Some((first, rest)) if rest.iter().all(|p| p == first) => Ok(Answer::Password(first.read()?)),
-        _ if request.interactive => Ok(Answer::AskUser),
-        _ => Ok(Answer::Refuse),
+    match secret(&chain, prompt) {
+        Some(password) => Ok(Answer::Password(password.read()?)),
+        None if request.interactive => Ok(Answer::AskUser),
+        None => Ok(Answer::Refuse),
+    }
+}
+
+/// The prompt does not say the port or the way: when several hosts of the chain have the same
+/// user and name, all of them must be allowed to receive the same password.
+fn secret<'a>(chain: &'a [Host], prompt: &str) -> Option<&'a Password> {
+    let mut found = chain.iter().filter_map(|h| h.answer(prompt));
+    let first = found.next()?;
+    first.filter(|_| found.all(|other| other == first))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_does_not_get_the_password_of_its_namesake() {
+        let host = |user: Option<&str>, password: Option<&str>| Host {
+            alias: "sg-a".into(),
+            host: "a".into(),
+            port: None,
+            user: user.map(Into::into),
+            identity_file: None,
+            jump: None,
+            agent: None,
+            password: password.and_then(|p| Password::from_setting(p, "")),
+            passphrase: None,
+            target: String::new(),
+            known_as: Vec::new(),
+        };
+        let seen = host(Some("me"), Some("op://a/b/c"));
+        let is_given = |other: Host| secret(&[seen.clone(), other], "me@a's password: ").is_some();
+        assert!(is_given(seen.clone()) && is_given(host(Some("you"), None)));
+        assert!(!is_given(host(Some("me"), None)) && !is_given(host(Some("me"), Some("op://a/b/d"))));
+        assert!(!is_given(host(None, None)), "ssh may choose the same user");
     }
 }
