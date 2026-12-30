@@ -481,6 +481,17 @@ pub fn card(
     control: impl IntoElement,
     colors: Colors,
 ) -> AnyElement {
+    card_with(FontIcon::new(icon).font_size(20.0), title, detail, control, colors)
+}
+
+/// A [`card`] whose icon can be an image.
+pub fn card_with(
+    icon: impl IntoElement,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    control: impl IntoElement,
+    colors: Colors,
+) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -490,7 +501,7 @@ pub fn card(
         .border_1()
         .border_color(colors.stroke)
         .bg(colors.card)
-        .child(FontIcon::new(icon).font_size(20.0))
+        .child(icon)
         .child(row(title, detail, control, colors).flex_1().min_w(px(0.0)))
         .into_any_element()
 }

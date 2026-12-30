@@ -9,11 +9,13 @@ use gpui_winui::{
     Button, ComboBox, ContentDialog, ContentDialogButton, ContentDialogResult, ScrollViewer, TextBox, icons::glyphs,
     paint::hsla,
 };
-use shellgate_core::{Item, Mapped, Named, Publication, create_team};
+use shellgate_core::{
+    Item, KEYRING, Mapped, Named, Publication, SharedPassword, SharedState, create_team, forget_password, visible,
+};
 
 use crate::{
     hub::{Colors, Hub, IconButton, icon_button, two_lines},
-    settings::{expander, row},
+    settings::expander,
     text,
 };
 
@@ -21,6 +23,8 @@ use crate::{
 pub struct Teams {
     sharing: Option<Sharing>,
     choosing: Option<Choosing>,
+    /// The password that waits for the user to read what it is and who receives it.
+    approving: Option<(Named, SharedPassword)>,
     name: String,
     remote: String,
     creating: bool,
@@ -129,7 +133,7 @@ impl Hub {
         Some(self.choose_button("missing-identity".into(), identity, cx).accent())
     }
 
-    fn choose_button(&self, id: SharedString, identity: Named, cx: &mut Context<Self>) -> Button {
+    pub fn choose_button(&self, id: SharedString, identity: Named, cx: &mut Context<Self>) -> Button {
         Button::new(id)
             .content(tr!("Choose the identity"))
             .accessibility_label(tr!("Choose %{name}", name = identity.name))
@@ -141,7 +145,11 @@ impl Hub {
                     Some(Mapped::Identity(id)) => {
                         choosing.chosen = choosing.known.iter().position(|n| n.id == *id).map_or(0, |i| i + 1);
                     }
-                    None => {}
+                    // The one with the same name is probably it, but the user has to say so.
+                    None => {
+                        let is_same = |n: &Named| identity.name.starts_with(&format!("{} (", n.name));
+                        choosing.chosen = choosing.known.iter().position(is_same).map_or(0, |i| i + 1);
+                    }
                 }
                 hub.teams.choosing = Some(choosing);
                 cx.notify();
@@ -210,27 +218,86 @@ impl Hub {
             })
     }
 
-    pub fn team_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut identities = Vec::new();
-        if let Some(catalog) = &self.catalog {
-            for (identity, mapped) in catalog.team_identities() {
-                let detail = match mapped {
-                    None => tr!("To choose: its connections cannot be opened yet"),
-                    Some(Mapped::User(user)) => tr!("The user %{name}", name = user),
-                    Some(Mapped::Identity(id)) => catalog.name(id).into(),
-                };
-                let (name, id) = (identity.name.clone(), format!("identity/{}", identity.id).into());
-                identities.push(row(name, detail, self.choose_button(id, identity, cx), colors));
+    /// `None` until the user has said what the identity is: before, no system can receive the password.
+    pub fn shared_password_button(
+        &self,
+        identity: &Named,
+        shared: SharedPassword,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        let is_waiting = matches!(shared.state, SharedState::New | SharedState::NewSystems);
+        if shared.targets.is_empty() && shared.state != SharedState::Approved {
+            return None;
+        }
+        let approving = (identity.clone(), shared);
+        let button = Button::new(SharedString::from(format!("password/{}", identity.id)))
+            .content(tr!("Shared password"))
+            .accessibility_label(tr!("Shared password of %{name}", name = identity.name))
+            .on_click(cx.listener(move |hub, _, _, cx| {
+                hub.teams.approving = Some(approving.clone());
+                cx.notify();
+            }));
+        Some(if is_waiting { button.accent() } else { button })
+    }
+
+    pub fn shared_password_dialog(&self, colors: Colors, cx: &mut Context<Self>) -> ContentDialog {
+        let approving = self.teams.approving.as_ref();
+        let state = approving.map(|(_, shared)| shared.state);
+        let mut content = div().w_full().flex().flex_col().gap(px(12.0));
+        if let Some((_, shared)) = approving {
+            let secondary = |text: SharedString| div().text_color(colors.secondary).child(text);
+            let height = (24.0 * shared.targets.len() as f32).min(200.0);
+            let targets = div().flex().flex_col().children(shared.targets.iter().map(|t| div().child(visible(t))));
+            content = content
+                .child(secondary(tr!("Shellgate will read this from your 1Password:")))
+                .child(visible(&shared.reference))
+                .child(secondary(tr!("and will give it only to these systems:")))
+                .child(div().h(px(height)).child(ScrollViewer::new("password-targets").size_full().child(targets)))
+                .child(secondary(tr!("Someone in the team chose them: check that the item is the right one.")));
+            if state == Some(SharedState::Other) {
+                content = content.child(tr!("It takes the place of the password chosen on this PC."));
             }
         }
-        let mut cards = Vec::new();
-        if !identities.is_empty() {
-            let detail = tr!("What they are on this PC");
-            let title = tr!("Identities of the teams");
-            cards.push(expander("team-identities", glyphs::CONTACT, title, detail, identities, colors));
+        let hub = cx.entity();
+        let title = approving.map(|(identity, _)| tr!("Shared password of %{name}", name = identity.name));
+        let mut dialog = ContentDialog::new("shared-password")
+            .open(approving.is_some())
+            .title(title.unwrap_or_default())
+            .content(content.into_any_element())
+            .primary_button_text(tr!("Use it"))
+            .primary_button_enabled(state != Some(SharedState::Approved))
+            .close_button_text(tr!("Cancel"))
+            .default_button(ContentDialogButton::Close);
+        if matches!(state, Some(SharedState::Approved | SharedState::NewSystems)) {
+            dialog = dialog.secondary_button_text(tr!("Stop using it"));
         }
-        cards.push(self.new_team(colors, cx));
-        cards
+        dialog.on_result(move |result, _, cx| {
+            hub.update(cx, |hub, cx| {
+                if let Some((identity, shared)) = hub.teams.approving.take() {
+                    match result {
+                        ContentDialogResult::Primary => hub.approve_password(&identity.id, &shared, cx),
+                        ContentDialogResult::Secondary => {
+                            hub.configure(|s| s.active_mut().forget_password(&identity.id), cx);
+                        }
+                        _ => {}
+                    }
+                }
+                cx.notify();
+            })
+        })
+    }
+
+    fn approve_password(&mut self, identity: &str, shared: &SharedPassword, cx: &mut Context<Self>) {
+        let was_here = self.settings.active().passwords.get(identity).is_some_and(|p| p == KEYRING);
+        self.configure(|s| s.active_mut().approve(identity, shared), cx);
+        // Nothing uses the old one any more.
+        if was_here && let Err(error) = forget_password(identity) {
+            self.error = Some(error.to_string().into());
+        }
+    }
+
+    pub fn team_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![self.new_team(colors, cx)]
     }
 
     fn new_team(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {

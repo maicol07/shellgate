@@ -11,14 +11,16 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    catalog::{Catalog, Named, ResolveError, now, rfc3339},
+    catalog::{Catalog, Named, ResolveError, now, refers_to, rfc3339},
     crypto::is_encrypted,
     edit::{self, Draft, EditError, LoginDraft, SshDraft},
     json,
+    password::is_reference,
     paths::{self, PathsError},
     repo::{self, Repository},
     store::{Identity, Login, Store},
     tunnel,
+    vault::Vault,
 };
 
 const MARKER: &str = "shellgate/team.json";
@@ -46,6 +48,26 @@ pub enum TeamError {
     Edit(#[from] EditError),
 }
 
+/// The password that a team shares for one of its identities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedPassword {
+    pub reference: String,
+    /// The systems that would receive it, as `user@host:port`. None until the user has said
+    /// what the identity is.
+    pub targets: Vec<String>,
+    pub state: SharedState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedState {
+    New,
+    Approved,
+    /// Approved, but not for all the systems that there are now.
+    NewSystems,
+    /// The user has chosen another password on this PC, or approved an older reference.
+    Other,
+}
+
 /// What makes a vault the one of a team.
 #[derive(Debug, Clone)]
 pub struct Team {
@@ -53,6 +75,9 @@ pub struct Team {
     pub name: String,
     /// The names of the identities that its connections ask for, by id.
     pub identities: BTreeMap<String, String>,
+    /// Where 1Password has the password that the team shares, by identity. Used only after
+    /// the user has approved it: whoever writes here could name any item of theirs.
+    pub references: BTreeMap<String, String>,
 }
 
 /// What an identity of a team is on this PC.
@@ -94,16 +119,21 @@ impl Team {
             return Ok(None);
         }
         let Marker { id, name } = Marker::of(dir).filter(|m| m.is_known(dir)).ok_or(TeamError::Marker)?;
-        let mut team = Self { id, name, identities: BTreeMap::new() };
+        let mut team = Self { id, name, identities: BTreeMap::new(), references: BTreeMap::new() };
         let identities = std::fs::read(dir.join(IDENTITIES)).ok();
         let identities: BTreeMap<String, Value> =
             identities.and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
-        let identities = identities.into_iter().filter_map(|(id, value)| {
-            let name = value.get("name")?.as_str().filter(|n| is_line(n))?.to_string();
+        for (id, value) in identities {
+            let Some(name) = value.get("name").and_then(Value::as_str).filter(|n| is_line(n)) else { continue };
             // The settings of this PC go by id: another team cannot use the same one.
-            (id == team.identity_id(&name)).then_some((id, name))
-        });
-        team.identities = identities.collect();
+            if id != team.identity_id(name) {
+                continue;
+            }
+            if let Some(reference) = value.get("reference").and_then(Value::as_str).filter(|r| is_reference(r)) {
+                team.references.insert(id.clone(), reference.into());
+            }
+            team.identities.insert(id, name.into());
+        }
         Ok(Some(team))
     }
 
@@ -120,6 +150,22 @@ impl Team {
     fn id_of(&self, original: &str) -> String {
         Uuid::new_v5(&self.id, original.as_bytes()).to_string()
     }
+}
+
+/// `reference` is `None` to leave it as it is.
+fn write_identity(dir: &Path, id: &str, name: &str, reference: Option<Option<&str>>) -> Result<(), EditError> {
+    if reference.flatten().is_some_and(|r| !is_reference(r) || secret_in(r).is_some()) {
+        return Err(EditError::Invalid("reference"));
+    }
+    edit::update_extra(dir, IDENTITIES, |file| {
+        let identity = file.entry(id).or_insert_with(|| json!({"name": name}));
+        if let (Some(reference), Some(identity)) = (reference, identity.as_object_mut()) {
+            match reference {
+                Some(reference) => drop(identity.insert("reference".into(), json!(reference))),
+                None => drop(identity.remove("reference")),
+            }
+        }
+    })
 }
 
 fn is_line(text: &str) -> bool {
@@ -198,7 +244,13 @@ pub fn problem_in(dir: &Path, file: &str, content: Option<&[u8]>) -> Option<&'st
         return None;
     }
     // In the text of the file some characters may be written in another way.
-    serde_json::from_str(text).map_or(Some("a file that cannot be read"), |value| personal_in(&value))
+    let Ok(value) = serde_json::from_str::<Value>(text) else { return Some("a file that cannot be read") };
+    // In its place there could be a password.
+    let is_good = |identity: &Value| identity.get("reference").is_none_or(|r| r.as_str().is_some_and(is_reference));
+    if file == IDENTITIES && !value.as_object().is_some_and(|all| all.values().all(is_good)) {
+        return Some("a reference to 1Password that is not valid");
+    }
+    personal_in(&value)
 }
 
 fn personal_in(value: &Value) -> Option<&'static str> {
@@ -306,6 +358,71 @@ impl Catalog {
     pub fn teams(&self) -> Vec<Named> {
         let teams = self.vaults().filter(|v| v.writable).filter_map(|v| v.team.as_ref());
         teams.map(|t| Named { id: t.id.to_string(), name: t.name.clone() }).collect()
+    }
+
+    /// Adds an identity that the connections of a team can ask for: its name, and where
+    /// 1Password has its password. With the same name it is the same identity, whoever adds it.
+    pub fn add_team_identity(&self, team: &str, name: &str, reference: Option<&str>) -> Result<String, EditError> {
+        if !is_line(name) || secret_in(name).is_some() {
+            return Err(EditError::Invalid("name"));
+        }
+        let mut teams = self.vaults().filter(|v| v.writable).filter_map(|v| Some((v, v.team.as_ref()?)));
+        let (vault, team) = teams.find(|(_, t)| t.id.to_string() == team).ok_or(EditError::ReadOnly)?;
+        let id = team.identity_id(name);
+        write_identity(&vault.dir, &id, name, reference.map(Some))?;
+        Ok(id)
+    }
+
+    /// The team, the name and the reference to 1Password of one of its identities, if it can be changed.
+    pub fn team_identity(&self, id: &str) -> Option<(Named, String, Option<String>)> {
+        let mut teams = self.vaults().filter(|v| v.writable).filter_map(|v| v.team.as_ref());
+        let team = teams.find(|t| t.identities.contains_key(id))?;
+        let named = Named { id: team.id.to_string(), name: team.name.clone() };
+        Some((named, team.identities[id].clone(), team.references.get(id).cloned()))
+    }
+
+    /// Changes where 1Password has the password of an identity of a team. Who approved the
+    /// old reference keeps using that one, until they approve the new one.
+    pub fn set_team_reference(&self, id: &str, reference: Option<&str>) -> Result<(), EditError> {
+        let owns = |v: &&Vault| v.writable && v.team.as_ref().is_some_and(|t| t.identities.contains_key(id));
+        let vault = self.vaults().find(owns).ok_or(EditError::ReadOnly)?;
+        let (_, name, _) = self.team_identity(id).ok_or(EditError::ReadOnly)?;
+        write_identity(&vault.dir, id, &name, Some(reference))
+    }
+
+    /// The password that a team shares for an identity, to show before it is approved.
+    pub fn shared_password(&self, id: &str) -> Option<SharedPassword> {
+        let reference = self.vaults().filter_map(|v| v.team.as_ref()).find_map(|t| t.references.get(id))?;
+        let targets = self.password_targets(id);
+        let settings = self.workspace();
+        let is_seen = |t: &String| settings.password_targets.get(id).is_some_and(|seen| seen.contains(t));
+        let state = match settings.passwords.get(id) {
+            None => SharedState::New,
+            Some(own) if own != reference => SharedState::Other,
+            Some(_) if targets.iter().all(is_seen) => SharedState::Approved,
+            Some(_) => SharedState::NewSystems,
+        };
+        Some(SharedPassword { reference: reference.clone(), targets, state })
+    }
+
+    /// The connections of a team that ask for one of its identities.
+    pub fn team_identity_users(&self, id: &str) -> Vec<String> {
+        let vault = self.vaults().find(|v| v.team.as_ref().is_some_and(|t| t.identities.contains_key(id)));
+        let users = vault.into_iter().flat_map(|v| v.entries.values()).filter(|e| refers_to(&e.raw, id));
+        let mut users: Vec<String> = users.map(|e| e.name.clone()).collect();
+        users.sort();
+        users
+    }
+
+    /// Deletes an identity of a team that no connection asks for.
+    pub fn delete_team_identity(&self, id: &str) -> Result<(), EditError> {
+        let owns = |v: &&Vault| v.writable && v.team.as_ref().is_some_and(|t| t.identities.contains_key(id));
+        let vault = self.vaults().find(owns).ok_or(EditError::ReadOnly)?;
+        let users = self.team_identity_users(id);
+        if !users.is_empty() {
+            return Err(EditError::InUse(users));
+        }
+        edit::update_extra(&vault.dir, IDENTITIES, |file| drop(file.remove(id)))
     }
 
     /// The name of the team that shares a connection.
@@ -618,6 +735,25 @@ mod tests {
         let own = host(&catalog);
         assert_eq!((own.user.as_deref(), own.identity_file.as_deref()), (Some("personal-user"), Some("C:/k/id")));
         assert!(own.password.is_none() && own.jump.is_some(), "a personal password is not for a team");
+
+        // Its identities are only names, and the same name is the same identity.
+        let used = catalog.team_identities()[0].0.id.clone();
+        assert!(matches!(catalog.delete_team_identity(&used), Err(EditError::InUse(users)) if !users.is_empty()));
+        assert_eq!(catalog.identity_list().iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["root"]);
+        assert!(matches!(catalog.delete_identity("root"), Err(EditError::InUse(users)) if users.len() == 2));
+        assert!(catalog.add_team_identity(&team, "ops\nx", None).is_err());
+        let added = catalog.add_team_identity(&team, "Operators", None).unwrap();
+        assert_eq!(catalog.add_team_identity(&team, "Operators", None).unwrap(), added);
+        let icon: crate::Png = vec![1, 2, 3].into();
+        catalog.set_icon(&added, Some(&icon)).unwrap();
+        assert!(a.join("shellgate/icons.json").exists(), "even before the next loading");
+        std::fs::remove_file(a.join("shellgate/icons.json")).unwrap();
+        assert!(problem(&a, IDENTITIES).is_none(), "it can be sent");
+        let with_new = open(&[&a, &mine], &workspace);
+        assert!(with_new.team_identities().iter().any(|(n, mapped)| n.id == added && mapped.is_none()));
+        with_new.delete_team_identity(&added).unwrap();
+        assert_eq!(open(&[&a, &mine], &workspace).team_identities().len(), catalog.team_identities().len());
+
         let all = open(&[&a, &mine], &Workspace { agents_see_all: true, ..workspace.clone() });
         let shown = |id: &str, choice: Option<bool>| {
             all.is_shown_to_agents(id, &choice.map(|on| (id.to_string(), on)).into_iter().collect())
@@ -642,8 +778,27 @@ mod tests {
         assert_eq!((host(&theirs).user.as_deref(), host(&theirs).port), (Some("alice"), Some(2222)));
         assert_eq!((theirs.sources().len(), theirs.repository(&web).is_some()), (1, true));
         other.password_targets.insert(identity.clone(), theirs.password_targets(&identity));
-        other.passwords.insert(identity, crate::KEYRING.into());
+        other.passwords.insert(identity.clone(), crate::KEYRING.into());
+        let root = identity;
         assert!(matches!(host(&open(&[&b], &other)).password, Some(Password::Keyring(_))));
+
+        // The password that the team shares waits for each member, for the systems they have seen.
+        let shared = |w: &Workspace| open(&[&b], w).shared_password(&root).unwrap();
+        assert!(theirs.set_team_reference(&root, Some("hunter2")).is_err());
+        theirs.set_team_reference(&root, Some("op://Team/web/password")).unwrap();
+        assert!(problem(&b, IDENTITIES).is_none(), "it can be sent");
+        assert_eq!(shared(&other).state, SharedState::Other, "the one of the user stays");
+        other.forget_password(&root);
+        assert_eq!((shared(&other).state, host(&open(&[&b], &other)).password.is_none()), (SharedState::New, true));
+        other.approve(&root, &shared(&other));
+        let is_used = |w: &Workspace, r: &str| host(&open(&[&b], w)).password == Some(Password::Reference(r.into()));
+        assert!(shared(&other).state == SharedState::Approved && is_used(&other, "op://Team/web/password"));
+        theirs.set_team_reference(&root, Some("op://Private/bank/password")).unwrap();
+        assert_eq!(shared(&other).state, SharedState::Other);
+        assert!(is_used(&other, "op://Team/web/password"), "a new reference is not used until it is approved");
+        write(&b, IDENTITIES, &json!({&root: {"name": "root", "reference": "hunter2"}}));
+        assert!(problem(&b, IDENTITIES).is_some() && open(&[&b], &other).shared_password(&root).is_none());
+        git(&b, &["checkout", "-q", "HEAD", "--", "."]);
 
         // They move the server elsewhere: the password does not follow, and publishing again puts it back.
         let mut draft = theirs.draft(&web).unwrap();

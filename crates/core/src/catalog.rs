@@ -1790,7 +1790,7 @@ fn is_plain_id(id: &str) -> bool {
     id.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
 }
 
-fn is_identity(entry: &Entry) -> bool {
+pub(crate) fn is_identity(entry: &Entry) -> bool {
     matches!(entry.store, Store::LocalIdentity(_) | Store::SyncedIdentity(_))
 }
 
@@ -1805,7 +1805,7 @@ fn reaches(from: &Vault, to: &Vault) -> bool {
     std::ptr::eq(from, to) || (from.own && to.own)
 }
 
-fn refers_to(value: &Value, id: &str) -> bool {
+pub(crate) fn refers_to(value: &Value, id: &str) -> bool {
     match value {
         Value::String(s) => s == id,
         Value::Array(a) => a.iter().any(|v| refers_to(v, id)),
@@ -1870,7 +1870,7 @@ mod tests {
         for (name, store) in stores {
             let mut store = store.clone();
             if let Some(secret) = store.pointer_mut("/identity/identityStore/sshIdentity") {
-                *secret = key.seal(secret);
+                *secret = key.seal(secret, &Value::Null).unwrap();
             }
             // The name doubles as the id, to keep references readable.
             write(

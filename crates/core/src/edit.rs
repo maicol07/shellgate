@@ -32,6 +32,8 @@ pub enum EditError {
     InsideItself,
     #[error("the vault has no other category for the connections of this one")]
     NoOtherCategory,
+    #[error("the vault has entries under another key: set the secrets of its identities in XPipe")]
+    OtherKey,
     #[error("other entries depend on it: {}", .0.join(", "))]
     InUse(Vec<String>),
     #[error("cannot change {file}: {source}")]

@@ -51,6 +51,7 @@ const KINDS: [Kind; 8] =
 const LIST: &str = "list";
 const SETTINGS: &str = "settings";
 const CLEANUP: &str = "cleanup";
+const IDENTITIES: &str = "identities";
 const RECENT: usize = 3;
 /// With more connections than these, a filter alone does not unfold them all.
 const FEW: usize = 60;
@@ -60,6 +61,7 @@ pub enum Page {
     List,
     /// One command on the marked connections.
     Many,
+    Identities,
     Cleanup,
     Settings,
 }
@@ -414,11 +416,13 @@ impl Hub {
             // The one of the library cannot be translated.
             .settings_visible(false)
             .footer_menu_items([
+                NavigationViewItem::new(IDENTITIES, tr!("Identities")).icon(glyphs::CONTACT),
                 NavigationViewItem::new(CLEANUP, tr!("Clean up vault")).icon(glyphs::BROOM),
                 NavigationViewItem::new(SETTINGS, tr!("Settings")).icon(glyphs::SETTINGS),
             ])
             .selected(Some(match self.page {
                 Page::Settings => SETTINGS.into(),
+                Page::Identities => IDENTITIES.into(),
                 Page::Cleanup => CLEANUP.into(),
                 Page::List | Page::Many => self.category.clone().unwrap_or(LIST.into()),
             }))
@@ -426,6 +430,7 @@ impl Hub {
                 select.update(cx, |hub, cx| {
                     hub.page = match event.selected_key.as_ref() {
                         SETTINGS => Page::Settings,
+                        IDENTITIES => Page::Identities,
                         CLEANUP => Page::Cleanup,
                         key => {
                             hub.category = (key != LIST).then(|| key.to_string());
@@ -730,6 +735,9 @@ impl Render for Hub {
         let (shown, page) = match (docked.or_else(|| self.tab_page(colors, window, cx)), self.page) {
             (Some(page), _) => ("tab".into(), page),
             (None, Page::Settings) => ("settings".into(), scroll("settings", self.settings_page(colors, cx))),
+            (None, Page::Identities) => {
+                ("identities".into(), scroll("identities-page", self.identities_page(colors, cx).into_any_element()))
+            }
             (None, Page::Cleanup) => {
                 ("cleanup".into(), scroll("cleanup", self.cleanup_page(colors, cx).into_any_element()))
             }

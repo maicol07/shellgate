@@ -263,7 +263,12 @@ mod tests {
         }
         let both = || {
             let vault = |dir: &Path| Vault::load(&Source { dir: dir.into(), writable: true, own: true }).unwrap();
-            let team = crate::team::Team { id: uuid::Uuid::nil(), name: "T".into(), identities: Default::default() };
+            let team = crate::team::Team {
+                id: uuid::Uuid::nil(),
+                name: "T".into(),
+                identities: Default::default(),
+                references: Default::default(),
+            };
             let team = Vault { team: Some(team), ..vault(shared.path()) };
             Catalog::of(Default::default(), vec![team, vault(dir)])
         };

@@ -3,7 +3,7 @@
 use std::{process::Command, time::Duration};
 
 use aes_gcm::{Aes128Gcm, KeyInit, Nonce, aead::Aead};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{crypto, process};
 
@@ -84,6 +84,23 @@ pub fn forget(identity: &str) -> Result<(), PasswordError> {
     }
 }
 
+/// Whether a reference to 1Password can be shared: `op://vault/item/[section/]field`, with only
+/// the characters that 1Password allows. A variable would not be what the user reads.
+pub fn is_reference(text: &str) -> bool {
+    let parts: Vec<&str> = text.strip_prefix("op://").unwrap_or_default().split('/').collect();
+    (3..=4).contains(&parts.len())
+        && parts.iter().all(|p| !p.trim().is_empty())
+        && text.len() <= 512
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || ":/-_. ?=".contains(c))
+}
+
+/// The strategy of XPipe for a password in the vault. It still has to be encrypted.
+pub fn in_vault(password: &str) -> Option<Value> {
+    let cipher = Aes128Gcm::new_from_slice(&XPIPE_KEY).expect("the key is 16 bytes");
+    let hidden = crypto::encode(&crypto::with_nonce(&cipher, password.as_bytes())?);
+    Some(json!({"type": "inPlace", "value": {"type": "internal", "encryptedValue": hidden}}))
+}
+
 fn reveal(hidden: &str) -> Option<String> {
     let bytes = crypto::decode(hidden)?;
     let (iv, data) = bytes.split_at_checked(crypto::IV_LEN)?;
@@ -94,7 +111,6 @@ fn reveal(hidden: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     #[ignore = "writes to the keyring of this PC, then cleans up"]
@@ -107,10 +123,31 @@ mod tests {
     }
 
     #[test]
+    fn knows_what_can_be_shared() {
+        for good in ["op://Team/Web server/password", "op://a/b/admin/one-time?attribute=otp"] {
+            assert!(is_reference(good), "{good}");
+        }
+        let bad = [
+            "hunter2",
+            "op://a/b",
+            "op://a//c",
+            "op://$HOME/b/c",
+            "op://a/b/c\n",
+            "op://a/b/\u{202e}c",
+            "op://a/b/c/d/e",
+        ];
+        for bad in bad {
+            assert!(!is_reference(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn reads_xpipe_strategies() {
         let hidden = "H6ev4ZzuTwMzJdIUKWsmUC6adA_15WweVDCSq0aliaS-";
         let in_place = json!({"type": "inPlace", "value": {"type": "internal", "encryptedValue": hidden}});
         assert_eq!(Password::from_strategy(&in_place).unwrap().read().unwrap(), "prova");
+        let written = in_vault("è\"1").unwrap();
+        assert_eq!(Password::from_strategy(&written).unwrap().read().unwrap(), "è\"1");
         let reference = json!({"type": "passwordManager", "key": "op://a/b/c"});
         assert!(Password::from_strategy(&reference).is_none(), "the vault must not choose 1Password items");
         assert!(Password::from_setting("op://a/b/c", "").is_some() && Password::from_setting("--help", "").is_none());

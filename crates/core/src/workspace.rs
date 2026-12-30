@@ -12,7 +12,7 @@ use crate::{
     paths::{self, PathsError},
     ssh_config,
     sync::remote_url,
-    team::{Mapped, Publication},
+    team::{Mapped, Publication, SharedPassword},
 };
 
 /// Name of the workspace that exists without any configuration.
@@ -194,6 +194,18 @@ impl Workspace {
         for (id, mapped) in &publication.mapped {
             self.identities.entry(id.clone()).or_insert_with(|| mapped.clone());
         }
+    }
+
+    /// Uses the password that a team shares, for the systems that the user has seen in `shared`.
+    pub fn approve(&mut self, identity: &str, shared: &SharedPassword) {
+        self.passwords.insert(identity.into(), shared.reference.clone());
+        self.password_targets.insert(identity.into(), shared.targets.clone());
+    }
+
+    /// Asks for the password of an identity again.
+    pub fn forget_password(&mut self, identity: &str) {
+        self.passwords.remove(identity);
+        self.password_targets.remove(identity);
     }
 
     /// The arguments that select this workspace in another `shellgate`.

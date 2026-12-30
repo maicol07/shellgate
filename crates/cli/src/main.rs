@@ -1032,8 +1032,7 @@ fn set_password(catalog: &Catalog, identity: &str, from: PasswordFrom) -> Result
     let workspace = workspace.ok_or("passwords need a workspace, not a vault given with --vault")?;
     let source = match from {
         PasswordFrom::Nowhere => {
-            workspace.passwords.remove(identity);
-            workspace.password_targets.remove(identity);
+            workspace.forget_password(identity);
             forget_password(identity)?;
             settings.save()?;
             return Ok(Vec::new());

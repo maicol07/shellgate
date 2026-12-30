@@ -168,6 +168,11 @@ pub fn edit_error(error: &EditError) -> SharedString {
     match error {
         EditError::ReadOnly => tr!("This entry is read-only."),
         EditError::Encrypted => tr!("This entry is encrypted and cannot be edited yet."),
+        EditError::Invalid("reference") => {
+            tr!(
+                "The reference to 1Password must be like op://vault/item/field, with only letters, digits, spaces and - _ ."
+            )
+        }
         EditError::Invalid(field) => {
             let field = match *field {
                 "name" => tr!("Name"),
@@ -176,6 +181,11 @@ pub fn edit_error(error: &EditError) -> SharedString {
                 "port" => tr!("Port"),
                 "path" => tr!("Path"),
                 "protocol" => tr!("Protocol"),
+                "password" => tr!("Password"),
+                "key" => tr!("Key name"),
+                "public key" => tr!("Public key"),
+                "key file" => tr!("Key file"),
+                "passphrase" => tr!("Passphrase"),
                 _ => tr!("User"),
             };
             tr!("%{field}: empty, or with characters that are not allowed.", field = field)
@@ -186,6 +196,9 @@ pub fn edit_error(error: &EditError) -> SharedString {
         EditError::DefaultCategory => tr!("The default category cannot be moved or deleted."),
         EditError::InsideItself => tr!("A category cannot go inside itself."),
         EditError::NoOtherCategory => tr!("The vault has no other category for the connections of this one."),
+        EditError::OtherKey => {
+            tr!("The vault has entries under another key: set the passwords of its identities in XPipe.")
+        }
         EditError::InUse(names) => tr!("Other entries use it: %{names}.", names = names.join(", ")),
         EditError::File { .. } | EditError::Malformed(_) | EditError::Paths(_) => error.to_string().into(),
     }

@@ -4,13 +4,16 @@ use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentEleme
 use gpui_winui::{Button, ComboBox, InfoBar, NumberBox, TextBox, TextWrapping};
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
-use crate::{category::CategoryForm, hub::Hub, icons::IconChoice, services::ServiceForm, text};
+use crate::{
+    category::CategoryForm, hub::Hub, icons::IconChoice, identities::IdentityForm, services::ServiceForm, text,
+};
 
 /// What the side pane is changing.
 pub enum Form {
     Connection(Box<ConnectionForm>),
     Category(CategoryForm),
     Service(ServiceForm),
+    Identity(Box<IdentityForm>),
 }
 
 /// One of the forms, for the controls that change it.
@@ -24,7 +27,7 @@ impl Part for ConnectionForm {
     }
 }
 
-fn change<F: Part>(hub: &Entity<Hub>, cx: &mut App, set: impl FnOnce(&mut F)) {
+pub fn change<F: Part>(hub: &Entity<Hub>, cx: &mut App, set: impl FnOnce(&mut F)) {
     hub.update(cx, |hub, cx| {
         if let Some(form) = hub.form.as_mut().and_then(F::of) {
             set(form);
@@ -103,6 +106,7 @@ impl Form {
             Self::Connection(form) => form.render(error, cx),
             Self::Category(form) => form.render(error, cx),
             Self::Service(form) => form.render(error, cx),
+            Self::Identity(form) => form.render(error, cx),
         }
     }
 
@@ -111,6 +115,7 @@ impl Form {
             Self::Connection(form) => &form.icon,
             Self::Category(form) => &form.icon,
             Self::Service(form) => &form.icon,
+            Self::Identity(form) => &form.icon,
         }
     }
 
@@ -119,6 +124,7 @@ impl Form {
             Self::Connection(form) => &mut form.icon,
             Self::Category(form) => &mut form.icon,
             Self::Service(form) => &mut form.icon,
+            Self::Identity(form) => &mut form.icon,
         }
     }
 
@@ -150,6 +156,7 @@ impl Form {
                     };
                     hub.change(work, text::edit_error, cx);
                 }
+                Some(Form::Identity(form)) => hub.change(form.save(), text::edit_error, cx),
                 None => {}
             }));
         let cancel = Button::new("cancel").content(tr!("Cancel")).on_click(cx.listener(|hub, _, _, cx| {

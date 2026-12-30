@@ -28,6 +28,9 @@ pub enum Removal {
         host: String,
         service: Named,
     },
+    Identity(Named),
+    /// The name that the connections of a team ask for.
+    TeamIdentity(Named),
 }
 
 impl Part for CategoryForm {
@@ -149,6 +152,13 @@ impl Hub {
                 service.name.clone(),
                 tr!("The service disappears from every device that uses the vault. The remote system does not change."),
             ),
+            Some(Removal::Identity(identity)) => {
+                (identity.name.clone(), tr!("The identity disappears from every device that uses the vault."))
+            }
+            Some(Removal::TeamIdentity(identity)) => (
+                identity.name.clone(),
+                tr!("The identity disappears for the whole team. The one that you chose stays."),
+            ),
             None => Default::default(),
         };
         let hub = cx.entity();
@@ -168,6 +178,13 @@ impl Hub {
                         }
                         Some(Removal::Service { host, service }) => {
                             hub.change(move |c| c.delete(&service.id).map(|()| Some(host)), text::edit_error, cx);
+                        }
+                        Some(Removal::Identity(identity)) => {
+                            hub.change(move |c| c.delete_identity(&identity.id).map(|()| None), text::edit_error, cx);
+                        }
+                        Some(Removal::TeamIdentity(identity)) => {
+                            let work = move |c: &Catalog| c.delete_team_identity(&identity.id).map(|()| None);
+                            hub.change(work, text::edit_error, cx);
                         }
                         None => {}
                     }

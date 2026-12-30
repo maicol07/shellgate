@@ -1,8 +1,11 @@
-//! Reads values encrypted by XPipe v24 and later.
+//! Reads and writes values encrypted by XPipe v24 and later.
 
 use std::path::Path;
 
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
+use aes_gcm::{
+    Aes256Gcm, KeyInit, Nonce,
+    aead::{Aead, Generate, array::typenum::U12},
+};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{
     Engine,
@@ -10,13 +13,15 @@ use base64::{
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &URL_SAFE,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 pub const IV_LEN: usize = 12;
+/// What XPipe calls the key in the vault, which everyone who reads the vault has.
+pub const VAULT_PRINCIPAL: &str = "be815152-05d2-4094-84d3-f0eea9200d5f";
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
@@ -76,6 +81,29 @@ impl VaultKey {
             .filter(|s| self.decrypt(&s.token).is_some_and(|t| t == s.principal.as_bytes()))
             .find_map(|s| serde_json::from_slice(&self.decrypt(&s.secret)?).ok())
     }
+
+    /// Encrypts `value` in place of `old`. XPipe takes the value with the highest iteration.
+    /// `None` without a key.
+    pub fn seal(&self, value: &Value, old: &Value) -> Option<Value> {
+        let cipher = self.0.as_ref()?;
+        let encrypt = |data: &[u8]| Some(encode(&with_nonce(cipher, data)?));
+        let iterations = old["secrets"].as_array().into_iter().flatten().filter_map(|s| s["iteration"].as_u64());
+        let iteration = iterations.max().unwrap_or(0) + 1;
+        Some(json!({"secrets": [{
+            "name": "vault", "principal": VAULT_PRINCIPAL, "iteration": iteration,
+            "secret": encrypt(value.to_string().as_bytes())?, "token": encrypt(VAULT_PRINCIPAL.as_bytes())?,
+        }]}))
+    }
+}
+
+/// Encrypts with a new random nonce, which goes before the data.
+pub fn with_nonce(cipher: &impl Aead<NonceSize = U12>, data: &[u8]) -> Option<Vec<u8>> {
+    let nonce = Nonce::generate();
+    Some([nonce.to_vec(), cipher.encrypt(&nonce, data).ok()?].concat())
+}
+
+pub fn encode(bytes: &[u8]) -> String {
+    BASE64.encode(bytes)
 }
 
 pub fn decode(text: &str) -> Option<Vec<u8>> {
@@ -89,23 +117,8 @@ pub fn is_encrypted(value: &Value) -> bool {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use serde_json::json;
 
     pub const KEY_FILE: &str = "0b9ce9c5-6fd1-4c4b-9e1c-0d6a4e3f1a11\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
-
-    impl VaultKey {
-        pub fn seal(&self, value: &Value) -> Value {
-            let encrypt = |data: &[u8]| {
-                let iv = [7u8; IV_LEN];
-                let mut out = iv.to_vec();
-                out.extend(self.0.as_ref().unwrap().encrypt(&Nonce::from(iv), data).unwrap());
-                BASE64.encode(out)
-            };
-            let principal = "be815152-05d2-4094-84d3-f0eea9200d5f";
-            json!({"secrets": [{"name": "vault", "principal": principal, "iteration": 1,
-                "secret": encrypt(value.to_string().as_bytes()), "token": encrypt(principal.as_bytes())}]})
-        }
-    }
 
     #[test]
     fn opens_its_own_values_only() {
@@ -116,8 +129,13 @@ pub mod tests {
         std::fs::write(&file, KEY_FILE.replace("0b9c", "ffff")).unwrap();
         let other = VaultKey::load(&file).unwrap();
         let value = json!({"type": "none"});
-        assert_eq!(key.open(key.seal(&value)), Some(value.clone()));
-        assert_eq!(key.open(other.seal(&value)), None);
+        let sealed = key.seal(&value, &Value::Null).unwrap();
+        let again = key.seal(&value, &sealed).unwrap();
+        assert_eq!((&sealed["secrets"][0]["iteration"], &again["secrets"][0]["iteration"]), (&json!(1), &json!(2)));
+        assert_ne!(sealed["secrets"][0]["token"], again["secrets"][0]["token"], "the nonce changes");
+        assert_eq!(key.open(sealed), Some(value.clone()));
+        assert_eq!(key.open(other.seal(&value, &Value::Null).unwrap()), None);
+        assert!(VaultKey::NONE.seal(&value, &Value::Null).is_none());
         assert_eq!(key.open(value.clone()), Some(value));
     }
 }

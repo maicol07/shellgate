@@ -18,6 +18,7 @@ mod files;
 mod form;
 mod hub;
 mod icons;
+mod identities;
 mod live;
 mod log;
 mod many;

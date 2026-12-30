@@ -188,6 +188,13 @@ Status on 28/12/2026: written.
 - An entry cannot use connections or identities of another vault. The local XPipe and the clone of its own repository are the exceptions.
 - Postponed: agent bridge to WSL (phase 5), editing of entirely encrypted entries, choosing the password from the app (now `shellgate password`). The Acrylic popup is not needed: search already filters the list.
 
+Added on 30/12/2026: a page of the app adds, changes and deletes the identities.
+- New ones are `syncedIdentity`: the local ones of XPipe never reach the repository. Secrets are encrypted as XPipe does and never read back.
+- For a team the page adds and deletes names. The id comes from the name, so there is no renaming. A team can share where 1Password has the password of an identity, never the password: each member approves the reference and the systems on their own PC. Who approved the old reference keeps it until they approve the new one, also if the team removes it: `shellgate password --clear` stops it.
+- Identities have icons, like the services; those of a team are shared with it.
+- Left out: copying private keys into the repository, groups of identities, identities for some roles only (all shown read-only or kept as they are), the TUI (there `shellgate password --op` does the same as the approval).
+- Not tried: a shared password with a real 1Password; the result in XPipe itself. Its code for the keys is closed since 24: the fields come from 23.9 and from a real vault.
+
 ### 3. AWS, Kubernetes, Compose and Swarm
 Compose and Swarm from the Docker CLI over SSH, EC2 with SSH and SSM, start and stop, clusters and pods, refresh in the background.
 

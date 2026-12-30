@@ -14,6 +14,7 @@ mod files;
 mod hop;
 mod icon;
 mod ide;
+mod identities;
 mod json;
 mod live;
 mod logo;
@@ -55,6 +56,7 @@ pub use files::{
 pub use hop::{Hop, Route};
 pub use icon::{IconError, Png, file_icon, repository_icon, site_icon};
 pub use ide::{Ide, ides};
+pub use identities::{IdentityDraft, IdentityInfo, KeyDraft, PasswordDraft};
 pub use live::{LiveError, cancel_refreshes, refresh};
 pub use logo::Logos;
 pub use many::{AskError, Reply, ask, ask_all};
@@ -70,7 +72,7 @@ pub use script::{Entrance, Script, visible};
 pub use services::{PortService, Protocol, ServiceDraft};
 pub use sso::is_signing_in;
 pub use sync::{Conflict, Outcome, Side, SyncError, clone, create_team, remote_url, sync};
-pub use team::{Mapped, Part, Publication, TeamError};
+pub use team::{Mapped, Part, Publication, SharedPassword, SharedState, TeamError};
 pub use terminal::{
     LAST_WINDOW, TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal,
 };

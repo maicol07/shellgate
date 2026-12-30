@@ -19,7 +19,8 @@ use crate::{
     edit::{self, EditError},
     process,
     repo::Repository,
-    vault::Vault,
+    team::Team,
+    vault::{Entry, Vault},
 };
 
 /// XPipe leaves this file as it is.
@@ -226,24 +227,30 @@ impl Catalog {
         chosen(id).or_else(|| chosen(&self.owner(id)?.id())).flatten()
     }
 
-    /// The icons chosen for the categories and the services, by id.
+    /// The icons chosen for the categories, the services and the identities, by id.
     pub fn other_icons(&self) -> Vec<(String, Png)> {
-        let services = self.entries().filter(|(_, e)| e.type_name.ends_with("Service")).map(|(id, _)| id);
-        let ids = self.vaults().flat_map(|v| v.categories.keys()).chain(services);
+        let is_other = |e: &Entry| e.type_name.ends_with("Service") || e.type_name.ends_with("Identity");
+        let entries = self.entries().filter(|(_, e)| is_other(e)).map(|(id, _)| id);
+        let shared = self.vaults().filter_map(|v| v.team.as_ref()).flat_map(|t| t.identities.keys());
+        let ids = self.vaults().flat_map(|v| v.categories.keys()).chain(entries).chain(shared);
         ids.filter_map(|id| Some((id.clone(), self.icon(id)?))).collect()
     }
 
-    /// The vault with the icon of a connection, a service or a category, even if it was made after the last loading.
+    /// The vault with the icon of a connection, a service, a category or an identity,
+    /// even if it was made after the last loading.
     ///
     /// The default category has the same id in every vault: the one that can be changed comes first.
     fn icon_vault(&self, id: &str) -> Option<&Vault> {
         let is_new = |v: &&Vault| {
             let has = |folder: &str| v.dir.join(folder).join(id).is_dir();
-            v.writable && !id.contains('/') && (has("stores") || v.team.is_none() && has("categories"))
+            let asks = || Team::of(&v.dir).ok().flatten().is_some_and(|t| t.identities.contains_key(id));
+            let is_there = has("stores") || if v.team.is_none() { has("categories") } else { asks() };
+            v.writable && !id.contains('/') && is_there
         };
         let has_category = |v: &&Vault| v.categories.contains_key(id);
         let category = || self.category_vault(id).or_else(|| self.vaults().find(has_category));
-        let known = || category().or_else(|| self.vaults().find(is_new));
+        let asks = |v: &&Vault| v.team.as_ref().is_some_and(|t| t.identities.contains_key(id));
+        let known = || category().or_else(|| self.vaults().find(asks)).or_else(|| self.vaults().find(is_new));
         if self.vault_of(id).is_some() { self.link_vault(id) } else { known().or_else(|| self.link_vault(id)) }
     }
 
