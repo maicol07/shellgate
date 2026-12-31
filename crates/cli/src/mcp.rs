@@ -75,7 +75,11 @@ struct At {
 struct Line {
     /// Name or id, from list_connections
     connection: String,
-    /// A line of sh, or of PowerShell on the user's Windows PC. It cannot ask questions and has two minutes
+    #[cfg_attr(
+        windows,
+        doc = "A line of sh, or of PowerShell on the user's Windows PC. It cannot ask questions and has two minutes"
+    )]
+    #[cfg_attr(not(windows), doc = "A line of sh. It cannot ask questions and has two minutes")]
     command: String,
 }
 

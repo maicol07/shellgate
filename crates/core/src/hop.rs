@@ -102,8 +102,19 @@ impl Route {
             .rev()
             .enumerate()
             .fold(command, |inner, (i, hop)| Some(hop.wrap(inner, tty, self.elevated && i == 0)))
-            .unwrap_or_else(|| strings(&["powershell.exe", "-NoLogo"]))
+            .unwrap_or_else(local_shell)
     }
+}
+
+#[cfg(windows)]
+fn local_shell() -> Vec<String> {
+    strings(&["powershell.exe", "-NoLogo"])
+}
+
+/// A login shell, as in every terminal of macOS.
+#[cfg(not(windows))]
+fn local_shell() -> Vec<String> {
+    vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()), "-l".into()]
 }
 
 impl Hop {

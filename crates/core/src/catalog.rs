@@ -27,7 +27,7 @@ use crate::{
 };
 
 pub(crate) const MAX_DEPTH: usize = 16;
-const LOCAL_SHELLS: [&str; 3] = ["powershell", "pwsh", "cmd"];
+const LOCAL_SHELLS: &[&str] = if cfg!(windows) { &["powershell", "pwsh", "cmd"] } else { &crate::script::UNIX };
 /// The category "Default" of every XPipe vault.
 pub(crate) const DEFAULT_CATEGORY: &str = "97458c07-75c0-4f9d-a06e-92d8cdf67c40";
 /// Prefix of the ids of hosts that exist only in `~/.ssh/config`.
@@ -879,12 +879,20 @@ impl Catalog {
                 let mut route = parent(host)?;
                 route.elevated |= elevated.unwrap_or(false);
                 if route.elevated && route.hops.is_empty() {
-                    return Err(ResolveError::UnsupportedOption("elevation on Windows"));
+                    return Err(ResolveError::UnsupportedOption(if cfg!(windows) {
+                        "elevation on Windows"
+                    } else {
+                        "elevation on this Mac"
+                    }));
                 }
                 if let Some(shell) = shell {
                     // On this PC the shell is a local program, and the vault may come from someone else.
                     if route.hops.is_empty() && !LOCAL_SHELLS.contains(&shell.as_str()) {
-                        return Err(ResolveError::UnsupportedOption("a local shell other than cmd and PowerShell"));
+                        return Err(ResolveError::UnsupportedOption(if cfg!(windows) {
+                            "a local shell other than cmd and PowerShell"
+                        } else {
+                            "a local shell of this kind"
+                        }));
                     }
                     route.shell = Some(vec![safe("shell", shell)?]);
                 }

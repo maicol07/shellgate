@@ -8,7 +8,7 @@ use crate::{
     ssh_config,
 };
 
-const UNIX: [&str; 6] = ["sh", "bash", "zsh", "fish", "dash", "ash"];
+pub(crate) const UNIX: [&str; 6] = ["sh", "bash", "zsh", "fish", "dash", "ash"];
 const POWERSHELL: [&str; 2] = ["powershell", "pwsh"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,14 +34,14 @@ impl Script {
 
     /// The command that runs the script at the end of `route`.
     pub fn command(&self, route: &Route) -> Result<Vec<String>, ResolveError> {
+        let on_windows = cfg!(windows) && route.hops.is_empty();
         let shell = self.shell.as_deref();
-        let (default, known): (&str, &[&str]) =
-            if route.hops.is_empty() { ("powershell", &POWERSHELL) } else { ("sh", &UNIX) };
+        let (default, known): (&str, &[&str]) = if on_windows { ("powershell", &POWERSHELL) } else { ("sh", &UNIX) };
         let shell = shell.unwrap_or(default);
         if !known.contains(&shell) {
             return Err(ResolveError::UnsupportedOption("a script for another kind of shell"));
         }
-        let option = if route.hops.is_empty() { "-Command" } else { "-c" };
+        let option = if on_windows { "-Command" } else { "-c" };
         Ok([shell, option, &self.text].map(String::from).to_vec())
     }
 }
@@ -133,8 +133,9 @@ mod tests {
         let near = Route::default();
         assert_eq!(script(None).command(&far).unwrap(), ["sh", "-c", "echo 'a b'\n"]);
         assert_eq!(script(Some("bash")).command(&far).unwrap()[0], "bash");
-        assert_eq!(script(Some("pwsh")).command(&near).unwrap()[..2], ["pwsh", "-Command"]);
-        assert!(script(Some("bash")).command(&near).is_err() && script(Some("cmd")).command(&far).is_err());
+        let (here, option, other) = if cfg!(windows) { ("pwsh", "-Command", "bash") } else { ("zsh", "-c", "pwsh") };
+        assert_eq!(script(Some(here)).command(&near).unwrap()[..2], [here, option]);
+        assert!(script(Some(other)).command(&near).is_err() && script(Some("cmd")).command(&far).is_err());
         let root = Entrance { sudo: true, shell: Some("fish".into()) };
         assert_eq!(root.apply(far).unwrap().shell_command(), ["ssh", "-t", "x", "--", "'sudo' 'fish'"]);
         assert!(root.apply(near).is_err());
