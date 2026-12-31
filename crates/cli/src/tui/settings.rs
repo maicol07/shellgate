@@ -13,6 +13,8 @@ use super::{
 };
 use crate::{PasswordFrom, agent_action, approve_password, set_password, shared_text};
 
+const STORE: &str = if cfg!(windows) { "keyring of Windows" } else { "Keychain" };
+
 /// How to add Shellgate to Claude Code.
 const MCP: &str = "claude mcp add --scope user shellgate -- shellgate mcp";
 
@@ -191,7 +193,7 @@ impl App {
         for identity in identities {
             let shown = match self.workspace.passwords.get(&identity.id).map(String::as_str) {
                 None => "asked every time".to_string(),
-                Some(KEYRING) => "in the keyring of Windows".into(),
+                Some(KEYRING) => format!("in the {STORE}"),
                 Some(reference) => reference.into(),
             };
             rows.push(Row::new(format!("Password of {}", identity.name), shown, move |app| {
@@ -342,7 +344,7 @@ impl App {
                 }
             };
             let secret = ask("Password in the keyring", || Field::secret("Password"), PasswordFrom::Keyring);
-            rows.push(Row::new("Keep it in the keyring of Windows…", "", secret));
+            rows.push(Row::new(format!("Keep it in the {STORE}…"), "", secret));
             let reference = || Field::text("Reference", "op://", "Such as op://Private/server/password");
             let reference = ask("Password in 1Password", reference, PasswordFrom::OnePassword);
             rows.push(Row::new("Read it from 1Password…", "", reference));
