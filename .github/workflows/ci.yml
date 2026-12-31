@@ -33,6 +33,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      # The tests commit to repositories of their own.
+      - run: git config --global user.name CI && git config --global user.email ci@example.com
       - run: cargo test --locked
 
   release:
