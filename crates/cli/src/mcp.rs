@@ -357,7 +357,8 @@ fn approve(approval: &Approval, cancelled: &dyn Fn() -> bool) -> Result<bool, Bo
     if cancelled() {
         return Ok(false);
     }
-    let app: PathBuf = std::env::current_exe()?.with_file_name("shellgate-app.exe");
+    let app: PathBuf =
+        std::env::current_exe()?.with_file_name(format!("shellgate-app{}", std::env::consts::EXE_SUFFIX));
     let mut window = Command::new(&app).arg("--approve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut input = window.stdin.take().expect("stdin is piped");
     serde_json::to_writer(&mut input, approval)?;

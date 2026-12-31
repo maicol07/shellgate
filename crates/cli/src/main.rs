@@ -23,6 +23,10 @@ use shellgate_core::{
     repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
+/// Opens a page with the browser of the user.
+const BROWSER: &str = if cfg!(windows) { "explorer.exe" } else { "/usr/bin/open" };
+const CONSOLE: &str = if cfg!(windows) { "CONOUT$" } else { "/dev/tty" };
+
 /// Opens shells on remote and nested systems. Without a command, it starts the interface for this terminal.
 #[derive(Parser)]
 #[command(version)]
@@ -652,7 +656,7 @@ fn tunnel(catalog: &Catalog, id: &str, port: u16, local: Option<u16>, browse: bo
             None => Some(page(port, tunnel.local)),
         };
         match address {
-            Some(address) => drop(std::process::Command::new("explorer.exe").arg(address).spawn()?),
+            Some(address) => drop(std::process::Command::new(BROWSER).arg(address).spawn()?),
             None => println!("only XPipe opens this service, with a command"),
         }
     }
@@ -726,7 +730,7 @@ fn environment(workspace: &Workspace, catalog: &Catalog, item: &Item) -> Result<
                     None => web_page(port.number, tunnel.local),
                 };
                 if let Some(page) = address {
-                    std::process::Command::new("explorer.exe").arg(page).spawn()?;
+                    std::process::Command::new(BROWSER).arg(page).spawn()?;
                 }
                 tunnels.push(tunnel);
             }
@@ -1218,7 +1222,7 @@ fn answer_ssh(request: &str, prompt: &str) -> Result<ExitCode, Box<dyn Error>> {
             rpassword::prompt_password(prompt)?
         }
         Answer::AskUser => {
-            write!(std::fs::OpenOptions::new().write(true).open("CONOUT$")?, "{prompt}")?;
+            write!(std::fs::OpenOptions::new().write(true).open(CONSOLE)?, "{prompt}")?;
             if std::env::var("SSH_ASKPASS_PROMPT").is_ok_and(|p| p == "none") {
                 // A security key waits for a touch; `ssh` stops this process after it.
                 loop {

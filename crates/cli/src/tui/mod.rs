@@ -61,6 +61,7 @@ const BUSY: Duration = Duration::from_millis(80);
 const IDLE: Duration = Duration::from_millis(250);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const NOTICE: Duration = Duration::from_secs(5);
+const CLIPBOARD: &str = if cfg!(windows) { "clip.exe" } else { "/usr/bin/pbcopy" };
 /// Each refresh may start a program that gives credentials, so it is not more frequent.
 const REFRESH: Duration = Duration::from_secs(300);
 /// A command that fails sooner has probably shown a message that nobody has read.
@@ -322,16 +323,17 @@ impl App {
 
     /// Opens a page of the browser.
     fn browse(&mut self, page: &str) {
-        if let Err(error) = Process::new("explorer.exe").arg(page).spawn() {
+        if let Err(error) = Process::new(crate::BROWSER).arg(page).spawn() {
             self.fail(error);
         }
     }
 
     fn copy(&mut self, text: &str) {
-        let copied = Process::new("clip.exe").stdin(Stdio::piped()).spawn().and_then(|mut clip| {
-            clip.stdin.take().expect("stdin is piped").write_all(text.as_bytes())?;
-            clip.wait()
-        });
+        let copied =
+            Process::new(CLIPBOARD).env("LC_CTYPE", "UTF-8").stdin(Stdio::piped()).spawn().and_then(|mut clip| {
+                clip.stdin.take().expect("stdin is piped").write_all(text.as_bytes())?;
+                clip.wait()
+            });
         match copied {
             Ok(_) => self.say(format!("Copied: {text}")),
             Err(error) => self.fail(error),

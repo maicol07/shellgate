@@ -1,4 +1,5 @@
 use std::{
+    env::consts::EXE_SUFFIX,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
 };
@@ -158,7 +159,8 @@ fn new_tab(opener: &Opener, workspace: &Workspace, item: &Item, arguments: &[&st
 /// The command line program, next to this one.
 pub fn cli() -> Result<PathBuf, TerminalError> {
     let error = |program: &str, source| TerminalError::Start { program: program.into(), source };
-    let cli = std::env::current_exe().map_err(|e| error("shellgate", e))?.with_file_name("shellgate.exe");
+    let cli =
+        std::env::current_exe().map_err(|e| error("shellgate", e))?.with_file_name(format!("shellgate{EXE_SUFFIX}"));
     if cli.is_file() { Ok(cli) } else { Err(error(&cli.to_string_lossy(), std::io::ErrorKind::NotFound.into())) }
 }
 

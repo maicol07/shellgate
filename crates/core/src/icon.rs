@@ -121,10 +121,11 @@ pub(crate) fn site(address: &str) -> Result<Url, IconError> {
     if matches!(url.scheme(), "http" | "https") && is_plain { Ok(url) } else { Err(IconError::Address) }
 }
 
-/// What an address contains, and where it was in the end. Windows comes with `curl`.
+/// What an address contains, and where it was in the end. Windows and macOS come with `curl`.
 fn get(url: &Url) -> Result<(Url, Vec<u8>), IconError> {
     let system = std::env::var_os("SystemRoot").map_or_else(PathBuf::new, |r| Path::new(&r).join("System32"));
-    let mut command = Command::new(system.join("curl.exe"));
+    let curl = if cfg!(windows) { system.join("curl.exe") } else { "/usr/bin/curl".into() };
+    let mut command = Command::new(curl);
     // `--disable` must be the first: it ignores the settings of the user, which may contain passwords.
     command.args(["--disable", "--silent", "--show-error", "--fail", "--location", "--globoff", "--compressed"]);
     command.args(["--proto", "=http,https", "--proto-redir", "=http,https", "--max-redirs", "5", "--max-time", "15"]);
