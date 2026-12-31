@@ -1,0 +1,2 @@
+# Windows runners check out CRLF by default: bridge.sh is embedded and runs in WSL.
+* text=auto eol=lf
