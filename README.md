@@ -148,3 +148,7 @@ installer/build.ps1              # the installer, with Inno Setup 6.3 or later
 Set `SHELLGATE_VAULT` to a folder to try a different vault. Read [AGENTS.md](AGENTS.md) before changing code: it has the rules on quoting, untrusted input and the vault format.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org). Every push to `main` updates a release pull request. Merging it publishes the release with its installer.
+
+## License
+
+[Apache 2.0](LICENSE)
