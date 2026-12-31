@@ -77,7 +77,14 @@ impl Process {
     fn start(catalog: &Catalog, route: &Route, argv: Vec<String>) -> Result<Self, TunnelError> {
         let mut command = terminal::background_argv(catalog, route, argv)?;
         process::hide(&mut command);
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        #[cfg(windows)]
+        command.stdin(Stdio::null());
+        // `child` keeps the other end of this pipe: see [`process::supervised`].
+        #[cfg(not(windows))]
+        let mut command = process::supervised(&command);
+        #[cfg(not(windows))]
+        command.stdin(Stdio::piped());
+        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         Ok(Self {
             stdout: process::collect(child.stdout.take().expect("stdout is piped")),
             stderr: process::collect(child.stderr.take().expect("stderr is piped")),

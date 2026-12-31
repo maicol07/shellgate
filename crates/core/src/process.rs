@@ -54,10 +54,12 @@ pub fn run_until(command: &mut Command, timeout: Duration, is_cancelled: impl Fn
     Ok(Output { status, stdout: finish(&stdout), stderr: String::from_utf8_lossy(&finish(&stderr)).into_owned() })
 }
 
-/// Starts the command without a console window.
+/// Starts the command without a console window or, outside Windows, in a group of its own for [`stop_tree`].
 pub fn hide(command: &mut Command) {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    #[cfg(not(windows))]
+    std::os::unix::process::CommandExt::process_group(command, 0);
 }
 
 pub type Reader = (JoinHandle<()>, Arc<Mutex<Vec<u8>>>);
@@ -96,13 +98,76 @@ pub fn stop_tree(id: u32) {
         .status();
 }
 
+/// The command must come from [`hide`]: its id is the one of its group too.
 #[cfg(not(windows))]
-pub fn stop_tree(_: u32) {}
+pub fn stop_tree(id: u32) {
+    let group = format!("-{id}");
+    let _ =
+        Command::new("/bin/kill").args(["-KILL", "--", &group]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+/// The same command, which ends with its children when this program does, even if it is killed: the kernel then closes
+/// the pipe that `sh` reads. The caller must leave the input piped and keep the child.
+#[cfg(not(windows))]
+pub fn supervised(command: &Command) -> Command {
+    const SUPERVISOR: &str = "exec 3<&0; \"$@\" </dev/null 3<&- & child=$!
+(read -r _ <&3; kill -KILL 0) >/dev/null 2>&1 & wait $child; kill -KILL 0";
+    let mut out = Command::new("/bin/sh");
+    out.args(["-c", SUPERVISOR, "shellgate"]).arg(command.get_program()).args(command.get_args());
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => out.env(name, value),
+            None => out.env_remove(name),
+        };
+    }
+    hide(&mut out);
+    out
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
+    fn is_running(mark: &str) -> bool {
+        Command::new("/usr/bin/pgrep").args(["-f", mark]).stdout(Stdio::null()).status().unwrap().success()
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn stops_a_stuck_tree() {
+        let start = Instant::now();
+        let mut stuck = Command::new("sh");
+        stuck.args(["-c", "echo before; sleep 31.4151 & sleep 31.4151; :"]);
+        let output = run(&mut stuck, Duration::from_millis(700)).unwrap();
+        assert!(output.status.is_none() && start.elapsed() < Duration::from_secs(5));
+        assert!(output.stdout.starts_with(b"before") && !is_running("sleep 31.4151"));
+        assert!(run(Command::new("sh").args(["-c", "exit 0"]), DRAIN).unwrap().success());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_supervised_command_ends_with_its_parent() {
+        let start = |line: &str| {
+            let mut command = supervised(Command::new("sh").args(["-c", line]).env("SG_TEST", "it's"));
+            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap()
+        };
+        let mut child = start("sleep 31.4152 & sleep 31.4152; :");
+        thread::sleep(Duration::from_millis(300));
+        assert!(is_running("sleep 31.4152") && child.try_wait().unwrap().is_none());
+        // What the kernel does when this program is killed.
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert!(!is_running("sleep 31.4152"));
+        // Its own end is noticed too, with all the output.
+        let mut child = start("echo \"$SG_TEST\"; exit 3");
+        let mut text = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut text).unwrap();
+        assert!(text == "it's\n" && !child.wait().unwrap().success());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn stops_a_stuck_tree() {
         let start = Instant::now();

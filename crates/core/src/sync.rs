@@ -105,6 +105,9 @@ impl Repo<'_> {
     fn run(&self, args: &[&str], timeout: Duration) -> Result<process::Output, SyncError> {
         let mut command = Command::new("git");
         command.arg("-C").arg(self.0).args(args).env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+        // Nobody can answer: without this `ssh` would stop at the terminal until the time limit.
+        #[cfg(not(windows))]
+        command.env("SSH_ASKPASS", "/usr/bin/false").env("SSH_ASKPASS_REQUIRE", "force");
         let output = process::run(&mut command, timeout).map_err(SyncError::Start)?;
         if output.status.is_none() {
             return Err(SyncError::Timeout { step: args[0].into() });
