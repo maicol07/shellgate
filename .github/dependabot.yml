@@ -19,3 +19,7 @@ updates:
       # Stays at the exact version required by gpui-winui.
       - dependency-name: 'gpui-pre*'
       - dependency-name: 'gpui-winui*'
+      # The versions of GPUI.
+      - dependency-name: windows
+      - dependency-name: windows-core
+      - dependency-name: raw-window-handle
