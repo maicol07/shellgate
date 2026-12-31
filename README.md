@@ -18,6 +18,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#first-steps">First steps</a> ·
+  <a href="#terminal-interface">Terminal interface</a> ·
   <a href="#command-line">Command line</a> ·
   <a href="#ai-agents">AI agents</a> ·
   <a href="#security">Security</a> ·
@@ -43,6 +44,12 @@ It runs the `ssh`, `docker`, `kubectl` and `aws` you already have. Your SSH conf
 | **Projects** | Link a connection to its git repository, clone it on Windows or in WSL, open it in VS Code or a JetBrains IDE. |
 | **Ports** | Tunnels to hosts, containers and pods. They listen only on `127.0.0.1` and close with the program. |
 | **Teams** | Share connections through a separate git repository that never holds a password. |
+
+![The files of this PC next to those of a server behind a bastion](assets/files.png)
+
+| Overview of a server | Live log of a container |
+|---|---|
+| ![CPU, memory and disk of a server, and the path to it](assets/overview.png) | ![The log of a container, line by line](assets/log.png) |
 
 ## Install
 
@@ -79,7 +86,15 @@ If a connection does not open, `shellgate check <name>` tests each step and tell
 
 Windows Terminal is the default, and the only one that Shellgate can dock in its window. In the settings you can choose WezTerm, Alacritty, Tabby, Warp, Wave, the Windows console or a command of your own. Wave appears only when you start Shellgate from inside it.
 
+## Terminal interface
+
+Run `shellgate` without a command. Type to search, press Enter to go to the list, then use the keys shown at the bottom. `?` lists them all.
+
+![Searching for a server, checking the path to it, then reading its metrics, a log and its files](assets/tui.svg)
+
 ## Command line
+
+![Running commands on servers behind a bastion, copying a file and filtering a log](assets/cli.svg)
 
 A connection is its name, a part of the name, or its id.
 
