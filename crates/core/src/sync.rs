@@ -108,6 +108,17 @@ impl Repo<'_> {
         // Nobody can answer: without this `ssh` would stop at the terminal until the time limit.
         #[cfg(not(windows))]
         command.env("SSH_ASKPASS", "/usr/bin/false").env("SSH_ASKPASS_REQUIRE", "force");
+        // The user may sign the commits with a key that asks for an approval.
+        #[cfg(test)]
+        command.envs([
+            ("GIT_CONFIG_COUNT", "3"),
+            ("GIT_CONFIG_KEY_0", "commit.gpgsign"),
+            ("GIT_CONFIG_VALUE_0", "false"),
+            ("GIT_CONFIG_KEY_1", "user.name"),
+            ("GIT_CONFIG_VALUE_1", "t"),
+            ("GIT_CONFIG_KEY_2", "user.email"),
+            ("GIT_CONFIG_VALUE_2", "t@example.com"),
+        ]);
         let output = process::run(&mut command, timeout).map_err(SyncError::Start)?;
         if output.status.is_none() {
             return Err(SyncError::Timeout { step: args[0].into() });
