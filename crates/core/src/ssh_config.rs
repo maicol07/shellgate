@@ -94,7 +94,14 @@ pub fn is_user(value: &str) -> bool {
     is_safe(value) && value.chars().all(|c| c.is_alphanumeric() || ".-_@+\\".contains(c))
 }
 
+/// The socket of an SSH agent on this Mac.
+#[cfg(not(windows))]
+pub fn is_pipe(value: &str) -> bool {
+    is_local_file(value) && !value.contains('\\')
+}
+
 /// The named pipe of an SSH agent on this PC.
+#[cfg(windows)]
 pub fn is_pipe(value: &str) -> bool {
     value
         .strip_prefix(r"\\.\pipe\")
@@ -103,8 +110,12 @@ pub fn is_pipe(value: &str) -> bool {
 
 /// A file on a local drive. A network path would send the Windows credentials
 /// to a server chosen by the vault, and `ssh` expands `%` and `${}`.
+/// macOS can mount a server when something is read under `/net` or `/Network`.
 pub fn is_local_file(value: &str) -> bool {
-    let path = value.strip_prefix("~/").or_else(|| {
+    let root = value.strip_prefix('/').filter(|p| {
+        cfg!(not(windows)) && !p.split('/').next().is_some_and(|top| ["net", "network"].contains(&&*top.to_lowercase()))
+    });
+    let path = value.strip_prefix("~/").or(root).or_else(|| {
         let (drive, rest) = value.split_once(':')?;
         (drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic()).then(|| rest.strip_prefix(['/', '\\']))?
     });
@@ -203,6 +214,10 @@ mod tests {
         {
             assert!(!is_local_file(bad), "{bad:?}");
         }
+        assert_eq!(is_local_file("/Users/me/.ssh/id"), cfg!(not(windows)));
+        for bad in ["/net/host/id", "/Network/x/id", "/a/../net/id"] {
+            assert!(!is_local_file(bad), "{bad:?}");
+        }
     }
 
     #[test]
@@ -259,7 +274,12 @@ mod tests {
         ] {
             assert!(host.answer(prompt).is_none(), "{prompt}");
         }
-        assert!(is_pipe(r"\\.\pipe\x") && !is_pipe(r"\\host\pipe\x") && !is_pipe(r"\\.\pipe\..\x"));
+        if cfg!(windows) {
+            assert!(is_pipe(r"\\.\pipe\x") && !is_pipe(r"\\host\pipe\x") && !is_pipe(r"\\.\pipe\..\x"));
+        } else {
+            assert!(is_pipe("/Users/me/Library/Group Containers/x/agent.sock") && !is_pipe("/a/../x"));
+            assert!(!is_pipe("x.sock") && !is_pipe("/a/%h") && !is_pipe("/a/${X}") && !is_pipe("SSH_AUTH_SOCK"));
+        }
     }
 
     #[test]

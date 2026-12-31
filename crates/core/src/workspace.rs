@@ -72,7 +72,7 @@ pub struct Workspace {
     pub vaults: Vec<PathBuf>,
     /// Also show the entries that the local XPipe does not synchronize.
     pub xpipe: bool,
-    /// Pipe of the SSH agent; `None` is the one `ssh` uses by itself.
+    /// Pipe of the SSH agent, or its socket on macOS; `None` is the one `ssh` uses by itself.
     pub agent: Option<String>,
     /// Agents of single identities, by id.
     pub agents: BTreeMap<String, String>,
@@ -252,7 +252,17 @@ pub fn xpipe_dir() -> Result<PathBuf, PathsError> {
     Ok(paths::home()?.join(".xpipe").join("storage"))
 }
 
+/// The SSH agents that are listening now, without the one that `ssh` uses by itself (`SSH_AUTH_SOCK`): macOS gives it
+/// another path at every start.
+#[cfg(not(windows))]
+pub fn running_agents() -> Vec<String> {
+    let one_password = "Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
+    let socket = paths::home().ok().map(|home| home.join(one_password)).filter(|socket| socket.exists());
+    socket.map(|socket| socket.to_string_lossy().into_owned()).into_iter().collect()
+}
+
 /// The SSH agents that are listening now, as pipes.
+#[cfg(windows)]
 pub fn running_agents() -> Vec<String> {
     let Ok(pipes) = std::fs::read_dir(Path::new(r"\\.\pipe\")) else { return Vec::new() };
     let mut found: Vec<String> = pipes

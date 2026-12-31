@@ -2188,7 +2188,7 @@ mod tests {
 
     #[test]
     fn local_settings_choose_agent_and_password() {
-        let agent = r"\\.\pipe\mine".to_string();
+        let agent = if cfg!(windows) { r"\\.\pipe\mine" } else { "/Users/me/agent.sock" }.to_string();
         let workspace = Workspace {
             agents: [("a".to_string(), agent.clone())].into(),
             passwords: [("a".to_string(), "op://v/i/password".to_string())].into(),
