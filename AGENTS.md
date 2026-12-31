@@ -8,11 +8,12 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 
 ## Rules
 
-- Never write in `~/.xpipe`: only the workspace's git clone is changed, under `%LOCALAPPDATA%\shellgate\vaults`.
+- Never write in `~/.xpipe`: only the workspace's git clone is changed, under `%LOCALAPPDATA%\shellgate\vaults`, or `~/Library/Application Support/shellgate/vaults` on macOS.
 - What XPipe has goes in its own fields; what only Shellgate has goes in `shellgate/*.json` of the vault, which XPipe leaves as it is, never as new fields in the files of XPipe.
 - Vault JSON is written only with `json::to_string`, starting from the file that was read: XPipe and Shellgate must produce the same bytes.
 - New versions of the format: try them with XPipe, then raise `NEWEST_WRITABLE` in `vault.rs`.
-- Processes that can hang (network, agents) go through `process::run`, with a time limit.
+- Folders (`paths.rs`): on macOS what must not be lost goes in `local_dir`, never in `cache_dir`, which the system may empty. The file for `ssh -F` stays in `Caches`: for a gateway `ssh` repeats its path without quotes, and "Application Support" has a space.
+- Processes that can hang (network, agents) go through `process::run`, with a time limit. Outside Windows each has a group of its own (`process::hide`), which `stop_tree` ends.
 - Every vault value is untrusted input: it goes through `ssh_config::is_safe`, or a stricter check, before it reaches a command or a configuration file.
 - A reference between entries goes through `Catalog::refer`, which prevents the use of those of another vault.
 - AWS, Kubernetes and Docker are queried only when the user asks, or has asked before: they may request an approval. A refresh that needs AWS goes through `sso::sign_in` first, so that profiles with the same SSO session open one page only. The automatic refresh (`Hub::refresh_old`) asks only the sources that have already answered once, and stops at the first error.
@@ -24,9 +25,9 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - Names that come from other systems become a destination only through `Files::place`, never through `join`.
 - A repository address goes through `Repository::parse`: only HTTP and SSH, never passwords. Other forms can run programs.
 - A vault script starts only after the user has seen its text, cleaned by `visible`; the approval is for that text (`Script::digest`), not for the entry.
-- A tunnel listens only on `127.0.0.1` and must not outlive the program.
+- A tunnel listens only on `127.0.0.1` and must not outlive the program, even if it is killed: a job on Windows, `process::supervised` on macOS.
 - An icon (connection, category, service or identity) is downloaded, or read from a file, only when the user picks it; the image goes in the vault, never an address to contact. The exception are the logos of the sites (`logo.rs`): off by default, looked for only after a refresh or a change of the setting, only for names that pass `is_public_name`, and kept on this PC. Those in the vault go through `icon::load`, which limits their size.
-- The OLE calls in `exchange.rs` are never made inside a GPUI `update`: Windows may call the window back.
+- The OLE calls in `exchange.rs`, on Windows only, are never made inside a GPUI `update`: Windows may call the window back.
 - Team vaults (`team.rs`): only what `Catalog::publication` allows gets in, and `team::problem` checks it again before every commit and push. A new field that can be shared goes in the preview too. A personal password is never used for a system of a team.
 - Categories (`categories.rs`) and services (`services.rs`) follow XPipe: a new category has `sync: true`, or XPipe would take it out of the repository; the default one is never moved or deleted; those of a team are not changed. The default identity of a category (`defaultIdentityStore`) is for the EC2 instances without their own, and the categories inside follow it; one for an AWS profile, which XPipe does not have, comes first (`shellgate/groups.json`). The user that the image tells comes before that of the identity. The `custom` protocol of a service is a command of the vault: it is never run, and only kept as it is.
 - Identities (`identities.rs`): what is written is a `syncedIdentity` in the category of XPipe for those; passwords go through `VaultKey::seal`, are never shown again, and are refused when the vault has entries under another key. One that is for some roles only, or whose kind is not known, is kept as it is. Private keys are never copied into a vault: only those that XPipe has put there can be chosen. Those of a team are names, with the id that comes from the name, and optionally a reference to 1Password (`password::is_reference`), never a password: nothing reads it until the user has approved that reference for the systems shown (`Workspace::approve`); a changed one, a new system or another gateway to it (`Host::target`) needs a new approval.
@@ -36,14 +37,14 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - TUI: it opens with the focus on the search, where letters are text; keys, buttons, bottom bar, help and menu come from the same `Command`; slow work goes through `App::work`; text from other systems goes through `visible`.
 - Shellgate's own folders are readable only by the user (`paths::protect`): OpenSSH refuses a configuration that others can change.
 - App: `Hub::selected` is what the details, the project and the ports are about; in a tab it is the system of the tab, or one inside it. An answer that comes late looks for its own tab (`Browser::pane_of`, `Hub::log_of`), not for the one shown.
-- Terminals (`opener.rs`) launch `shellgate --workspace <name> exec <id>`, never the real command. Those that do not keep the arguments as they are get a script, quoted only by `batch`. Only Windows Terminal can be docked. MobaXterm, SecureCRT and Xshell are left out: they need an SSH server on this PC.
+- Terminals (`opener.rs`) launch `shellgate --workspace <name> exec <id>`, never the real command. Those that do not keep the arguments as they are get a script, quoted only by `batch` on Windows and by `quote.rs` on macOS, where `open -a` runs it. Only Windows Terminal can be docked. MobaXterm, SecureCRT and Xshell are left out: they need an SSH server on this PC.
 - `gpui-pre` stays at the exact version required by `gpui-winui`.
-- Docked terminal (`dock.rs`): a Windows Terminal window named `shellgate-<pid>`, owned by ours and without borders. It covers what GPUI draws, so it has a tab of its own. Calls that wait for the other program (`attach`, `detach`) stay off the thread of the interface; before our window closes it is released, or Windows would close it too.
+- Docked terminal (`dock.rs`), on Windows only: a Windows Terminal window named `shellgate-<pid>`, owned by ours and without borders. It covers what GPUI draws, so it has a tab of its own. Calls that wait for the other program (`attach`, `detach`) stay off the thread of the interface; before our window closes it is released, or Windows would close it too.
 - `gpui-winui` comes from the branch `combined` of the fork `maicol07/gpui-winui`: version 0.1.0 with the branches `feat/navigation-view-item-offset`, `feat/title-bar-height`, `feat/submenu-transition` (upstream PRs #92, #93 and #95) and `feat/tool-tip-fade`. Never delete `combined`: the build needs it. Drop `[patch.crates-io]` when a release has all of them.
 
 ## Commands
 
-    cargo test
+    cargo test                     # on macOS, until phase 8b, add `-p shellgate-core -p shellgate` here and to clippy
     cargo test -- --ignored        # this PC's credential store, and the real vault in SHELLGATE_VAULT, read-only
     cargo clippy --all-targets
     cargo run -p shellgate -- ls
@@ -51,4 +52,4 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
     ./dev.ps1                      # the app with hot reload: Windows, and a corrected dx, dx-fixed, in the PATH
     installer/build.ps1            # installer in target/installer, with Inno Setup
 
-`shellgate-app` looks for `shellgate.exe` in its own folder: build the whole workspace. `SHELLGATE_VAULT` points to a different vault.
+`shellgate-app` looks for `shellgate.exe` (`shellgate` on macOS) in its own folder: build the whole workspace. `SHELLGATE_VAULT` points to a different vault.

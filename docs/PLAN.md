@@ -263,7 +263,7 @@ Code complete.
 Check: two accounts and two PCs. In the team repository, history included, there is no secret nor personal test data. A script changed by the other member does not start without approval.
 
 ### 8. macOS
-Not started. It is written and tried on a Mac: Keychain, terminals and windows cannot be checked from Windows. What follows comes from reading the code on 31/12/2026; nothing has been compiled for macOS yet.
+8a is written, but not closed: see its state. 8b and 8c are not started. It is written and tried on a Mac: Keychain, terminals and windows cannot be checked from Windows. What follows for 8b and 8c comes from reading the code on 31/12/2026.
 
 **8a. Core, CLI and TUI**
 - Compilation: `opener.rs` uses Windows calls without `cfg`; look for others with `cargo check -p shellgate-core -p shellgate`.
@@ -276,6 +276,26 @@ Not started. It is written and tried on a Mac: Keychain, terminals and windows c
 - SSH agent: the `SSH_AUTH_SOCK` socket, also for the 1Password agent. WSL and its bridge are not offered.
 
 Check: `cargo test` passes on the Mac; `shellgate ls` reads a test vault; a password survives a restart; a shell opens through a gateway; after `kill -9` of Shellgate no tunnel is left. A vault changed on the Mac gives the same bytes as on Windows.
+
+State on 31/12/2026:
+
+| Check | Result |
+|---|---|
+| `cargo test` | Passes for core and CLI. The whole workspace needs 8b |
+| `shellgate ls` | Reads a test vault |
+| Gateway | A command, a shell and a file copy through two local `sshd` |
+| Tunnels | After `kill -9` no `ssh` is left, gateway included |
+| Bytes | A change made on the Mac has the layout of XPipe, with LF only. The comparison with Windows is still to be done |
+| Keychain | A password written by a process is read by another, then deleted. The Mac was not restarted |
+| Terminal windows | Terminal.app and iTerm2 open a shell through a gateway. The first time iTerm2 did not run the script within 40 seconds, probably waiting for its own confirmation. Ghostty, WezTerm, Alacritty and Tabby were not on the Mac used |
+| Windows | Core and CLI pass clippy for `x86_64-pc-windows-msvc` from the Mac. The tests and the app are for the CI |
+
+Found on the way, and not in the list above:
+- `winresource`, the names of the executables, the local shell, the browser, the clipboard, `curl`, the editors, the console of `ssh` questions and the absolute paths of keys, Compose projects and MCP were only for Windows.
+- With a gateway `ssh` repeats the path of `-F` without quotes, so that file is in `Caches`: "Application Support" has a space.
+- The socket in `SSH_AUTH_SOCK` changes at every start of the Mac, so it is not a choice to save: it is what `ssh` uses with no choice. The one of 1Password is offered.
+- Warp is left out: no documented way to run a command in it. There is the custom command.
+- Names that Windows refuses, such as `a:b`, are refused on macOS too when they come from another system.
 
 **8b. App**
 - `windows` and `windows-core` become dependencies of Windows only. `gpui-winui` says that it is built and tested on macOS in its CI; check that this holds for the branch `combined`.
