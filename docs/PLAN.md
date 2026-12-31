@@ -19,7 +19,7 @@ Design: https://claude.ai/artifact/CHQtkDohe5yqptW2eQrwfc
 | Files over SSH | The same POSIX commands as for containers, in an `sh` session through `ssh`, `docker exec`, `wsl` | One way for hosts, containers, pods and `sudo`, where SFTP is missing. `russh-sftp` would need `tokio` and a second path | SFTP-only accounts and Windows SSH servers are left out |
 | Files in containers | POSIX commands and `tar` through `exec` | Containers usually have no SFTP | Distroless images are left out |
 | Docker, Kubernetes, AWS | The CLIs already installed, with JSON output | They reuse existing contexts, SSO and profiles | Dependency on the CLIs |
-| Terminal | Windows Terminal, docked in a tab of the window | Writing an emulator is a project of its own | It covers what is under it. New tabs of Windows Terminal stay out only if it is set to open a new window |
+| Terminal | Windows Terminal, docked in a tab of the window; the others of XPipe for Windows in their own window | Writing an emulator is a project of its own | It covers what is under it. New tabs of Windows Terminal stay out only if it is set to open a new window |
 | Data | The XPipe vault format (v24+) is the native format | Two-way synchronisation without a converter | We depend on someone else's format: see "Vault" |
 | Secrets | New ones: references to 1Password (`op://`) or the system credential store (`keyring`). Those already encrypted in the vault are read and kept | No new cryptographic scheme | Secrets in the credential store are not synchronised |
 | CLI, TUI, MCP | A single `shellgate` executable, without a daemon: it reads the same files as the app | Works with the app closed too | Files need a lock while they are written |

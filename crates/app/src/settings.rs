@@ -12,8 +12,8 @@ use gpui_winui::{
     theme::Thickness,
 };
 use shellgate_core::{
-    Language, Logos, Settings, Workspace, bridge_agent, clone, editors, remote_url, running_agents, unbridge_agent,
-    xpipe_dir,
+    Language, Logos, Settings, Terminal, Workspace, bridge_agent, clone, editors, remote_url, running_agents,
+    terminals, unbridge_agent, xpipe_dir,
 };
 
 use crate::{
@@ -216,14 +216,52 @@ impl Hub {
         let about = tr!(
             "In place of the usual icons, for this workspace. Refresh the state to find the sites of EC2 and Kubernetes. Google and DuckDuckGo learn the names of your systems."
         );
+        let known = terminals();
+        let hub = cx.entity();
+        let programs = ComboBox::new("terminal")
+            .width(260.0)
+            .accessibility_label(tr!("Terminal"))
+            .selected_index(known.iter().position(|t| *t == self.settings.terminal))
+            .items(known.iter().map(|t| match t {
+                Terminal::Console => tr!("Console of Windows"),
+                Terminal::Custom => tr!("Custom command"),
+                other => other.name().into(),
+            }))
+            .on_selection_changed(move |index, _, cx| {
+                let Some(terminal) = index.and_then(|i| known.get(i)).copied() else { return };
+                hub.update(cx, |hub, cx| hub.configure(|s| s.terminal = terminal, cx))
+            });
+        let program =
+            card(glyphs::COMMAND_PROMPT, tr!("Terminal"), tr!("Where the connections open"), programs, colors);
+        let custom = (self.settings.terminal == Terminal::Custom).then(|| {
+            let hub = cx.entity();
+            let line = TextBox::new("terminal-command")
+                .width(260.0)
+                .placeholder("myterminal -e $CMD")
+                .text(self.settings.terminal_command.clone())
+                .on_text_changed(move |text, _, cx| {
+                    let text = text.to_string();
+                    hub.update(cx, |hub, cx| {
+                        // At every letter: the connections stay as they are.
+                        hub.settings.terminal_command = text;
+                        if let Err(error) = hub.settings.save() {
+                            hub.error = Some(error.to_string().into());
+                        }
+                        cx.notify();
+                    })
+                });
+            let detail = tr!("$CMD is the script that opens the connection");
+            card(glyphs::EDIT, tr!("Command of the terminal"), detail, line, colors)
+        });
         let shared = self.shared_bar().map(IntoElement::into_any_element);
-        let terminal = card(glyphs::COMMAND_PROMPT, tr!("Terminal in this window"), docked, dock, colors);
+        let terminal = (self.settings.terminal == Terminal::WindowsTerminal)
+            .then(|| card(glyphs::COMMAND_PROMPT, tr!("Terminal in this window"), docked, dock, colors));
         let others = [
             card(glyphs::PICTURE, tr!("Logos of the sites"), about, logos, colors),
             card(glyphs::TIME_LANGUAGE, tr!("Language"), detail, languages, colors),
             card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica, colors),
         ];
-        std::iter::once(terminal).chain(shared).chain(others).collect()
+        std::iter::once(program).chain(custom).chain(terminal).chain(shared).chain(others).collect()
     }
 
     fn project_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {

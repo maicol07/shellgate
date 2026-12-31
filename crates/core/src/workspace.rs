@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     logo::Logos,
+    opener::Terminal,
     paths::{self, PathsError},
     ssh_config,
     sync::remote_url,
@@ -42,6 +43,9 @@ pub struct Settings {
     pub auto_refresh: bool,
     /// Whether the app keeps its terminals in its own window.
     pub dock_terminal: bool,
+    pub terminal: Terminal,
+    /// The command of [`Terminal::Custom`], with `$CMD` where the script to run goes.
+    pub terminal_command: String,
     pub language: Language,
     /// The name of one of [`crate::editors`]; `None` is the first.
     pub editor: Option<String>,
@@ -105,6 +109,8 @@ impl Default for Settings {
             auto_metrics: true,
             auto_refresh: true,
             dock_terminal: true,
+            terminal: Terminal::default(),
+            terminal_command: String::new(),
             language: Language::default(),
             editor: None,
             distribution: None,

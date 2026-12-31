@@ -46,7 +46,7 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Open a connection in a new Windows Terminal tab
+    /// Open a connection in a new tab or window of the terminal chosen in the settings
     Open {
         /// Name, part of the name, or id
         connection: String,
@@ -473,7 +473,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn Error>> {
             let entrance = entrance.into();
             let item = catalog.find(&connection)?;
             Entrance::apply(&entrance, catalog.route(&item.id)?)?;
-            open_in_terminal(LAST_WINDOW, &workspace, &item, &entrance)?;
+            open_in_terminal(&Settings::load()?.opener(LAST_WINDOW), &workspace, &item, &entrance)?;
         }
         Action::Exec { connection, entrance, command } => {
             let item = catalog.find(&connection)?;
@@ -708,7 +708,7 @@ fn each(catalog: &Catalog, names: &[String], yes: bool, line: &str) -> Result<Ex
 
 fn environment(workspace: &Workspace, catalog: &Catalog, item: &Item) -> Result<(), Box<dyn Error>> {
     catalog.route(&item.id)?;
-    open_in_terminal(LAST_WINDOW, workspace, item, &Entrance::default())?;
+    open_in_terminal(&Settings::load()?.opener(LAST_WINDOW), workspace, item, &Entrance::default())?;
     if catalog.repository(&item.id).is_some() {
         let project = project(catalog, &item.id)?;
         match project.find()? {

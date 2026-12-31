@@ -2,8 +2,8 @@
 
 use ratatui::{crossterm::event::KeyEvent, layout::Rect, style::Stylize};
 use shellgate_core::{
-    KEYRING, Mapped, Named, Settings, SharedPassword, SharedState, Workspace, bridge_agent, clone, create_team,
-    editors, remote_url, running_agents, unbridge_agent, visible, xpipe_dir,
+    KEYRING, Mapped, Named, Settings, SharedPassword, SharedState, Terminal, Workspace, bridge_agent, clone,
+    create_team, editors, remote_url, running_agents, terminals, unbridge_agent, visible, xpipe_dir,
 };
 
 use super::{
@@ -226,6 +226,19 @@ impl App {
                 known.iter().enumerate().map(row).collect()
             });
         }));
+        rows.push(Row::new("Terminal", self.settings.terminal.name(), |app| {
+            app.menu("Terminal for the connections", |app| {
+                let row = |terminal: Terminal| {
+                    let is_present = app.settings.terminal == terminal;
+                    let choose = move |app: &mut App| match terminal {
+                        Terminal::Custom => app.custom_terminal(),
+                        _ => app.configure(|s| s.terminal = terminal),
+                    };
+                    Row::new(terminal.name(), "", choose).chosen(is_present)
+                };
+                terminals().into_iter().map(row).collect()
+            });
+        }));
         let place = |system: &Option<String>| system.as_ref().map_or("Windows".into(), |d| format!("WSL: {d}"));
         rows.push(Row::new("New clones go in", place(&self.settings.distribution), move |app| {
             app.menu("New clones go in", move |app| {
@@ -240,6 +253,22 @@ impl App {
         }));
         rows.push(Row::new("Hosts for the other programs", "writes a file for ~/.ssh/config", App::export_hosts));
         rows
+    }
+
+    fn custom_terminal(&mut self) {
+        let hint = "$CMD is the script that opens the connection: myterminal -e $CMD";
+        let fields = vec![Field::text("Command", &self.settings.terminal_command, hint)];
+        self.form("Custom terminal", "Save", fields, |app, form| {
+            let command = form.fields[0].value().trim().to_string();
+            if command.is_empty() {
+                return app.end_form(form.id, Err("The command is needed.".into()));
+            }
+            app.end_form(form.id, Ok(()));
+            app.configure(|s| {
+                s.terminal = Terminal::Custom;
+                s.terminal_command = command;
+            });
+        });
     }
 
     fn show_agents(&mut self) {

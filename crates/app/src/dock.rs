@@ -16,7 +16,7 @@ use gpui::{
 };
 use gpui_winui::{InfoBar, InfoBarAction, InfoBarSeverity, icons::glyphs};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use shellgate_core::{LAST_WINDOW, TerminalError, Workspace, shared_window_settings};
+use shellgate_core::{LAST_WINDOW, Opener, Terminal, TerminalError, Workspace, shared_window_settings};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
@@ -227,18 +227,24 @@ impl Dock {
 }
 
 impl Hub {
-    /// Opens a tab of Windows Terminal, in the window of this program if the user wants it.
+    /// Only Windows Terminal can stay in the window of this program.
+    fn docks(&self) -> bool {
+        self.settings.dock_terminal && self.settings.terminal == Terminal::WindowsTerminal
+    }
+
+    /// Opens a tab of the chosen terminal, in the window of this program if the user wants it.
     pub fn in_terminal(
         &mut self,
-        open: impl FnOnce(&str, &Workspace) -> Result<(), TerminalError>,
+        open: impl FnOnce(&Opener, &Workspace) -> Result<(), TerminalError>,
         cx: &mut Context<Self>,
     ) -> Option<SharedString> {
         let catalog = self.catalog.clone()?;
-        if !self.settings.dock_terminal {
-            return open(LAST_WINDOW, catalog.workspace()).err().map(|e| e.to_string().into());
+        if !self.docks() {
+            return open(&self.settings.opener(LAST_WINDOW), catalog.workspace()).err().map(|e| e.to_string().into());
         }
+        let opener = self.settings.opener(&format!("shellgate-{}", std::process::id()));
         let before = terminals();
-        if let Err(error) = open(&format!("shellgate-{}", std::process::id()), catalog.workspace()) {
+        if let Err(error) = open(&opener, catalog.workspace()) {
             return Some(error.to_string().into());
         }
         match self.dock.window {
@@ -341,7 +347,7 @@ impl Hub {
 
     /// Warns that terminals opened elsewhere may end up in the window of this program.
     pub fn shared_bar(&self) -> Option<InfoBar> {
-        let file = self.dock.shared.clone().filter(|_| self.settings.dock_terminal)?;
+        let file = self.dock.shared.clone().filter(|_| self.docks())?;
         let open = InfoBarAction::button(tr!("Open its settings file"), move |_, _| {
             let _ = std::process::Command::new("explorer.exe").arg(&file).spawn();
         });
