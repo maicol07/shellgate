@@ -1,0 +1,150 @@
+<p align="center">
+  <img src="assets/icon.svg" alt="" width="96">
+</p>
+
+<h1 align="center">Shellgate</h1>
+
+<p align="center">
+  Open a shell, or the files, of any system you can reach.<br>
+  Even a container on a server behind a bastion.
+</p>
+
+<p align="center">
+  <a href="https://github.com/maicol07/shellgate/actions/workflows/ci.yml"><img src="https://github.com/maicol07/shellgate/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/maicol07/shellgate/releases"><img src="https://img.shields.io/github/v/release/maicol07/shellgate?color=0e8a57" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows-11-0e8a57" alt="Windows 11">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#first-steps">First steps</a> ·
+  <a href="#command-line">Command line</a> ·
+  <a href="#ai-agents">AI agents</a> ·
+  <a href="#security">Security</a> ·
+  <a href="#development">Development</a>
+</p>
+
+![The list of connections in Shellgate, grouped by category](assets/screenshot.png)
+
+Shellgate is a Windows 11 app, a command line and a terminal interface that share the same connections. It reads and writes [XPipe](https://xpipe.io) vaults (version 24 or later), so you can use both programs on the same git repository.
+
+It runs the `ssh`, `docker`, `kubectl` and `aws` you already have. Your SSH configuration, agents, contexts and SSO sessions keep working as they are.
+
+> [!NOTE]
+> Shellgate is young. Most features have been tried in a lab, not on every real setup. [The plan](docs/PLAN.md) says what was tried and what was not. It is an independent project, not affiliated with XPipe.
+
+## What it does
+
+| | |
+|---|---|
+| **Shells** | SSH with any number of bastions, WSL, Docker, Compose, Swarm, Kubernetes, EC2 over SSH or Systems Manager. They open in Windows Terminal, docked in the window if you like. |
+| **Files** | Two panes between any two systems, S3 included. Drag and drop with File Explorer, edit in your local editor, use `sudo`. |
+| **Operations** | Live logs, start, stop, restart, scale. CPU, memory and disk of hosts, containers and pods. |
+| **Projects** | Link a connection to its git repository, clone it on Windows or in WSL, open it in VS Code or a JetBrains IDE. |
+| **Ports** | Tunnels to hosts, containers and pods. They listen only on `127.0.0.1` and close with the program. |
+| **Teams** | Share connections through a separate git repository that never holds a password. |
+
+## Install
+
+Download `shellgate-<version>-setup.exe` from the [releases](https://github.com/maicol07/shellgate/releases). It installs for your user only, without administrator rights, and can add `shellgate` to the `PATH`.
+
+The installer is not signed, so SmartScreen shows a warning the first time.
+
+You need Windows 11 and Windows Terminal. The other programs matter only for what you use:
+
+| To reach | You need |
+|---|---|
+| SSH servers | `ssh`, included in Windows |
+| Containers on this PC | `docker` |
+| Pods | `kubectl` |
+| EC2 and S3 | `aws`, plus `session-manager-plugin` for Systems Manager |
+| Passwords in 1Password | `op` |
+
+To build it yourself, see [Development](#development).
+
+## First steps
+
+1. Add the git repository of your XPipe vault. Shellgate works on its own clone and never writes in `~/.xpipe`.
+
+   ```sh
+   shellgate workspace add personal git@github.com:you/vault.git
+   ```
+
+2. Open Shellgate from the Start menu, or run `shellgate` alone for the terminal interface.
+3. Search for a connection and press Enter.
+
+If a connection does not open, `shellgate check <name>` tests each step and tells you which one fails.
+
+## Command line
+
+A connection is its name, a part of the name, or its id.
+
+```sh
+shellgate ls                                   # list the connections
+shellgate open web-01                          # open a tab of Windows Terminal
+shellgate exec web-01 -- uptime                # run a command here
+shellgate each web-01 web-02 -- df -h          # run it on several systems at once
+shellgate cp web-01:/etc/nginx/nginx.conf .    # copy between any two systems
+shellgate logs api --filter error              # follow a log
+shellgate tunnel db-primary 5432               # reach a remote port from this PC
+shellgate code api                             # open its repository in an IDE
+shellgate env api                              # terminal, IDE and saved ports together
+shellgate sync                                 # send and receive the vault's changes
+```
+
+`shellgate help` lists every command.
+
+To use the same hosts in `scp`, VS Code or a JetBrains IDE, run `shellgate ssh-config`. It writes them to a file that `~/.ssh/config` can include.
+
+## AI agents
+
+`shellgate mcp` is an [MCP](https://modelcontextprotocol.io) server on standard input and output. Enable a connection first, then add the server to your client:
+
+```sh
+shellgate agents web-01
+```
+
+```json
+{
+  "mcpServers": {
+    "shellgate": { "command": "shellgate", "args": ["mcp"] }
+  }
+}
+```
+
+An agent sees only the connections you enabled. It can list files and read logs freely. Reading a file, running a command or changing something opens a Shellgate window that asks you first. Production systems are read-only for agents, and `shellgate agents` shows what they did.
+
+This limits what goes through MCP. An agent that can run programs on your PC can also run `shellgate exec`.
+
+## Security
+
+- `ssh` always checks the key of a server.
+- New passwords stay in the Windows credential store or in 1Password. Those of identities you add are encrypted in the vault, as XPipe does.
+- **An XPipe vault without users or roles keeps its key in the repository.** Whoever can read that repository can decrypt its passwords, so keep it private.
+- A script of the vault runs only after you have seen its text. If the text changes, Shellgate asks again.
+- Copies go to a temporary file first. An interrupted transfer never damages the original.
+
+Vaults protected with a passphrase or with roles are not supported, because XPipe keeps that code closed.
+
+## Development
+
+You need Windows, Rust 1.101 or later and the Visual Studio C++ build tools.
+
+```sh
+cargo build                      # the whole workspace: the app looks for shellgate.exe next to it
+target/debug/shellgate-app.exe   # the app
+cargo run -p shellgate -- ls     # the command line
+cargo test
+cargo clippy --all-targets
+installer/build.ps1              # the installer, with Inno Setup 6.3 or later
+```
+
+| Folder | Content |
+|---|---|
+| [`crates/core`](crates/core) | Vault, paths, SSH configuration, processes. No interface code. |
+| [`crates/cli`](crates/cli) | `shellgate`: command line, terminal interface, MCP server |
+| [`crates/app`](crates/app) | `shellgate-app`: the window, with [GPUI](https://www.gpui.rs) and WinUI controls, in English and Italian |
+
+Set `SHELLGATE_VAULT` to a folder to try a different vault. Read [AGENTS.md](AGENTS.md) before changing code: it has the rules on quoting, untrusted input and the vault format.
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). Every push to `main` updates a release pull request. Merging it publishes the release with its installer.
