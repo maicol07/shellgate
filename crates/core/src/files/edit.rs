@@ -8,7 +8,7 @@ use std::{
 use uuid::Uuid;
 
 use super::{Expected, Files, FilesError, Progress, copy_file, local, transfer};
-use crate::paths;
+use crate::{ide, paths};
 
 /// The copy of a file, while an editor has it open.
 #[derive(Debug, Clone)]
@@ -36,7 +36,11 @@ impl Edit {
     /// Starts one of [`editors`]: never the program that Windows associates to
     /// the name, which for a file of others could be the file itself.
     pub fn open(&self, editor: &Path) -> Result<(), FilesError> {
-        let started = Command::new(editor).arg(&self.local).spawn();
+        let mut command = Command::new(if cfg!(windows) { editor } else { Path::new(ide::OPEN) });
+        if cfg!(not(windows)) {
+            command.arg("-a").arg(editor);
+        }
+        let started = command.arg(&self.local).spawn();
         started.map(drop).map_err(|e| local::error(&editor.to_string_lossy(), e))
     }
 
@@ -67,7 +71,15 @@ fn discard(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The editors of this Mac, best first: name and application.
+#[cfg(not(windows))]
+pub fn editors() -> Vec<(&'static str, PathBuf)> {
+    let known = ["Visual Studio Code", "TextEdit"];
+    known.into_iter().filter_map(|name| Some((name, ide::application(name)?))).collect()
+}
+
 /// The editors of this PC, best first: name and program.
+#[cfg(windows)]
 pub fn editors() -> Vec<(&'static str, PathBuf)> {
     let known = [
         ("Visual Studio Code", "LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"),

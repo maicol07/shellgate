@@ -7,6 +7,18 @@ use std::{
 
 use crate::repo::{Location, RepoError};
 
+/// What opens files, folders and applications.
+pub(crate) const OPEN: &str = "/usr/bin/open";
+
+/// An application of this Mac.
+#[cfg(not(windows))]
+pub(crate) fn application(name: &str) -> Option<PathBuf> {
+    let own = crate::paths::home().ok()?.join("Applications");
+    let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities"].map(PathBuf::from);
+    let mut places = folders.into_iter().chain([own]).map(|folder| folder.join(format!("{name}.app")));
+    places.find(|p| p.is_dir())
+}
+
 /// The IDEs that share the launcher of JetBrains: name and program.
 const JETBRAINS: [(&str, &str); 9] = [
     ("Android Studio", "studio64.exe"),
@@ -27,6 +39,16 @@ pub struct Ide {
 }
 
 /// What is installed, by name.
+#[cfg(not(windows))]
+pub fn ides() -> Vec<Ide> {
+    let names = JETBRAINS.into_iter().map(|(name, _)| name).chain(["OpenIDEA", "Visual Studio Code"]);
+    let mut found: Vec<Ide> = names.filter_map(|name| Some(Ide { name, program: application(name)? })).collect();
+    found.sort_by_key(|ide| ide.name);
+    found
+}
+
+/// What is installed, by name.
+#[cfg(windows)]
 pub fn ides() -> Vec<Ide> {
     let base = |variable: &str, rest: &str| Some(PathBuf::from(std::env::var_os(variable)?).join(rest));
     let programs = base("LOCALAPPDATA", "Programs");
@@ -52,7 +74,10 @@ pub fn ides() -> Vec<Ide> {
 
 impl Ide {
     pub fn open(&self, location: &Location) -> Result<(), RepoError> {
-        let mut command = Command::new(&self.program);
+        let mut command = Command::new(if cfg!(windows) { &self.program } else { Path::new(OPEN) });
+        if cfg!(not(windows)) {
+            command.arg("-a").arg(&self.program);
+        }
         command.args(self.arguments(location));
         // Otherwise whoever reads the output of this program waits for the IDE to end.
         #[cfg(windows)]
@@ -82,7 +107,7 @@ pub(crate) fn encode(text: &str) -> String {
     text.bytes().map(|b| if plain(b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

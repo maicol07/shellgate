@@ -1,19 +1,26 @@
 //! The terminals that Shellgate can open: those that XPipe supports on Windows, without the ones that need an SSH
-//! server on this PC (MobaXterm, SecureCRT and Xshell).
+//! server on this PC (MobaXterm, SecureCRT and Xshell), and those of macOS.
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ide::encode, paths, terminal::TerminalError, workspace::Settings};
+#[cfg(windows)]
+use crate::ide::encode;
+#[cfg(not(windows))]
+use crate::{ide, quote};
+use crate::{paths, terminal::TerminalError, workspace::Settings};
 
 /// Color of the tabs of production systems.
+#[cfg(windows)]
 const PRODUCTION_TAB: &str = "#C42B1C";
+#[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 /// Where the script goes in the command of the user, as in XPipe.
 const PLACE: &str = "$CMD";
@@ -21,8 +28,13 @@ const PLACE: &str = "$CMD";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Terminal {
-    #[default]
+    #[cfg_attr(windows, default)]
     WindowsTerminal,
+    /// Terminal.app.
+    #[cfg_attr(not(windows), default)]
+    MacTerminal,
+    ITerm,
+    Ghostty,
     WezTerm,
     Alacritty,
     Tabby,
@@ -38,10 +50,21 @@ pub enum Terminal {
 pub struct Opener {
     terminal: Terminal,
     custom: String,
+    #[cfg_attr(not(windows), expect(dead_code, reason = "only Windows Terminal has named windows"))]
     window: String,
 }
 
+/// The terminals that can be chosen on this Mac.
+// shortcut: no Warp, which has no documented way to run a command; until then there is the custom command.
+#[cfg(not(windows))]
+pub fn terminals() -> Vec<Terminal> {
+    use Terminal::*;
+    let all = [MacTerminal, ITerm, Ghostty, WezTerm, Alacritty, Tabby, Custom];
+    all.into_iter().filter(|t| *t == Custom || t.program().is_some()).collect()
+}
+
 /// The terminals that can be chosen on this PC.
+#[cfg(windows)]
 pub fn terminals() -> Vec<Terminal> {
     use Terminal::*;
     let all = [WindowsTerminal, WezTerm, Alacritty, Tabby, Warp, Wave, Console, Custom];
@@ -52,6 +75,9 @@ impl Terminal {
     pub fn name(self) -> &'static str {
         match self {
             Self::WindowsTerminal => "Windows Terminal",
+            Self::MacTerminal => "Terminal",
+            Self::ITerm => "iTerm",
+            Self::Ghostty => "Ghostty",
             Self::WezTerm => "WezTerm",
             Self::Alacritty => "Alacritty",
             Self::Tabby => "Tabby",
@@ -62,7 +88,22 @@ impl Terminal {
         }
     }
 
+    /// The application, or the program inside it for those that take a command.
+    #[cfg(not(windows))]
+    fn program(self) -> Option<PathBuf> {
+        let inside = |program: &str| Some(ide::application(self.name())?.join("Contents/MacOS").join(program));
+        match self {
+            Self::MacTerminal | Self::ITerm | Self::Ghostty => ide::application(self.name()),
+            Self::WezTerm => inside("wezterm"),
+            Self::Alacritty => inside("alacritty"),
+            Self::Tabby => inside("Tabby"),
+            Self::WindowsTerminal | Self::Warp | Self::Wave | Self::Console | Self::Custom => None,
+        }
+        .filter(|p| p.exists())
+    }
+
     // ponytail: only the usual folders and the PATH; for a terminal installed elsewhere there is the custom command.
+    #[cfg(windows)]
     fn program(self) -> Option<PathBuf> {
         let in_folder = |base: &str, program: &str| {
             Some(PathBuf::from(std::env::var_os(base)?).join(program)).filter(|p| p.is_file())
@@ -84,7 +125,9 @@ impl Terminal {
                 .or_else(|| in_folder("ProgramFiles", r"Warp\warp.exe")),
             // Its `wsh` works only for the programs started from Wave.
             Self::Wave => std::env::var_os("WAVETERM_JWT").and_then(|_| in_path("wsh.exe")),
-            Self::WindowsTerminal | Self::Console | Self::Custom => None,
+            Self::WindowsTerminal | Self::MacTerminal | Self::ITerm | Self::Ghostty | Self::Console | Self::Custom => {
+                None
+            }
         }
     }
 }
@@ -104,6 +147,45 @@ impl Opener {
         command.spawn().map(drop).map_err(|source| TerminalError::Start { program, source })
     }
 
+    /// Neither the title nor the color of production: the terminals of macOS do not take them in the same way.
+    #[cfg(not(windows))]
+    fn command(&self, title: &str, _: bool, argv: &[String]) -> Result<Command, TerminalError> {
+        let installed = || self.terminal.program().ok_or(TerminalError::Missing(self.terminal.name()));
+        let mut command = Command::new(ide::OPEN);
+        match self.terminal {
+            Terminal::MacTerminal | Terminal::ITerm => {
+                command.arg("-a").arg(installed()?).arg(write_script(argv)?);
+            }
+            Terminal::Ghostty => {
+                command.arg("-na").arg(installed()?).args(["--args", "-e"]).arg(write_script(argv)?);
+            }
+            Terminal::WezTerm => {
+                command = Command::new(installed()?);
+                command.args(["start", "--"]).args(argv);
+            }
+            Terminal::Alacritty => {
+                command = Command::new(installed()?);
+                command.arg(format!("--title={title}")).arg("-e").args(argv);
+            }
+            Terminal::Tabby => {
+                command = Command::new(installed()?);
+                command.arg("run").arg(write_script(argv)?);
+            }
+            Terminal::Custom => {
+                let (program, arguments) = custom(&self.custom).ok_or(TerminalError::NoCommand)?;
+                let script = quote::quote(&write_script(argv)?.to_string_lossy());
+                command = Command::new("/bin/sh");
+                command.arg("-c").arg(format!("exec {} {}", quote::quote(program), arguments.replace(PLACE, &script)));
+            }
+            Terminal::WindowsTerminal | Terminal::Warp | Terminal::Wave | Terminal::Console => {
+                return Err(TerminalError::Missing(self.terminal.name()));
+            }
+        }
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        Ok(command)
+    }
+
+    #[cfg(windows)]
     fn command(&self, title: &str, production: bool, argv: &[String]) -> Result<Command, TerminalError> {
         let (program, arguments) = argv.split_first().expect("there is always a program");
         let installed = || self.terminal.program().ok_or(TerminalError::Missing(self.terminal.name()));
@@ -158,6 +240,9 @@ impl Opener {
                 command.raw_arg(arguments.replace(PLACE, &script));
                 command
             }
+            Terminal::MacTerminal | Terminal::ITerm | Terminal::Ghostty => {
+                return Err(TerminalError::Missing(self.terminal.name()));
+            }
         };
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         Ok(command)
@@ -178,14 +263,20 @@ fn custom(command: &str) -> Option<(&str, String)> {
     Some((program, if arguments.contains(PLACE) { arguments } else { format!("{arguments} {PLACE}") }))
 }
 
+/// Terminal.app and iTerm run the files with this extension.
+const SCRIPT: &str = if cfg!(windows) { "cmd" } else { "command" };
+
 /// A script for the terminals that do not take a command with its arguments. Its name comes from its text: the same
 /// connection has always the same one, and two that open together do not change each other's.
 fn write_script(argv: &[String]) -> Result<PathBuf, TerminalError> {
     let text = script(argv)?;
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
-    let path = folder()?.join(format!("{:016x}.cmd", hasher.finish()));
+    let path = folder()?.join(format!("{:016x}.{SCRIPT}", hasher.finish()));
     paths::write_atomic(&path, &text)?;
+    #[cfg(not(windows))]
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .map_err(|source| paths::PathsError::Write { path: path.clone(), source })?;
     Ok(path)
 }
 
@@ -193,12 +284,22 @@ fn folder() -> Result<PathBuf, TerminalError> {
     Ok(paths::cache_dir()?.join(Path::new("terminals")))
 }
 
+#[cfg(not(windows))]
+fn script(argv: &[String]) -> Result<String, TerminalError> {
+    match argv.iter().find(|a| a.contains(char::is_control)) {
+        Some(bad) => Err(TerminalError::Unsafe(bad.escape_debug().to_string())),
+        None => Ok(format!("#!/bin/sh\nexec {}\n", quote::join(argv))),
+    }
+}
+
+#[cfg(windows)]
 fn script(argv: &[String]) -> Result<String, TerminalError> {
     let words = argv.iter().map(|a| batch(a)).collect::<Result<Vec<_>, _>>()?;
     Ok(format!("@echo off\r\n\"%SystemRoot%\\System32\\chcp.com\" 65001 >nul\r\n{}\r\n", words.join(" ")))
 }
 
 /// Between quotes `cmd` only expands `%`. A quote would end them, and there is no safe way to write it.
+#[cfg(windows)]
 fn batch(argument: &str) -> Result<String, TerminalError> {
     if argument.contains(|c: char| c == '"' || c.is_control()) {
         return Err(TerminalError::Unsafe(argument.escape_debug().to_string()));
@@ -209,6 +310,7 @@ fn batch(argument: &str) -> Result<String, TerminalError> {
 }
 
 /// Windows Terminal splits its arguments at every semicolon.
+#[cfg(windows)]
 fn escape(argument: &str) -> String {
     argument.replace(';', r"\;")
 }
@@ -217,6 +319,38 @@ fn escape(argument: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
+    #[test]
+    fn a_script_gives_the_arguments_as_they_are() {
+        let hostile = ["a b", "$HOME", "x&echo y", "`id`;$(id)", r"C:\end\", "it's", "\"q\"", "però", "", "-n"];
+        let mut argv: Vec<String> = ["/usr/bin/printf", "%s\\n"].map(String::from).into();
+        argv.extend(hostile.map(String::from));
+        let output = Command::new("/bin/sh").arg("-c").arg(script(&argv).unwrap()).output().unwrap();
+        assert_eq!(String::from_utf8(output.stdout).unwrap().lines().collect::<Vec<_>>(), hostile);
+        assert!(matches!(script(&["a\nid".into()]), Err(TerminalError::Unsafe(_))));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn terminals_of_macos_take_a_script() {
+        use std::os::unix::fs::PermissionsExt;
+        let argv = ["/a b/shellgate", "exec", "x;y"].map(String::from);
+        let command = Settings::default().opener("0").command("x", true, &argv).unwrap();
+        let arguments: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(command.get_program() == ide::OPEN && arguments[1].ends_with("/Terminal.app"));
+        let file = std::fs::metadata(&arguments[2]).unwrap();
+        assert!(arguments[2].ends_with(".command") && file.permissions().mode() & 0o777 == 0o700);
+        let custom = Settings {
+            terminal: Terminal::Custom,
+            terminal_command: "/bin/cat \"$CMD\"".into(),
+            ..Settings::default()
+        };
+        let mut command = custom.opener("0").command("x", false, &argv).unwrap();
+        let output = command.stdout(Stdio::piped()).spawn().unwrap().wait_with_output().unwrap();
+        assert_eq!(output.stdout, b"#!/bin/sh\nexec '/a b/shellgate' 'exec' 'x;y'\n");
+    }
+
+    #[cfg(windows)]
     #[test]
     fn a_script_gives_the_arguments_as_they_are() {
         let dir = tempfile::tempdir().unwrap();
@@ -238,6 +372,7 @@ mod tests {
         assert_eq!(got.lines().collect::<Vec<_>>(), hostile);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_script_refuses_what_it_cannot_quote() {
         for bad in ["a\"&calc", "a\r\ncalc", "\0"] {
@@ -254,6 +389,7 @@ mod tests {
         assert_eq!(custom(r#""term"#), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn windows_terminal_does_not_split_a_name() {
         let opener = Settings::default().opener("0");
@@ -264,6 +400,7 @@ mod tests {
         assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_console_has_its_own_input_and_output() {
         let dir = tempfile::tempdir().unwrap();
