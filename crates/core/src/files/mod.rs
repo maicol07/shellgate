@@ -179,11 +179,14 @@ impl Files {
         Ok(self.join(dir, name))
     }
 
-    /// `None` at the top. On this PC the top is the list of drives, an empty path.
+    /// `None` at the top. On Windows the top is the list of drives, an empty path.
     pub fn parent(&self, path: &str) -> Option<String> {
         match &self.0 {
             Backend::Local if path.is_empty() => None,
-            Backend::Local => Some(PathBuf::from(path).parent().map_or(String::new(), |p| p.to_string_lossy().into())),
+            Backend::Local => match PathBuf::from(path).parent() {
+                None => cfg!(windows).then(String::new),
+                Some(parent) => Some(parent.to_string_lossy().into()),
+            },
             _ => {
                 let (parent, name) = path.strip_suffix('/').unwrap_or(path).rsplit_once('/')?;
                 (!name.is_empty() || !parent.is_empty()).then(|| if parent.is_empty() { "/" } else { parent }.into())
@@ -238,8 +241,12 @@ mod tests {
     #[test]
     fn walks_up() {
         let files = Files::local();
-        assert_eq!(files.parent(r"C:\a\b").as_deref(), Some(r"C:\a"));
-        assert_eq!(files.parent(r"C:\").as_deref(), Some(""));
+        if cfg!(windows) {
+            assert_eq!(files.parent(r"C:\a\b").as_deref(), Some(r"C:\a"));
+            assert_eq!(files.parent(r"C:\").as_deref(), Some(""));
+        } else {
+            assert_eq!((files.parent("/a").as_deref(), files.parent("/")), (Some("/"), None));
+        }
         assert_eq!(files.parent(""), None);
         let route = crate::Route { hops: vec![Hop::Ssh { alias: "x".into() }], ..Default::default() };
         let files = Files(Backend::Shell(Shell::new(Arc::new(Catalog::empty()), route)));

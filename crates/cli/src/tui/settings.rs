@@ -241,18 +241,22 @@ impl App {
                 terminals().into_iter().map(row).collect()
             });
         }));
-        let place = |system: &Option<String>| system.as_ref().map_or("Windows".into(), |d| format!("WSL: {d}"));
-        rows.push(Row::new("New clones go in", place(&self.settings.distribution), move |app| {
-            app.menu("New clones go in", move |app| {
-                let systems = std::iter::once(None).chain(app.distributions.iter().cloned().map(Some));
-                let row = |system: Option<String>| {
-                    let is_present = app.settings.distribution == system;
-                    let name = place(&system);
-                    Row::new(name, "", move |app| app.configure(|s| s.distribution = system.clone())).chosen(is_present)
-                };
-                systems.map(row).collect()
-            });
-        }));
+        // Only WSL gives a choice.
+        if cfg!(windows) {
+            let place = |system: &Option<String>| system.as_ref().map_or("Windows".into(), |d| format!("WSL: {d}"));
+            rows.push(Row::new("New clones go in", place(&self.settings.distribution), move |app| {
+                app.menu("New clones go in", move |app| {
+                    let systems = std::iter::once(None).chain(app.distributions.iter().cloned().map(Some));
+                    let row = |system: Option<String>| {
+                        let is_present = app.settings.distribution == system;
+                        let name = place(&system);
+                        Row::new(name, "", move |app| app.configure(|s| s.distribution = system.clone()))
+                            .chosen(is_present)
+                    };
+                    systems.map(row).collect()
+                });
+            }));
+        }
         rows.push(Row::new("Hosts for the other programs", "writes a file for ~/.ssh/config", App::export_hosts));
         rows
     }

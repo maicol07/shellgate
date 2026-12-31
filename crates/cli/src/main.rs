@@ -165,6 +165,7 @@ enum Action {
         #[arg(long, conflicts_with_all = ["site", "file"])]
         clear: bool,
     },
+    #[cfg_attr(not(windows), command(hide = true))]
     /// Use the SSH agent of Windows inside WSL. Without a distribution, list those that have it
     WslAgent {
         distribution: Option<String>,

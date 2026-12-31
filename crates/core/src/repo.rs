@@ -21,7 +21,7 @@ use crate::{
     hop::{Hop, Route},
     live,
     paths::{self, PathsError},
-    process,
+    process, ssh_config,
     terminal::{self, TerminalError},
 };
 
@@ -180,6 +180,9 @@ pub struct Location {
 impl Location {
     /// Recognizes the folders of WSL as Windows shows them.
     pub fn of(folder: &Path) -> Self {
+        if cfg!(not(windows)) {
+            return Self { distribution: None, path: folder.to_string_lossy().into_owned() };
+        }
         let text = folder.to_string_lossy().replace('/', r"\");
         let share = text.strip_prefix(r"\\?\UNC\").or(text.strip_prefix(r"\\")).and_then(|t| t.split_once('\\'));
         if let Some((server, rest)) = share
@@ -229,6 +232,7 @@ impl Location {
         let root = self.git(&["rev-parse", "--show-toplevel"])?.ok_or_else(|| RepoError::NotARepository(shown()))?;
         let root = match self.distribution {
             Some(_) => root.trim_end().to_string(),
+            None if cfg!(not(windows)) => root.trim_end().to_string(),
             None => root.trim_end().replace('/', r"\"),
         };
         let answer = self.git(&["config", "--get-regexp", REMOTES])?.unwrap_or_default();
@@ -284,6 +288,9 @@ fn run(command: &mut Command) -> Result<process::Output, RepoError> {
 
 /// The WSL distributions of this PC, without those that Docker Desktop keeps for itself.
 pub fn distributions() -> Vec<String> {
+    if cfg!(not(windows)) {
+        return Vec::new();
+    }
     let mut command = Command::new("wsl.exe");
     let list = output(command.args(["--list", "--quiet"]).env("WSL_UTF8", "1")).ok().flatten().unwrap_or_default();
     list.lines()
@@ -489,7 +496,8 @@ fn roots(system: &str) -> Result<Vec<String>, RepoError> {
     let named = std::fs::read_dir(&home).into_iter().flatten().flatten().filter_map(|entry| {
         entry.file_name().to_string_lossy().to_lowercase().ends_with("projects").then(|| entry.path())
     });
-    let mut found: Vec<PathBuf> = named.chain(FOLDERS.map(|f| home.join(f.replace('/', r"\")))).collect();
+    let mut found: Vec<PathBuf> =
+        named.chain(FOLDERS.map(|f| home.join(f.replace('/', std::path::MAIN_SEPARATOR_STR)))).collect();
     found.retain(|f| f.is_dir());
     // A new clone goes next to the project created last.
     found.sort_by_cached_key(|f| std::cmp::Reverse(f.metadata().and_then(|m| m.modified()).ok()));
@@ -607,6 +615,10 @@ pub fn origins(catalog: &Catalog, id: &str) -> Result<Vec<Origin>, RepoError> {
 /// The text is a label, which an image can set too: opening a folder of the
 /// network would send the credentials of the user to its server.
 fn compose_places(dir: &str, distributions: &[String]) -> Vec<Location> {
+    if cfg!(not(windows)) {
+        let is_own = dir.starts_with('/') && ssh_config::is_local_file(dir);
+        return if is_own { vec![Location::of(Path::new(dir))] } else { Vec::new() };
+    }
     if dir.starts_with('/') {
         return distributions.iter().map(|d| Location::in_system(d, dir)).collect();
     }
@@ -708,6 +720,7 @@ mod tests {
         assert_eq!((name("github.com/a/.vscode"), name("github.com/a/B.GIT")), ("vscode".into(), "B".into()));
     }
 
+    #[cfg(windows)]
     #[test]
     fn recognizes_wsl_folders() {
         for text in
@@ -720,6 +733,16 @@ mod tests {
         assert_eq!(Location::of(Path::new(r"\\server\share")).distribution, None);
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn opens_no_network_folder_of_a_label() {
+        for bad in ["//evil/s", "/net/evil/s", "/Network/evil", "/a/../net/evil", "~/app", "C:/app", "x", ""] {
+            assert_eq!(compose_places(bad, &[]), [], "{bad}");
+        }
+        assert_eq!(compose_places("/Users/me/my app", &[])[0].folder(), Path::new("/Users/me/my app"));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn opens_no_network_folder_of_a_label() {
         let places = |dir: &str| compose_places(dir, &["NixOS".to_string()]);
@@ -755,7 +778,7 @@ mod tests {
         let first = commit("one");
         let second = commit("two");
         let (location, remotes) = Location::of(&root.join("sub")).inspect().unwrap();
-        assert!(location.is_clone() && location.path.ends_with(r"group\app"));
+        assert!(location.is_clone() && Path::new(&location.path).ends_with("group/app"));
         assert_eq!(remotes[0].key(), "example.com/team/app");
         let mut found = Vec::new();
         search(dir.path(), DEPTH, "team/app", &mut found);

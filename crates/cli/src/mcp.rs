@@ -398,7 +398,8 @@ fn choose(mut items: Vec<Item>, query: &str) -> Result<Item, String> {
 /// Windows would send the login of the user to the server of a network path.
 fn absolute(files: &Files, path: String) -> Result<String, String> {
     let valid = match files.is_local() {
-        true => path.as_bytes().get(1..3).is_some_and(|b| b == b":\\" || b == b":/"),
+        true if cfg!(windows) => path.as_bytes().get(1..3).is_some_and(|b| b == b":\\" || b == b":/"),
+        true => path.starts_with('/') && !path.starts_with("//"),
         false => path.starts_with('/'),
     };
     if valid { Ok(path) } else { Err("The path must be absolute.".into()) }
@@ -425,7 +426,8 @@ mod tests {
     #[test]
     fn network_paths_are_refused() {
         let files = Files::local();
-        assert!(absolute(&files, r"C:\a".into()).is_ok());
+        assert_eq!(absolute(&files, r"C:\a".into()).is_ok(), cfg!(windows));
+        assert_eq!(absolute(&files, "/a".into()).is_ok(), cfg!(not(windows)));
         for path in [r"\\server\share", "//server/share", r"\\?\C:\a", "a", r"\a", ""] {
             assert!(absolute(&files, path.into()).is_err(), "{path}");
         }
