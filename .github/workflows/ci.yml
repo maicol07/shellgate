@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  security:
+    uses: maicol07/actions/.github/workflows/security.yml@v2
+
+  commit_lint:
+    uses: maicol07/actions/.github/workflows/commit-lint.yml@v2
+
+  # maicol07/actions has no Rust workflow. The guard is the one of its checks: not on the release PR nor on its merge.
+  rust:
+    if: >-
+      !(github.head_ref == 'release/next' && github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'push' && (
+        startsWith(github.event.head_commit.message, 'chore(release):') ||
+        (startsWith(github.event.head_commit.message, 'Merge pull request') && contains(github.event.head_commit.message, '/release/next'))))
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The Rust of the runner can be older than `rust-version`.
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  release:
+    needs: [security, commit_lint, rust]
+    # Checks skip the merge of the release PR: skipped needs must not skip the release, failed or cancelled ones must.
+    if: github.event_name == 'push' && !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    uses: maicol07/actions/.github/workflows/release.yml@v2
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      # Published by `publish`, once the setup is attached.
+      draft: true
+      bump: |
+        v=${VERSION#v}
+        sed -i "s/^version = .*/version = \"$v\"/" Cargo.toml
+        sed -i "/^name = \"shellgate/{n;s/.*/version = \"$v\"/}" Cargo.lock
+    secrets:
+      gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+
+  # The dependencies run code while they build: this job has no token that can write.
+  installer:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.tag }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: installer/build.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: target/installer/*.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [release, installer]
+    if: ${{ !cancelled() && needs.installer.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" ./*.exe --clobber && gh release edit "$TAG" --draft=false

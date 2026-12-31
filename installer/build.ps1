@@ -10,7 +10,7 @@ if (-not $Iscc) { throw 'Inno Setup not found: winget install JRSoftware.InnoSet
 Push-Location (Join-Path $PSScriptRoot ..)
 try {
     # The programs must not need the Visual C++ runtime, which may be missing.
-    cargo build --release --config "build.rustflags=['-Ctarget-feature=+crt-static']"
+    cargo build --release --locked --config "build.rustflags=['-Ctarget-feature=+crt-static']"
     $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
     & $Iscc /Qp "/DAppVersion=$version" "/DPrograms=$PWD\target\release" installer\shellgate.iss
     Get-Item "target\installer\shellgate-$version-setup.exe"
