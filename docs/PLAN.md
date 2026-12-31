@@ -262,6 +262,68 @@ Code complete.
 
 Check: two accounts and two PCs. In the team repository, history included, there is no secret nor personal test data. A script changed by the other member does not start without approval.
 
+### 8. macOS
+Not started. It is written and tried on a Mac: Keychain, terminals and windows cannot be checked from Windows. What follows comes from reading the code on 31/12/2026; nothing has been compiled for macOS yet.
+
+**8a. Core, CLI and TUI**
+- Compilation: `opener.rs` uses Windows calls without `cfg`; look for others with `cargo check -p shellgate-core -p shellgate`.
+- Folders (`paths.rs`): `data_dir` and `cache_dir` need `APPDATA` and `LOCALAPPDATA`, so today every command would fail. Use `~/Library/Application Support/shellgate` and `~/Library/Caches/shellgate`; what must not be lost, such as files being edited and vault clones with changes not yet pushed, cannot stay in `Caches`.
+- `paths::protect` does nothing outside Windows: the folders must be 0700.
+- `keyring` has only `windows-native`: add `apple-native`. Without a native store, version 3 uses a mock one, which keeps nothing.
+- `process::stop_tree` does nothing outside Windows: stop the process group, or `ssh` and `git` outlive the time limit.
+- Tunnels end with the program through a Windows job: something equivalent is needed that also holds if Shellgate crashes.
+- Terminals and IDEs: Terminal.app first, then iTerm2, Ghostty and those already supported. They still launch `shellgate --workspace <name> exec <id>`; the script for those that do not keep the arguments is a shell one, quoted by `quote.rs`. IDEs are looked for in `/Applications` and `~/Applications`.
+- SSH agent: the `SSH_AUTH_SOCK` socket, also for the 1Password agent. WSL and its bridge are not offered.
+
+Check: `cargo test` passes on the Mac; `shellgate ls` reads a test vault; a password survives a restart; a shell opens through a gateway; after `kill -9` of Shellgate no tunnel is left. A vault changed on the Mac gives the same bytes as on Windows.
+
+**8b. App**
+- `windows` and `windows-core` become dependencies of Windows only. `gpui-winui` says that it is built and tested on macOS in its CI; check that this holds for the branch `combined`.
+- `exchange.rs` (OLE) and `dock.rs` stay on Windows. At first there is no drag and drop with Finder, and terminals open in a window of their own.
+- Icons: those drawn as glyphs (`FontIcon`) need the Segoe fonts of Windows, and are blank elsewhere. They must become vector icons; this serves Linux too.
+- `gpui_platform` with the feature `runtime_shaders`: the Xcode command line tools are then enough.
+- Shortcuts with Cmd, application menu, window buttons, text fonts.
+
+Check: the app starts, opens a connection, copies a file both ways and shows the approval window for an agent.
+
+**8c. Finder and distribution**
+- Drag and drop and copy/paste with Finder, with remote files copied only on drop.
+- `.app` bundle with both executables, `.icns` icon and DMG. There is no Apple Developer account, so the app is only signed ad hoc and not notarized: Gatekeeper blocks it until the user allows it in System Settings, Privacy & Security, and the README must say so.
+- An ad hoc signature changes at every build: check whether the Keychain asks for permission again after an update.
+- macOS in the CI, already useful from 8a.
+
+Check: the DMG installs on a Mac that has never had the project, and Windows builds and passes the tests as before.
+
+Decided on 31/12/2026:
+- Apple silicon first. Intel too, as long as it is only one more target (`x86_64-apple-darwin`) of the same code; it is dropped if it needs code or dependencies of its own. `gpui-winui` does not test it, and GitHub retires its last Intel runner in autumn 2027.
+- macOS 15 or later (`MACOSX_DEPLOYMENT_TARGET` and `LSMinimumSystemVersion`): the oldest that Apple still updates, and one that the CI can run. GPUI may work on older ones, but nobody would try them.
+- No Apple Developer account.
+
+### 9. Linux
+Possible, not decided. It comes after macOS, which already takes the core off Windows: folders, permissions, process groups, sockets and vector icons are shared.
+
+**9a. Core, CLI and TUI**
+- Folders: `$XDG_DATA_HOME`, `$XDG_CONFIG_HOME` and `$XDG_CACHE_HOME`, with their defaults.
+- Passwords: the Secret Service (GNOME Keyring, KWallet) through `keyring`. Without one, as on a server, a password is refused with a clear error, never written in plain text.
+- Tunnels: `PR_SET_PDEATHSIG` closes them if Shellgate crashes, but it covers only the direct child and follows the thread that started it.
+- Terminals: GNOME Terminal, Konsole, Ghostty, kitty and those already supported. IDEs from the `.desktop` files, JetBrains Toolbox, Flatpak and Snap.
+- The CLI also has to work where there is no desktop: no approval window, so what needs it is refused.
+
+Check: the same as 8a, on Ubuntu and on NixOS, also over SSH without a desktop.
+
+**9b. App**
+- GPUI with the features `x11` and `wayland`; a Vulkan driver is needed. Try both, with GNOME and KDE, and with fractional scaling.
+- No docked terminal: Wayland does not let a program place the windows of another.
+- Drag and drop and copy/paste with the file managers (`text/uri-list`).
+
+Check: the same as 8b, on X11 and on Wayland.
+
+**9c. Distribution**
+- A `.tar.gz` and a `.deb` first; AppImage, Flatpak and a Nix package only if asked for. Flatpak isolates the program from `ssh`, Docker and the terminals, so it is the least suitable.
+- Built on the oldest Ubuntu supported, for `glibc`; `x86_64` first, `aarch64` if it is only one more target. `ubuntu-latest` in the CI.
+
+Check: it installs and starts on a clean Ubuntu.
+
 ## Added features
 
 Approved on 28/12/2026. Each is completed in the phase shown.
@@ -290,7 +352,7 @@ Approved on 28/12/2026. Each is completed in the phase shown.
 | Portainer | If an environment that cannot be reached over SSH is needed: Docker, Compose and Swarm cover the rest |
 | Built-in terminal emulator | If the docked Windows Terminal really limits the flow |
 | Built-in RDP and VNC | Never as clients of our own; at most `mstsc` is started in a tunnel |
-| macOS and Linux | After phase 5; `shellgate-core` must not prevent it |
+| Docked terminal on macOS and Linux | If separate windows really limit the flow |
 | Proxmox, Hyper-V, KVM, VMware, LXD, Podman, Hetzner | One at a time, when one is used |
 | Tailscale, Netbird, Teleport, WireGuard | If the system CLI is not enough |
 | XPipe vaults with a user passphrase or roles | If the format becomes public |
@@ -310,6 +372,6 @@ Approved on 28/12/2026. Each is completed in the phase shown.
 - Name: Shellgate. Trademarks not checked.
 - Components: `gpui-winui`.
 - EC2 over SSH, and over SSM where already configured.
-- Windows only until phase 5.
+- Windows only until phase 7; macOS is phase 8, Linux may follow as phase 9.
 - The team vault holds names of identities, never secrets.
 - Shellgate uses the SSH agent already in use, it does not include one.
