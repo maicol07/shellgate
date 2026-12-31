@@ -37,7 +37,7 @@ It runs the `ssh`, `docker`, `kubectl` and `aws` you already have. Your SSH conf
 
 | | |
 |---|---|
-| **Shells** | SSH with any number of bastions, WSL, Docker, Compose, Swarm, Kubernetes, EC2 over SSH or Systems Manager. They open in Windows Terminal, docked in the window if you like. |
+| **Shells** | SSH with any number of bastions, WSL, Docker, Compose, Swarm, Kubernetes, EC2 over SSH or Systems Manager. They open in Windows Terminal, docked in the window if you like, or in [another terminal](#terminals). |
 | **Files** | Two panes between any two systems, S3 included. Drag and drop with File Explorer, edit in your local editor, use `sudo`. |
 | **Operations** | Live logs, start, stop, restart, scale. CPU, memory and disk of hosts, containers and pods. |
 | **Projects** | Link a connection to its git repository, clone it on Windows or in WSL, open it in VS Code or a JetBrains IDE. |
@@ -50,7 +50,7 @@ Download `shellgate-<version>-setup.exe` from the [releases](https://github.com/
 
 The installer is not signed, so SmartScreen shows a warning the first time.
 
-You need Windows 11 and Windows Terminal. The other programs matter only for what you use:
+You need Windows 11, which includes Windows Terminal. The other programs matter only for what you use:
 
 | To reach | You need |
 |---|---|
@@ -75,13 +75,17 @@ To build it yourself, see [Development](#development).
 
 If a connection does not open, `shellgate check <name>` tests each step and tells you which one fails.
 
+## Terminals
+
+Windows Terminal is the default, and the only one that Shellgate can dock in its window. In the settings you can choose WezTerm, Alacritty, Tabby, Warp, Wave, the Windows console or a command of your own. Wave appears only when you start Shellgate from inside it.
+
 ## Command line
 
 A connection is its name, a part of the name, or its id.
 
 ```sh
 shellgate ls                                   # list the connections
-shellgate open web-01                          # open a tab of Windows Terminal
+shellgate open web-01                          # open it in your terminal
 shellgate exec web-01 -- uptime                # run a command here
 shellgate each web-01 web-02 -- df -h          # run it on several systems at once
 shellgate cp web-01:/etc/nginx/nginx.conf .    # copy between any two systems
