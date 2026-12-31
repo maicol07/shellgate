@@ -433,7 +433,14 @@ impl Catalog {
         includes.push(slashes(&home.join(".ssh").join("config")));
         // `Match all` ends the block opened by the previous file.
         let text: String = includes.iter().map(|f| format!("Match all\nInclude \"{f}\"\n")).collect();
-        let file = dir.join("ssh_config");
+        // For a gateway `ssh` runs another `ssh -F` without quotes: on macOS the path cannot have the space of
+        // "Application Support".
+        let file = if cfg!(windows) {
+            dir.join("ssh_config")
+        } else {
+            let workspace = dir.file_name().expect("the folder of a workspace has a name");
+            paths::cache_dir()?.join("ssh").join(workspace).join("ssh_config")
+        };
         paths::write_atomic(&file, &text)?;
         Ok(file)
     }

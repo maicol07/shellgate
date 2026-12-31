@@ -167,7 +167,7 @@ impl Settings {
         let name = remote.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default();
         let slug = ssh_config::slug(name.trim_end_matches(".git"));
         let slug = slug.strip_prefix("sg-").unwrap_or(&slug);
-        Ok(paths::cache_dir()?.join("vaults").join(format!("{slug}-{:08x}", fnv(remote))))
+        Ok(paths::local_dir()?.join("vaults").join(format!("{slug}-{:08x}", fnv(remote))))
     }
 }
 

@@ -23,7 +23,7 @@ pub struct Edit {
 
 impl Edit {
     pub fn start(files: &Files, path: &str) -> Result<Self, FilesError> {
-        let dir = paths::cache_dir()?.join("edit").join(Uuid::new_v4().simple().to_string());
+        let dir = paths::local_dir()?.join("edit").join(Uuid::new_v4().simple().to_string());
         std::fs::create_dir_all(&dir).map_err(|e| local::error(&dir.to_string_lossy(), e))?;
         let name = path.rsplit('/').next().unwrap_or_default();
         let local = dir.join(if local::check_name(name).is_ok() { name } else { "file.txt" });

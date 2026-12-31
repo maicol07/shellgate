@@ -14,15 +14,33 @@ pub enum PathsError {
 }
 
 pub fn home() -> Result<PathBuf, PathsError> {
-    std::env::home_dir().ok_or(PathsError::Missing("USERPROFILE"))
+    std::env::home_dir().ok_or(PathsError::Missing(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
 }
 
+#[cfg(not(windows))]
+pub fn data_dir() -> Result<PathBuf, PathsError> {
+    Ok(home()?.join("Library/Application Support/shellgate"))
+}
+
+/// For what can be downloaded again: the system may empty it.
+#[cfg(not(windows))]
+pub fn cache_dir() -> Result<PathBuf, PathsError> {
+    Ok(home()?.join("Library/Caches/shellgate"))
+}
+
+/// For what belongs to this PC but must not be lost, such as clones with changes not pushed yet and files being edited.
+pub fn local_dir() -> Result<PathBuf, PathsError> {
+    if cfg!(windows) { cache_dir() } else { data_dir() }
+}
+
+#[cfg(windows)]
 pub fn data_dir() -> Result<PathBuf, PathsError> {
     let base = std::env::var_os("APPDATA").ok_or(PathsError::Missing("APPDATA"))?;
     Ok(PathBuf::from(base).join("shellgate"))
 }
 
 /// For what can be downloaded again, such as repository clones.
+#[cfg(windows)]
 pub fn cache_dir() -> Result<PathBuf, PathsError> {
     let base = std::env::var_os("LOCALAPPDATA").ok_or(PathsError::Missing("LOCALAPPDATA"))?;
     Ok(PathBuf::from(base).join("shellgate"))
@@ -41,8 +59,15 @@ pub fn protect() -> Result<(), PathsError> {
     Ok(())
 }
 
+/// Leaves the folders of Shellgate to this user.
 #[cfg(not(windows))]
 pub fn protect() -> Result<(), PathsError> {
+    use std::os::unix::fs::PermissionsExt;
+    for path in [data_dir()?, cache_dir()?] {
+        std::fs::create_dir_all(&path)
+            .and_then(|()| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)))
+            .map_err(|source| PathsError::Write { path, source })?;
+    }
     Ok(())
 }
 
