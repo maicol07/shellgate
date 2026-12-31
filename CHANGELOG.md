@@ -1,0 +1,416 @@
+# Changelog
+
+<a name="0.1.0"></a>
+## 0.1.0
+
+> Released on December 31, 2026
+
+### ✨ Features
+
+- [`62a98b0`](https://github.com/maicol07/shellgate/commit/62a98b090e522f476583c8707f84de5ed9d3d220) ✨ read XPipe vaults and resolve connection paths
+- [`be85992`](https://github.com/maicol07/shellgate/commit/be85992b4cc643f94514057f3d9812a26d08b75d) ✨ add the shellgate command line
+- [`3c10ffe`](https://github.com/maicol07/shellgate/commit/3c10ffe21d5bf8abdf3f1b2a439a037fb2bad554) ✨ add the desktop hub
+- [`7484679`](https://github.com/maicol07/shellgate/commit/748467970b64e3a6c55a00e68e5a516722671367) ✨ merge vault changes field by field over git
+- [`5d3fb39`](https://github.com/maicol07/shellgate/commit/5d3fb390fd99be57287463e738d237c8314a03f4) ✨ add workspaces, vault editing, identities and path checks
+- [`52a60ea`](https://github.com/maicol07/shellgate/commit/52a60ea190f31ce358ec268d7cf38e2ffdb4e644) ✨ edit, synchronize and diagnose from the desktop app
+- [`0e6b99f`](https://github.com/maicol07/shellgate/commit/0e6b99fb4a82a736e74eb137050c7565c0c70ac2) ✨ list and operate AWS, Kubernetes, Compose and Swarm
+- [`50aa5a5`](https://github.com/maicol07/shellgate/commit/50aa5a5c3a3e082aff0e066aa5cd8b3ef4c6c400) ✨ add live state, logs, actions and cleanup to the command line
+- [`2150167`](https://github.com/maicol07/shellgate/commit/2150167c5ccc89b769234b857a3e67213dd0b8f9) ✨ show live state, logs, actions and cleanup in the desktop app
+- [`93d8ec6`](https://github.com/maicol07/shellgate/commit/93d8ec6ed51ece0d82ee0177c69d7ad045e0be26) ✨ show the app in English, with an Italian translation
+- [`0c1754a`](https://github.com/maicol07/shellgate/commit/0c1754a84957de08434e0813a4a787ad461dfdd0) ✨ browse, copy and edit files of every system
+- [`0a34f1d`](https://github.com/maicol07/shellgate/commit/0a34f1da6b63a66d8bbcba19c99c3fdace03f8fe) ✨ list and copy files from the command line
+- [`d564f8b`](https://github.com/maicol07/shellgate/commit/d564f8b635164290316d7bfc0fb3342d9b5c1c28) ✨ browse files in the app and exchange them with Explorer
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/2e780f2dc54483c5262cccee335d755f83849662"><code>2e780f2</code></a> ✨ link connections to repositories, their clones and the IDEs</summary>
+
+  > The link is in the vault. Existing clones are found or chosen, never cloned again. The minimum Rust version is now 1.101.
+
+  </details>
+- [`d17226d`](https://github.com/maicol07/shellgate/commit/d17226dd771db64135310b78b9f322331c1a448b) ✨ link, clone and open projects from the command line
+- [`94e9db4`](https://github.com/maicol07/shellgate/commit/94e9db4463ca8556341c0314fb9a8e27e70f009e) ✨ link, clone and open projects in the app
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/982307042ef688cd34049c18bb40675d51e971a0"><code>9823070</code></a> ✨ add tunnels, scripts and the choice of the shell</summary>
+
+  > Ports are kept in shellgate/ports.json, which XPipe leaves alone. A script runs only with the text that the user has approved.
+
+  </details>
+- [`44ae4ad`](https://github.com/maicol07/shellgate/commit/44ae4ad869c3b1cc5451bfd2839746a829b1dcfd) ✨ open ports, shells and scripts in the app
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/d31926f75d09298b766f9ca66a6c095d465547d1"><code>d31926f</code></a> ✨ add commands on several systems, environments and icons</summary>
+
+  > Icons are kept as small images in shellgate/icons.json, so that other devices ask nobody.
+
+  </details>
+- [`f2da260`](https://github.com/maicol07/shellgate/commit/f2da26081d9479556302dd6346cd77d5d3173ed7) ✨ show several systems, environments and icons in the app
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/a6e5659b05fcc2f559634d1b1079fae9af5946d0"><code>a6e5659</code></a> ✨ use the SSH agent of Windows inside WSL</summary>
+
+  > A systemd socket starts `shellgate agent-relay`, so that WSL needs no other program.
+
+  </details>
+- [`abbf604`](https://github.com/maicol07/shellgate/commit/abbf604e78dee376bb76cb9ec119942796347858) ✨ add an interface for the terminal
+- [`88d1874`](https://github.com/maicol07/shellgate/commit/88d1874918def526ee742e468631b1c0098903c0) ✨ choose what AI agents may see and record what they do
+- [`15c2bca`](https://github.com/maicol07/shellgate/commit/15c2bca81bbe8d561319290f25e8f1c021edbc52) ✨ serve the enabled connections to AI agents through MCP
+- [`7c72607`](https://github.com/maicol07/shellgate/commit/7c7260789c47361c0edcfffbc7e95496735e83a7) **app:** 💫 smooth scrolling, page transitions and a side pane that closes
+- [`33ed4e3`](https://github.com/maicol07/shellgate/commit/33ed4e3f9d2fb363698a392fd29fc689d50af646) **core:** ✨ arrange the connections by where they are
+- [`fc73547`](https://github.com/maicol07/shellgate/commit/fc73547ca75c35ad32490c9e71a8fd8efc6a7cb3) **tui:** 🚸 show the connections as a tree
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/556bc1fc8bd8484dad95d3ea58057820916db4e5"><code>556bc1f</code></a> <b>app:</b> 🚸 reorganise the list, the details and the settings</summary>
+
+  > The connections are a tree by place, with the kinds as filters above it. The details and the settings are split into sections.
+
+  </details>
+- [`0a89ee0`](https://github.com/maicol07/shellgate/commit/0a89ee071e8c99094f639e10843a6e3e37c8acc1) **core:** ✨ keep the nested categories of a vault
+- [`050f059`](https://github.com/maicol07/shellgate/commit/050f0597aae6bd8bebbdbcdebb5582ca109cebf0) **cli:** ✨ open the interface without a command
+- [`061b449`](https://github.com/maicol07/shellgate/commit/061b44902d3a6643532b9b72cf36eab45f334e49) **core:** ✨ tag several connections at once
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/c7527e6c5f2cc892a689674f7c8756571739d72d"><code>c7527e6</code></a> <b>app:</b> 🚸 add tabs, the menu of the categories and bulk actions</summary>
+
+  > Each open system has its tab. The tree unfolds smoothly and draws only the lines near the window. Kinds, tags and states have a colour.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/8ca841aafb93de6f32054e82e707cd5e3ce059e8"><code>8ca841a</code></a> <b>core:</b> ✨ add the vault of a team</summary>
+
+  > Connections are published one at a time from an allowed list of fields. They name an identity, which every member maps to their own on their PC. What looks like a secret or is personal is refused before the commit and before the push.
+
+  </details>
+- [`3b65bb2`](https://github.com/maicol07/shellgate/commit/3b65bb25df5f7445c9d5dab317c6dabd514a6dd2) **cli:** ✨ create a team, share connections and choose identities
+- [`340cfc6`](https://github.com/maicol07/shellgate/commit/340cfc6925d51dffe76059f7fe5c59cf0bb53339) **app:** ✨ create a team, share connections and choose identities
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/d019e399e3e41624639bb6a06c56083ad20d100c"><code>d019e39</code></a> <b>app:</b> 🚸 explain the buttons with only an icon</summary>
+
+  > Each has a tooltip, below it. The details close with the icon of a pane instead of a cross.
+
+  </details>
+- [`77407af`](https://github.com/maicol07/shellgate/commit/77407af679c63557812b59472eafda5ccc70b3fa) **app:** 🚸 join the ways to open a terminal in a split button
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/c197bd2ba2db1835579ccfcb68e3c97e8b14061b"><code>c197bd2</code></a> <b>app:</b> 💄 put the menu button and the real icon in the title bar</summary>
+
+  > The line below the tabs reaches the edges of the window, and there is no empty space above them or below the menu.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/ea7e52dc348ead12f51e3ba0b5451b0f0dd8d401"><code>ea7e52d</code></a> <b>app:</b> 🚸 show the settings in a single page</summary>
+
+  > Cards and expanders take the place of the separate pages.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/7a7fd88811e035f08f2c148e74b2f90634fc94db"><code>7a7fd88</code></a> <b>app:</b> 💫 animate the categories that open and close in the menu</summary>
+
+  > The children unfold and fade with those below them. It turns back without a jump, and follows the reduced motion of Windows. The navigation view keeps to itself which items are expanded, so this comes from a fork of gpui-winui.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/009a2d43c4b63120ff4eb166c32c12c4476e4f93"><code>009a2d4</code></a> <b>app:</b> 💫 slide the bar of the selected connection between the lines</summary>
+
+  > As in the menu, it stretches from a line to the next and is drawn only on the two.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/99ccac58d3a7eeb3800bf85e9f1757080b0284b5"><code>99ccac5</code></a> <b>app:</b> 💫 fade the background and the check box of the lines</summary>
+
+  > Also the background of the headers of the groups. What is under the mouse is compared with what was painted, so that it is right after a scroll and when the mouse leaves the window.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/a78a5296f1730dface7b6682defb704e35b73f9e"><code>a78a529</code></a> <b>app:</b> 💄 show the categories of the list in an Expander</summary>
+
+  > The header, the arrow and the slide are those of the library. What is
+  > below a category follows its edge while it opens and closes.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/d1f8fc7e8e7e7bdb06f3eeed4afff28f5a3e241e"><code>d1f8fc7</code></a> <b>app:</b> 💫 slide the items of the menu to their new place</summary>
+
+  > As in WinUI: categories show and hide at once, and the items below slide, also when the menu closes to icons.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/e1180645eaf3093c7c5886b77b91a484dea7243a"><code>e118064</code></a> <b>app:</b> 💫 fade the tooltips in and out</summary>
+
+  > As in WinUI, through the fork of gpui-winui. With reduced motion they still show and hide at once.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/126725b925a0263279d175c4428f76a1ffbf29e5"><code>126725b</code></a> ✨ group the containers of Swarm and Compose</summary>
+
+  > Stack, service and container, instead of a flat list. The names of Swarm
+  > and the project in the vault are enough, before any question to Docker.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/62e24002c6e5d4900e3a22f27d0de62cc8e430f6"><code>62e2400</code></a> <b>app:</b> ✨ put the actions of a connection on its row</summary>
+
+  > Icons with a tooltip for the terminal, the files, the log and a new tab,
+  > more compact in the details too. The middle click opens a tab, and a copy
+  > says that it was done.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/e7c884b561fb879f1a4080e4da653972418e3276"><code>e7c884b</code></a> <b>app:</b> 💄 say what a row holds under its name</summary>
+
+  > The counts are plain text, next to the filters and the categories, and no
+  > longer in the menu.
+
+  </details>
+- [`ee605c8`](https://github.com/maicol07/shellgate/commit/ee605c8691d73acce0d0d912cf54342cad485568) **app:** ✨ show the recent connections of each category and filter
+- [`18764a9`](https://github.com/maicol07/shellgate/commit/18764a952f9aa373439692cfad2e31fa5e44d5cb) **app:** 💫 slide the rows to their new place when the filter changes
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/78334f3d67126d46cbe05ebc743ec5f8bb9c7516"><code>78334f3</code></a> ✨ add a default for the connections that agents see</summary>
+
+  > It never counts for those of a team, which are enabled one by one.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/3844f11bae5e92096ef96644b8a435e37f2c2550"><code>3844f11</code></a> <b>app:</b> ✨ add a menu to the lines of the list</summary>
+
+  > With the right button, the Menu key or Shift+F10, for the recent
+  > connections and the categories too.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/2443242ca1b65413bda0ae1aed5c5d9d29733228"><code>2443242</code></a> ✨ show the logos of the sites that the systems serve</summary>
+
+  > Off by default, from the site itself, Google or DuckDuckGo. The sites come
+  > from the host, Route 53, or the Ingress and HTTPRoute of a pod. The images
+  > stay on this PC.
+
+  </details>
+- [`88e780b`](https://github.com/maicol07/shellgate/commit/88e780ba6a60e7277f929db7f89952fe7b2cbc5e) ✨ show and search the public IP and the site of a system
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/4095955d8a4d1c32d27a44d5ba08ef3570bf459d"><code>4095955</code></a> ✨ create, change and delete the categories</summary>
+
+  > As in XPipe: what is inside a connection follows it to another category,
+  > and what is in a deleted category goes to the one above. The menu also
+  > shows the categories without connections.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/67b563a61f19a35fa44c23b362f5da5ac1cb7d0c"><code>67b563a</code></a> ✨ add, change and delete the services of XPipe</summary>
+
+  > From the ports of an SSH server or of a container. The browser opens the
+  > protocol and the path that the service says. A service with a command
+  > keeps it, but Shellgate never runs it.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/fb8b053c0b128de388b308ac4a93438596a59c99"><code>fb8b053</code></a> <b>app:</b> 💬 say why a vault is read-only</summary>
+
+  > Without a clone the buttons to change it are hidden: the list now tells
+  > what to add, and opens the settings.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/a004262f3970a971f113b020ddad7cc0f4289d75"><code>a004262</code></a> <b>app:</b> 💫 animate the submenus of the menus</summary>
+
+  > They slide and fade in, and fade out, as the first level does. The change is in the fork of gpui-winui (upstream PR #95).
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/ac0351067b6cfd94f12a958ea85d256dc90aa3ca"><code>ac03510</code></a> <b>app:</b> ✨ edit a category from its header in the list</summary>
+
+  > A pencil on the header, and the entries to change and delete the category
+  > in its context menu.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/ae48e2087d602b1b6a63e0fd931c628e48dd349e"><code>ae48e20</code></a> ✨ choose the icon of categories, connections and services</summary>
+
+  > From the site, from Google or DuckDuckGo, or from a file. The form shows
+  > it before saving, and the image is kept in the vault.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/5e693eb5131045d0199b88c860eda8da3f24f713"><code>5e693eb</code></a> ✨ show CPU, memory and disk in the overview of a system</summary>
+
+  > Live, over one connection that lasts a minute after leaving the page. They
+  > start by themselves over SSH and WSL, unless the setting is off, and with a
+  > button for containers, pods and SSM.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/39ae9ccd9da4072f1279a9cd34bb4c6220ec7cc3"><code>39ae9cc</code></a> <b>app:</b> ✨ refresh AWS, Kubernetes and Docker automatically</summary>
+
+  > At the start and every 5 minutes, only those that have already answered
+  > once. A setting turns it off.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/cfe69102c295a7968d14f5db802618cb11d0ae2d"><code>cfe6910</code></a> ✨ use the default identity of a category for the EC2 instances</summary>
+
+  > It is the field of XPipe, and the categories inside follow it. The image of
+  > an instance no longer means `ec2-user` when its name says nothing.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/341313abf3e960995e34967b63838b52a3a555e4"><code>341313a</code></a> ✨ choose a default identity for the instances of an AWS profile</summary>
+
+  > From the menu of its line. XPipe has no such field, so it is kept in
+  > `shellgate/groups.json` of the vault.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/8525031570cc0a8013fff3f48e2176817dda0f4b"><code>8525031</code></a> <b>app:</b> ✨ dock the terminal in a tab of the window</summary>
+
+  > The Windows Terminal window of the app is owned by ours, without borders,
+  > and can be moved out and back. A setting turns it off.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/4f774437b2ca2e713f134adb4d48052c85924720"><code>4f77443</code></a> ✨ manage the identities of the vault and of the teams</summary>
+
+  > A page adds, changes and deletes them, with their icons. Those of the
+  > vault are written as XPipe does, with their secrets encrypted.
+  >
+  > A team can share where 1Password has the password of an identity, never
+  > the password. Each member approves the reference and the systems that
+  > receive it before anything is read; a change asks again.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/cec355b8eef55e622f247d83c43067757393a4d3"><code>cec355b</code></a> <b>app:</b> ✨ warn when other terminals may join the docked one</summary>
+
+  > Windows Terminal can open new instances as tabs of the last window, and
+  > does not leave out the docked one. The settings say so, and open its file.
+
+  </details>
+- [`fb2b31b`](https://github.com/maicol07/shellgate/commit/fb2b31b8496a68c0c8c096406f5fef4b1376642a) **cli:** ✨ find the connections by public IP and site
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/28abf4708c1606b5601c7952975567607cc6d6fd"><code>28abf47</code></a> ✨ say when a refresh waits for the sign-in to AWS</summary>
+
+  > In the CLI and in the TUI, where the refreshes can also be stopped.
+
+  </details>
+- [`0c9fc6f`](https://github.com/maicol07/shellgate/commit/0c9fc6fac5268c4311dcf854e43391d245a008ef) **tui:** 🚸 start from the search
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/03ba1f45a03ae2ea417f2e396f8c0cfe78947d6e"><code>03ba1f4</code></a> <b>tui:</b> ✨ show CPU, memory and disk of a system</summary>
+
+  > Only when the user asks, and as long as the window is open.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/613dfe5aca7dd757c76377e6af71eab4023a6bd3"><code>613dfe5</code></a> <b>cli:</b> ✨ manage identities, categories and services</summary>
+
+  > Also those of the teams, with the approval of the passwords that they
+  > share, the icons of all of them, and what agents see by default.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/2391db8a81a62ee53d26336f151a0466b0d4fa81"><code>2391db8</code></a> <b>tui:</b> ✨ manage identities, categories and services</summary>
+
+  > Also those of the teams, with the approval of the passwords that they
+  > share, the icons of all of them, and what agents see by default.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/dc908cb86e8d4f678d4fe34ad83acec21bebf7da"><code>dc908cb</code></a> ✨ open connections in the other terminals of XPipe</summary>
+
+  > WezTerm, Alacritty, Tabby, Warp, Wave, the console of Windows and a custom
+  > command can be chosen in the settings of the app and of the TUI. Windows
+  > Terminal stays the default, and the only one that can be docked.
+  >
+  > MobaXterm, SecureCRT and Xshell are left out: they need an SSH server on
+  > this PC.
+
+  </details>
+
+### 🐛 Bug Fixes
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/45cf62bc940bf6a3e48bc6ea93d7fde85d504b24"><code>45cf62b</code></a> 🔒 bind passwords to approved hosts and isolate vaults</summary>
+
+  > Local passwords are sent only to the hosts seen when they were chosen.
+  > Entries cannot refer to another vault, ids are validated, and a chain of
+  > gateways always ends.
+
+  </details>
+- [`a5eb095`](https://github.com/maicol07/shellgate/commit/a5eb095a24edafc6f6238764fef77ef3e29d6332) 🔒️ distrust ids and configuration paths of other systems
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/ea13345b30621a27b13e1bb637463ce48598355e"><code>ea13345</code></a> <b>core:</b> 🔒️ keep Shellgate&#x27;s folders private to the user</summary>
+
+  > OpenSSH refuses a configuration that other accounts can change, and %APPDATA% may hand down their access.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/e924e2f9c5ec92ca60fcdb95a8100f52a419338b"><code>e924e2f</code></a> <b>app:</b> 💄 centre the buttons of the window in the title bar</summary>
+
+  > The bar has the height of the tabs, instead of a taller one that was cut.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/cc38d581f8449e436aa8253ec563ac5f69318311"><code>cc38d58</code></a> 🐛 ask for one sign-in to AWS for all the profiles that share it</summary>
+
+  > Each profile opened a page of its own in the browser, and nothing told what
+  > the refresh was waiting for. Now it says so, and it can be cancelled.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/51dba914c0aa1cfc4cc01b30fae611d6aa5a69a0"><code>51dba91</code></a> 🐛 accept the keys of an EC2 already known by another name</summary>
+
+  > The vault has the name that AWS gives, but the user may have accepted the
+  > key for the public IP or for a name of their own. Those keys are copied in
+  > a second file of known hosts: `ssh` still checks them.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/73a623309971a12316c218b8b26595d4ba21c491"><code>73a6233</code></a> 🔒️ tie the approval of a password to the gateways too</summary>
+
+  > A password was given to `user@host:port` by any way. Whoever writes in a
+  > vault could put a gateway of their own in front of a server not known
+  > yet, and answer in its place. Passwords already chosen for systems
+  > behind a gateway have to be confirmed once.
+  >
+  > A host of `~/.ssh/config` named like the alias of another connection is
+  > refused, and so is a gateway with a port or brackets in its name: the
+  > name would not tell where it goes.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/659bc27c7c8662df3275f8161811a158e363b69d"><code>659bc27</code></a> 🐛 open the page of a port as its service says</summary>
+
+  > The CLI and the TUI ignored the protocol and the path of the services of
+  > XPipe. One with a command is not opened: only XPipe runs it.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/8517d8fbb1cb4aba95d926968da0f5f6690babbe"><code>8517d8f</code></a> <b>tui:</b> 🐛 follow the setting of the automatic refresh</summary>
+
+  > It can be changed from the settings of the TUI too.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/2870e57da6aa3f647ca54a313a9e0028f8a91f04"><code>2870e57</code></a> 🔒️ do not give a password to another system of the same name</summary>
+
+  > `ssh` asks for the password of `user@host`, without the port or the way.
+  > When several systems of a chain have that name, all of them must be
+  > allowed to receive the same password, or the user is asked.
+
+  </details>
+
+### ⚡ Performance Improvements
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/d0bb2a3317063f959ce0f6524e7712d538e4b000"><code>d0bb2a3</code></a> ⚡️ read the vaults faster</summary>
+
+  > One Git program instead of two for the address of a repository, entries
+  > read by several threads, and no new reading after a sync that brought
+  > nothing.
+
+  </details>
+
+### ♻️ Code Refactoring
+
+- [`6808bbf`](https://github.com/maicol07/shellgate/commit/6808bbfd1b8f60ea2bee11ea74ef825bc51919ab) ♻️ use jiff and tempfile instead of own code
+
+### 📝 Docs changes
+
+- [`5def330`](https://github.com/maicol07/shellgate/commit/5def330017725ab9d277e8a493270ae41071a859) 📝 add the project plan and rules
+- [`216b19a`](https://github.com/maicol07/shellgate/commit/216b19aede43b4f9ee5c8413fbde5150ff123e85) 📝 record the outcome of phase 2
+- [`b7cfb20`](https://github.com/maicol07/shellgate/commit/b7cfb2081a5e565a48d1fb540f3dfd3c4866aeb9) 📝 record the outcome of phase 3
+- [`4250373`](https://github.com/maicol07/shellgate/commit/4250373ed809dc728896fb8522c625af47815822) 📝 record the outcome of phase 4
+- [`a078531`](https://github.com/maicol07/shellgate/commit/a0785317dbbca94139946d837abde0c5f900fddc) 📝 record the first part of phase 5
+- [`1e2547a`](https://github.com/maicol07/shellgate/commit/1e2547aaff193cdf66bee782ee91629a5fe4ac69) 📝 describe tunnels, shells and scripts
+- [`a038af5`](https://github.com/maicol07/shellgate/commit/a038af5def11a030d0aa8c52fe74b5384fd71b19) 📝 describe several systems, environments and icons
+- [`11cc3ba`](https://github.com/maicol07/shellgate/commit/11cc3bae1ce402501ebd450e2c640cf24d213fa7) 📝 describe the WSL agent and the installer
+- [`2dfee8a`](https://github.com/maicol07/shellgate/commit/2dfee8adf75fe66cf429a7fa1ef33130022003c3) 📝 describe the terminal interface and the MCP server
+- [`cb25c0c`](https://github.com/maicol07/shellgate/commit/cb25c0cb1822c140ac901cd4a05c6c163aec9903) 🌐 translate the plan and the rules into English
+- [`1081a77`](https://github.com/maicol07/shellgate/commit/1081a77842819589a518cca49372ad2a582b2656) 📝 describe the vault of a team
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/e97d893c4d587bc52e347a99865fe7f68bdee2c5"><code>e97d893</code></a> 📝 update the rule about the fork of gpui-winui</summary>
+
+  > The branch of the title bar has the name used by its pull request, and
+  > `combined` must stay because the build needs it.
+
+  </details>
+- [`e48c12a`](https://github.com/maicol07/shellgate/commit/e48c12ae30c782a1f9379779003ad5afbb72b275) 📝 add the README
+- [`6f6d52d`](https://github.com/maicol07/shellgate/commit/6f6d52d61901d924827c0ab478da73eb478217e7) 📄 license under Apache 2.0
+- [`871d329`](https://github.com/maicol07/shellgate/commit/871d329bf6e52b4bde4a5a73bd3dc2f47ed357ba) 📝 list the terminals in the README
+- [`2ac3c7e`](https://github.com/maicol07/shellgate/commit/2ac3c7e49851353f67d2e2029329fb61ae73f48a) 📝 plan the macOS and Linux versions
+
+### 👷 Building scripts changes
+
+- [`48951fd`](https://github.com/maicol07/shellgate/commit/48951fd03345c88d7b12a0c02ec86ba8e3fd4948) 📦 add the icon and the installer
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/360bef5071584dec6744aa5aab3294813f12b821"><code>360bef5</code></a> 🔥 add a script for the hot reload of the app</summary>
+
+  > It needs a corrected dx, as dx-fixed in the PATH, until the fix of
+  > DioxusLabs/dioxus#5967 is released.
+
+  </details>
+- [`514a650`](https://github.com/maicol07/shellgate/commit/514a650f065f32bd731191daecad3888f1dda0b8) 🔧 check out every text file with LF
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/f05f9c416259d2ac2207702718d29e2df8ad3a2c"><code>f05f9c4</code></a> <b>deps:</b> Bump sha2 from 0.10.9 to 0.11.3</summary>
+
+  > Bumps [sha2](https://github.com/RustCrypto/hashes) from 0.10.9 to 0.11.3.
+  > - [Commits](https://github.com/RustCrypto/hashes/compare/sha2-v0.10.9...sha2-v0.11.3)
+  >
+  > ---
+  > updated-dependencies:
+  > - dependency-name: sha2
+  >   dependency-version: 0.11.3
+  >   dependency-type: direct:production
+  >   update-type: version-update:semver-minor
+  > ...
+
+  </details>
+
+### 👷 CI changes
+
+- [`4a0a0e9`](https://github.com/maicol07/shellgate/commit/4a0a0e9a4ff2e2a29a27dcbaad5be71b6461c3a4) 👷 check, release and build the installer on GitHub
+- [`62f46ed`](https://github.com/maicol07/shellgate/commit/62f46ed5da70fc5577a713d4e512a3e5b0050eeb) 💚 give the tests a git identity
+- [`f2b2c38`](https://github.com/maicol07/shellgate/commit/f2b2c38b5313e453cc7f24f912ab957cf7c2ac2c) 🔧 keep the versions of GPUI out of Dependabot
+- [`0178682`](https://github.com/maicol07/shellgate/commit/0178682b71130f65dd00618a167338fae5305f4e) 🔧 keep resvg at the version of GPUI
+
+### Other changes
+
+- [`e8f3749`](https://github.com/maicol07/shellgate/commit/e8f37494d7e0dbb03ef8a87a3383b0b103dbbefd) 🔧 add the OpenIDEA project icon and ignore per-user state
+
