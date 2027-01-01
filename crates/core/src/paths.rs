@@ -84,3 +84,22 @@ pub fn write_atomic(path: &Path, content: &str) -> Result<(), PathsError> {
     temporary.persist(path).map_err(|e| error(e.error))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_replaced_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("new folder").join("file");
+        for text in ["a long text", "short", "short"] {
+            write_atomic(&file, text).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+        // Where it cannot write, the old one and no temporary file are left.
+        assert!(write_atomic(file.parent().unwrap(), "text").is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "short");
+    }
+}

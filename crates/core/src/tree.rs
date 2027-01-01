@@ -85,3 +85,65 @@ fn sort(level: &mut [Branch]) {
     });
     level.iter_mut().for_each(|b| sort(&mut b.children));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spot(id: &str, kind: Option<Kind>) -> Spot {
+        Spot { id: id.into(), name: id.into(), kind, role: None }
+    }
+
+    fn item(id: &str, kind: Kind, place: Vec<Spot>) -> Item {
+        Item {
+            id: id.into(),
+            name: id.into(),
+            kind,
+            group: String::new(),
+            detail: String::new(),
+            path: Vec::new(),
+            place,
+            role: None,
+            public_ip: None,
+            site: None,
+            tags: Vec::new(),
+            notes: None,
+            last_used: None,
+            production: false,
+            editable: true,
+            state: None,
+            source: None,
+            actions: Vec::new(),
+            logs: false,
+            files: false,
+            blocked: None,
+        }
+    }
+
+    #[test]
+    fn connections_are_under_what_they_are_in() {
+        let work = || spot("Work", None);
+        let inside = || vec![work(), spot("server", Some(Kind::Server))];
+        let items = [
+            item("web", Kind::Container, inside()),
+            item("db", Kind::Container, inside()),
+            item("server", Kind::Server, vec![work()]),
+            item("alone", Kind::Server, vec![spot("Home", None)]),
+        ];
+        let ids = |level: &[Branch]| level.iter().map(|b| b.spot.id.clone()).collect::<Vec<_>>();
+        let mut all = tree(&items, |_| true);
+        assert_eq!(ids(&all), ["Home", "Work"]);
+        // The server is one branch, both as a place and as a connection.
+        let server = &all[1].children[0];
+        assert_eq!((all[1].children.len(), all[1].count, server.count), (1, 3, 2));
+        assert_eq!((ids(&server.children), server.containers()), (vec!["db".into(), "web".into()], 2));
+        assert_eq!(server.item.map(|i| i.id.as_str()), Some("server"));
+
+        add_empty(&mut all, &[vec![work()], vec![work(), spot("Empty", None)]]);
+        assert_eq!((all.len(), all[1].children.len(), all[1].count), (2, 2, 3));
+
+        // What holds a wanted one is there, even if it is not wanted.
+        let some = tree(&items, |i| i.id == "db");
+        assert_eq!((ids(&some), ids(&some[0].children)), (vec!["Work".into()], vec!["server".into()]));
+    }
+}

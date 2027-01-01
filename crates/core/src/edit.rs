@@ -333,3 +333,85 @@ fn write_notes(dir: &Path, notes: &str) -> Result<(), EditError> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft() -> Draft {
+        let login = LoginDraft::User("me".into());
+        let ssh = SshDraft { host: Some("h.example".into()), port: 22, gateway: None, login };
+        Draft { name: "Web".into(), category: "c".into(), ssh: Some(ssh), ..Default::default() }
+    }
+
+    #[test]
+    fn what_is_not_valid_is_refused() {
+        assert!(draft().check().is_ok());
+        type Change = fn(&mut Draft);
+        let wrong: [(&str, Change); 7] = [
+            ("name", |d| d.name = " ".into()),
+            ("name", |d| d.name = "a\nb".into()),
+            ("tag", |d| d.tags = vec!["ok".into(), String::new()]),
+            ("host name", |d| d.ssh.as_mut().unwrap().host = Some("-oProxyCommand=x".into())),
+            ("host name", |d| d.ssh.as_mut().unwrap().host = Some(String::new())),
+            ("port", |d| d.ssh.as_mut().unwrap().port = 0),
+            ("user name", |d| d.ssh.as_mut().unwrap().login = LoginDraft::User("a b".into())),
+        ];
+        for (field, change) in wrong {
+            let mut draft = draft();
+            change(&mut draft);
+            assert!(matches!(draft.check(), Err(EditError::Invalid(f)) if f == field), "{draft:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_keeps_what_it_is_not_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let (entry, store) = (vault.join("stores/x/entry.json"), vault.join("stores/x/store.json"));
+        create(&vault, "x", &draft(), "now").unwrap();
+        for file in [&entry, &store] {
+            let mut value = read(file).unwrap();
+            value["future"] = json!({"kept": 1});
+            value["identity"]["identityStore"]["sshIdentity"] = json!({"type": "file"});
+            write(file, &value).unwrap();
+        }
+        let before = std::fs::read(&entry).unwrap();
+
+        let mut new = draft();
+        let ssh = new.ssh.as_mut().unwrap();
+        (ssh.port, ssh.login) = (23, LoginDraft::User("you".into()));
+        new.notes = "note".into();
+        update(&vault, "x", &draft(), &new).unwrap();
+        let changed = read(&store).unwrap();
+        let login = &changed["identity"]["identityStore"];
+        assert_eq!(
+            (&changed["port"], &changed["host"], &changed["future"]["kept"]),
+            (&json!(23), &json!("h.example"), &json!(1))
+        );
+        assert_eq!((&login["username"], &login["sshIdentity"]["type"]), (&json!("you"), &json!("file")));
+        assert_eq!(std::fs::read(&entry).unwrap(), before, "nothing in it has changed");
+        assert_eq!(std::fs::read_to_string(vault.join("stores/x/notes.md")).unwrap(), "note");
+
+        update(&vault, "x", &new, &Draft { notes: String::new(), ..new.clone() }).unwrap();
+        assert!(!vault.join("stores/x/notes.md").exists());
+    }
+
+    #[test]
+    fn a_category_goes_only_when_what_is_in_it_has_a_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        create_category(&vault, "c", ("Old", "top", None), "now").unwrap();
+        create_category(&vault, "inner", ("Inner", "c", None), "now").unwrap();
+        create(&vault, "x", &draft(), "now").unwrap();
+
+        assert!(matches!(delete_category(&vault, "c", "top", None), Err(EditError::NoOtherCategory)));
+        assert!(category_file(&vault, "c").exists());
+        assert_eq!(read(&category_file(&vault, "inner")).unwrap()["parentUuid"], "c");
+
+        delete_category(&vault, "c", "top", Some("other")).unwrap();
+        assert!(!category_file(&vault, "c").exists());
+        assert_eq!(read(&category_file(&vault, "inner")).unwrap()["parentUuid"], "top");
+        assert_eq!(read(&vault.join("stores/x/entry.json")).unwrap()["categoryUuid"], "other");
+    }
+}

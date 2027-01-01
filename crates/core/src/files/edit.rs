@@ -95,3 +95,44 @@ pub fn editors() -> Vec<(&'static str, PathBuf)> {
     found.dedup_by_key(|(name, _)| *name);
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_of_others_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (original, copy) = (dir.path().join("original"), dir.path().join("copy").join("file"));
+        std::fs::create_dir(copy.parent().unwrap()).unwrap();
+        for file in [&original, &copy] {
+            std::fs::write(file, "first").unwrap();
+        }
+        let version = |file: &Path| local::version(&file.to_string_lossy()).unwrap().unwrap();
+        // As `start` makes it, but away from the folder of the user.
+        let edit = Edit {
+            path: original.to_string_lossy().into_owned(),
+            local: copy.clone(),
+            original: version(&original),
+            saved: version(&copy),
+        };
+        let files = Files::local();
+        assert_eq!(edit.changed(), None);
+
+        std::fs::write(&copy, "mine, longer").unwrap();
+        assert!(edit.changed().is_some());
+        let sent = edit.send(&files, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "mine, longer");
+        assert_eq!(sent.changed(), None);
+
+        std::fs::write(&original, "of someone else").unwrap();
+        std::fs::write(&copy, "mine again").unwrap();
+        assert!(sent.send(&files, false).is_err());
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "of someone else");
+        sent.send(&files, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "mine again");
+
+        sent.end();
+        assert!(!copy.exists() && original.exists());
+    }
+}
