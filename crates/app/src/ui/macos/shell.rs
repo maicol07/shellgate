@@ -22,7 +22,10 @@ use super::symbols::symbol;
 use crate::{
     hub::{Colors, icon_button},
     motion::enter,
-    ui::{Body, FontIcon, Handler, Header, Place, ScrollViewer, SearchBox, Shell, Sidebar, TEXT, TabIcon, Tabs},
+    ui::{
+        Body, Button, FontIcon, Handler, Header, Place, ScrollViewer, SearchBox, Shell, Sidebar, TEXT, TabIcon, Tabs,
+        ToolTipExt,
+    },
 };
 
 /// The height of the bar, with the buttons of the window in the middle of it.
@@ -152,11 +155,14 @@ fn strip(tabs: Tabs) -> Option<impl IntoElement> {
         let on_close = on_close.clone();
         let close = tab.can_close.then(|| {
             let label = tr!("Close %{name}", name = tab.label);
-            icon_button("close", glyphs::CHROME_CLOSE, label).on_click(move |_, window, cx| {
+            let icon = FontIcon::new(glyphs::CANCEL).font_size(9.0).into_any_element();
+            let close = Button::new("close").subtle().accessibility_label(label.clone()).content(icon);
+            let close = close.on_click(move |_, window, cx| {
                 // Or it would also choose the tab.
                 cx.stop_propagation();
                 on_close(index, window, cx);
-            })
+            });
+            close.tool_tip(("close", 1usize), label).below()
         });
         let close = close.map(|close| div().id(tab.id).child(close));
         Tab::new().label(tab.label).flex_1().prefix(div().pl(px(8.0)).child(icon)).suffix(div().children(close))
