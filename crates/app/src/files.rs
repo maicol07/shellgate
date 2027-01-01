@@ -9,15 +9,13 @@ use std::{
 };
 
 use crate::ui::{
-    Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity,
-    ListView, ProgressBar, ProgressRing, ScrollViewer, SelectionMode, SuggestBox, TextBox, icons::glyphs,
+    Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FileList, FontIcon, InfoBar,
+    InfoBarSeverity, ProgressBar, ProgressRing, ScrollViewer, SuggestBox, TextBox, icons::glyphs,
 };
 use gpui::{
-    AnyElement, AsyncApp, Bounds, ClipboardEntry, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle,
-    IntoElement, MouseButton, ParentElement, Point, SharedString, Styled, Task, WeakEntity, Window, div, prelude::*,
-    px,
+    AnyElement, AsyncApp, ClipboardEntry, Context, IntoElement, ParentElement, SharedString, Styled, Task, WeakEntity,
+    div, prelude::*, px,
 };
-use jiff::{Timestamp, tz::TimeZone};
 use shellgate_core::{
     Edit, Expected, FileEntry, FileKind, Files, FilesError, Item, Progress, Start, copy_dir, copy_file, editors, pick,
 };
@@ -28,7 +26,6 @@ use crate::{
     staging, text, ui,
 };
 
-const ROW_HEIGHT: f32 = 32.0;
 const SUGGESTIONS: usize = 30;
 /// How often progress is shown.
 const TICK: Duration = Duration::from_millis(200);
@@ -52,7 +49,6 @@ pub struct Browser {
     dragged: Option<Picked>,
     /// What is on the clipboard, as long as its number is this one.
     copied: Option<(Picked, u32)>,
-    focus: Option<[FocusHandle; 2]>,
     /// The list that takes the focus: the file that had it is no longer there.
     refocus: Option<usize>,
 }
@@ -62,12 +58,6 @@ pub struct Browser {
 struct Picked {
     from: Arc<Files>,
     entries: Vec<(String, FileEntry)>,
-}
-
-/// A row that the mouse begins to drag.
-struct DraggedRow {
-    side: usize,
-    index: usize,
 }
 
 struct Pane {
@@ -191,7 +181,6 @@ impl Hub {
     /// Shows the files of a connection, next to those of this PC.
     pub fn browse(&mut self, item: &Item, cx: &mut Context<Self>) {
         let browser = &mut self.browser;
-        browser.focus.get_or_insert_with(|| [cx.focus_handle(), cx.focus_handle()]);
         if browser.owner == item.id {
             return;
         }
@@ -360,16 +349,12 @@ impl Hub {
         cx.notify();
     }
 
-    /// The selected files, or only `entry` if it is not one of them.
-    fn picked(&self, side: usize, entry: Option<&FileEntry>) -> Option<Picked> {
+    fn picked(&self, side: usize, rows: &[usize]) -> Option<Picked> {
         let pane = &self.browser.panes[side];
-        let mut entries = pane.chosen();
-        if let Some(entry) = entry.filter(|e| !entries.contains(e)) {
-            entries = vec![entry.clone()];
-        }
+        let entries: Vec<_> =
+            rows.iter().filter_map(|row| pane.entries.get(*row)).map(|e| (pane.path.clone(), e.clone())).collect();
         // The drives of this PC are not files.
         let usable = !entries.is_empty() && !pane.path.is_empty();
-        let entries = entries.into_iter().map(|e| (pane.path.clone(), e)).collect();
         pane.files.clone().filter(|_| usable).map(|from| Picked { from, entries })
     }
 
@@ -394,22 +379,14 @@ impl Hub {
     }
 
     /// Files of this PC, from another program.
-    fn receive_paths(&mut self, paths: &ExternalPaths, side: usize, name: Option<&str>, cx: &mut Context<Self>) {
-        self.receive(Picked { from: Arc::new(Files::local()), entries: pick(paths.paths()) }, side, name, cx);
+    fn receive_paths(&mut self, paths: &[PathBuf], side: usize, name: Option<&str>, cx: &mut Context<Self>) {
+        self.receive(Picked { from: Arc::new(Files::local()), entries: pick(paths) }, side, name, cx);
     }
 
-    fn dropped(&mut self, paths: &ExternalPaths, side: usize, name: Option<&str>, cx: &mut Context<Self>) {
+    fn dropped(&mut self, paths: &[PathBuf], side: usize, name: Option<&str>, cx: &mut Context<Self>) {
         match self.browser.dragged.take() {
             Some(picked) => self.receive(picked, side, name, cx),
             None => self.receive_paths(paths, side, name, cx),
-        }
-    }
-
-    /// A row that never left the window.
-    fn dropped_row(&mut self, row: &DraggedRow, side: usize, name: Option<&str>, cx: &mut Context<Self>) {
-        let entry = self.browser.panes[row.side].entries.get(row.index);
-        if let Some(picked) = entry.and_then(|e| self.picked(row.side, Some(e))) {
-            self.receive(picked, side, name, cx);
         }
     }
 
@@ -422,7 +399,7 @@ impl Hub {
         let paths =
             entries.filter_map(|e| if let ClipboardEntry::ExternalPaths(paths) = e { Some(paths) } else { None });
         match paths.last() {
-            Some(paths) => self.receive_paths(&paths, side, None, cx),
+            Some(paths) => self.receive_paths(paths.paths(), side, None, cx),
             None => {
                 self.browser.panes[side].error = Some(tr!("There are no files on the clipboard."));
                 cx.notify();
@@ -431,7 +408,7 @@ impl Hub {
     }
 
     fn copy_out(&mut self, side: usize, cx: &mut Context<Self>) {
-        let Some(picked) = self.picked(side, None) else { return };
+        let Some(picked) = self.picked(side, &self.browser.panes[side].selected) else { return };
         let offer = self.offer(&picked, cx);
         // Windows calls the window back: nothing can be borrowed here.
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -457,24 +434,12 @@ impl Hub {
         .detach();
     }
 
-    fn drag_out(&mut self, row: &DraggedRow, cx: &mut Context<Self>) {
-        let side = row.side;
-        let entry = self.browser.panes[side].entries.get(row.index);
-        let Some(picked) = entry.and_then(|e| self.picked(side, Some(e))) else { return };
+    /// What other programs can take of a drag that begins.
+    fn drag(&mut self, side: usize, rows: &[usize], cx: &mut Context<Self>) -> Option<Offer> {
+        let picked = self.picked(side, rows)?;
         let offer = self.offer(&picked, cx);
         self.browser.dragged = Some(picked);
-        // As in `copy_out`. It ends when the button is released.
-        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let result = exchange::drag(offer);
-            let _ = hub.update(cx, |hub, cx| {
-                hub.browser.dragged = None;
-                if let Err(error) = result {
-                    hub.browser.panes[side].error = Some(error.message().into());
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        Some(offer)
     }
 
     /// What another program receives. It asks for the files from a thread of its own.
@@ -738,11 +703,9 @@ impl Hub {
         if known.is_empty() { "notepad.exe".into() } else { known.swap_remove(chosen.unwrap_or(0)).1 }
     }
 
-    pub fn files_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if let (Some(side), Some(focus)) = (self.browser.refocus.take(), &self.browser.focus) {
-            window.focus(&focus[side], cx);
-        }
-        let panes = [0, 1].map(|side| self.pane(side, colors, cx));
+    pub fn files_page(&mut self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let refocus = self.browser.refocus.take();
+        let panes = [0, 1].map(|side| self.pane(side, refocus == Some(side), colors, cx));
         let mut page = div()
             .size_full()
             .flex()
@@ -763,7 +726,7 @@ impl Hub {
         page.into_any_element()
     }
 
-    fn pane(&self, side: usize, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn pane(&self, side: usize, takes_keys: bool, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let pane = &self.browser.panes[side];
         let mut out = div()
             .flex_1()
@@ -796,7 +759,7 @@ impl Hub {
             let text = tr!("There are more files, which are not shown.");
             out = out.child(div().text_size(crate::ui::SMALL).text_color(colors.secondary).child(text));
         }
-        out.child(self.entry_list(side, colors, cx)).child(self.commands(side, cx))
+        out.child(ui::surface(colors.card, self.entry_list(side, takes_keys, cx))).child(self.commands(side, cx))
     }
 
     fn system_row(&self, side: usize, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -898,48 +861,45 @@ impl Hub {
             .child(new)
     }
 
-    fn entry_list(&self, side: usize, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn entry_list(&self, side: usize, takes_keys: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let pane = &self.browser.panes[side];
-        let (rows, labels) = (pane.entries.clone(), pane.entries.clone());
-        let (row_hub, hub) = (cx.entity(), cx.entity());
-        let zone = TimeZone::system();
-        // The scroll position belongs to the directory.
-        let id = SharedString::from(format!("entries/{side}/{}", pane.path));
-        let list = ListView::new(id, rows.len(), move |index, _, _| {
-            entry_row(side, index, &rows[index], colors, &zone, row_hub.clone())
-        })
-        .selection_mode(SelectionMode::Extended)
-        .selected(pane.selected.clone())
-        .item_label(move |index| labels[index].name.clone().into())
-        .on_selection_changed(move |event, _, cx| {
-            let selected = event.selected.clone();
-            hub.update(cx, |hub, cx| {
-                hub.browser.panes[side].selected = selected;
-                cx.notify();
-            })
-        })
-        .size_full();
-        let over = colors.stroke;
+        let (select, open, drag, end, drop) = (cx.entity(), cx.entity(), cx.entity(), cx.entity(), cx.entity());
+        let list = FileList {
+            id: ["files-0", "files-1"][side],
+            place: pane.path.clone().into(),
+            entries: pane.entries.clone(),
+            selected: pane.selected.clone(),
+            takes_keys,
+            on_select: Rc::new(move |rows, cx| {
+                select.update(cx, |hub, cx| {
+                    hub.browser.panes[side].selected = rows;
+                    cx.notify();
+                })
+            }),
+            on_open: Rc::new(move |row, cx| {
+                open.update(cx, |hub, cx| {
+                    if let Some(entry) = hub.browser.panes[side].entries.get(row).cloned() {
+                        hub.open_entry(side, &entry, cx);
+                    }
+                })
+            }),
+            on_drag: Rc::new(move |rows, cx| drag.update(cx, |hub, cx| hub.drag(side, &rows, cx))),
+            on_drag_end: Rc::new(move |error, cx| {
+                end.update(cx, |hub, cx| {
+                    hub.browser.dragged = None;
+                    if error.is_some() {
+                        hub.browser.panes[side].error = error;
+                        cx.notify();
+                    }
+                })
+            }),
+            on_drop: Rc::new(move |(paths, into), cx| {
+                drop.update(cx, |hub, cx| hub.dropped(&paths, side, into.as_deref(), cx))
+            }),
+        };
         div()
             .flex_1()
             .min_h(px(0.0))
-            .rounded(px(4.0))
-            .when_some(self.browser.focus.as_ref(), |list, focus| list.track_focus(&focus[side]))
-            // Windows drags in place of GPUI, so that other programs can take the files.
-            .on_drag_move(cx.listener(move |hub, event: &DragMoveEvent<DraggedRow>, window, cx| {
-                let row = event.drag(cx);
-                // On macOS GPUI drags inside the window, and other programs only take over outside.
-                let inside = Bounds::new(Point::default(), window.viewport_size()).contains(&event.event.position);
-                if row.side == side && (cfg!(windows) || !inside) {
-                    let row = DraggedRow { side, index: row.index };
-                    cx.stop_active_drag(window);
-                    hub.drag_out(&row, cx);
-                }
-            }))
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(over))
-            .on_drop(cx.listener(move |hub, paths: &ExternalPaths, _, cx| hub.dropped(paths, side, None, cx)))
-            .drag_over::<DraggedRow>(move |style, _, _, _| style.bg(over))
-            .on_drop(cx.listener(move |hub, row: &DraggedRow, _, cx| hub.dropped_row(row, side, None, cx)))
             .on_key_down(cx.listener(
                 move |hub, event: &gpui::KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
                     "c" if event.keystroke.modifiers.secondary(cx) => hub.copy_out(side, cx),
@@ -969,7 +929,7 @@ impl Hub {
             .content(tr!("Copy to %{system}", system = other.name))
             .disabled(!copies)
             .on_click(cx.listener(move |hub, _, _, cx| {
-                if let Some(picked) = hub.picked(side, None) {
+                if let Some(picked) = hub.picked(side, &hub.browser.panes[side].selected) {
                     hub.receive(picked, 1 - side, None, cx);
                 }
             }));
@@ -1172,66 +1132,6 @@ fn copy_entry(job: &Job, dir: &str, entry: &FileEntry, progress: &Progress) -> R
         }
         FileKind::Special => Err(FilesError::Unsupported("copying a special file")),
     }
-}
-
-fn entry_row(
-    side: usize,
-    index: usize,
-    entry: &FileEntry,
-    colors: Colors,
-    zone: &TimeZone,
-    hub: gpui::Entity<Hub>,
-) -> AnyElement {
-    let glyph = match entry.kind {
-        FileKind::Dir => glyphs::FOLDER,
-        FileKind::File => glyphs::DOCUMENT,
-        FileKind::Special => glyphs::LINK,
-    };
-    let small = |width: f32, text: String| {
-        div().flex_none().w(px(width)).truncate().text_size(crate::ui::SMALL).text_color(colors.secondary).child(text)
-    };
-    let size = if entry.kind == FileKind::File {
-        humansize::format_size(entry.size, humansize::WINDOWS)
-    } else {
-        String::new()
-    };
-    let time = entry.modified.and_then(|t| Timestamp::from_second(i64::try_from(t).ok()?).ok());
-    let time =
-        time.map(|t| t.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-    let (opened, hub_over, into) = (entry.clone(), hub.clone(), entry.name.clone());
-    let (hub_row, name) = (hub.clone(), entry.name.clone());
-    let row = div()
-        .id(("entry", index))
-        .w_full()
-        .h(px(ROW_HEIGHT))
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .child(FontIcon::new(glyph).font_size(16.0))
-        // A name can contain line breaks.
-        .child(div().flex_1().min_w(px(0.0)).truncate().child(entry.name.replace(char::is_control, "\u{FFFD}")))
-        .child(small(64.0, entry.owner.clone()))
-        .child(small(72.0, size))
-        .child(small(112.0, time))
-        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-            if event.click_count == 2 {
-                hub.update(cx, |hub, cx| hub.open_entry(side, &opened, cx));
-            }
-        })
-        .on_drag(DraggedRow { side, index }, |_, _, _, cx| cx.new(|_| Empty));
-    if entry.kind != FileKind::Dir {
-        return row.into_any_element();
-    }
-    row.rounded(px(4.0))
-        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(colors.stroke))
-        .on_drop(move |paths: &ExternalPaths, _, cx| {
-            hub_over.update(cx, |hub, cx| hub.dropped(paths, side, Some(&into), cx))
-        })
-        .drag_over::<DraggedRow>(move |style, _, _, _| style.bg(colors.stroke))
-        .on_drop(move |row: &DraggedRow, _, cx| {
-            hub_row.update(cx, |hub, cx| hub.dropped_row(row, side, Some(&name), cx))
-        })
-        .into_any_element()
 }
 
 fn status_row(label: SharedString, colors: Colors) -> gpui::Div {

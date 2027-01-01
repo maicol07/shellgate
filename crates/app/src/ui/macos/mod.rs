@@ -5,6 +5,7 @@ mod appkit;
 mod buttons;
 mod dialogs;
 mod fields;
+mod files;
 mod layout;
 mod menus;
 mod page;

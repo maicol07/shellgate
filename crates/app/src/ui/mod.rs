@@ -4,6 +4,7 @@
 mod buttons;
 mod component;
 mod fields;
+mod files;
 mod layout;
 mod page;
 mod shell;
@@ -17,6 +18,7 @@ use component::component;
 pub use fields::{
     CheckBox, ComboBox, NumberBox, PasswordBox, RadioButtons, SearchBox, SuggestBox, TextBox, ToggleSwitch,
 };
+pub use files::FileList;
 pub use layout::{ScrollViewer, SelectorBar};
 pub use page::{
     Expander, ListGroup, ListStyle, Panel, Scope, Scopes, SettingsCard, SettingsExpander, SettingsGroup, SettingsIcon,

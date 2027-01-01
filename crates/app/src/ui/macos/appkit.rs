@@ -19,7 +19,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSColor, NSComboBoxDelegate, NSControl,
-    NSControlTextEditingDelegate, NSEventType, NSTextField, NSTextFieldDelegate, NSTextView, NSView,
+    NSControlTextEditingDelegate, NSEventType, NSScrollView, NSTableView, NSTextField, NSTextFieldDelegate, NSTextView,
+    NSView,
 };
 use objc2_foundation::{NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString};
 
@@ -227,7 +228,9 @@ define_class!(
 
         #[unsafe(method(passOn))]
         fn pass_on(&self) {
-            let (Some(window), Some(control)) = (self.window(), self.subviews().firstObject()) else { return };
+            let (Some(window), Some(shown)) = (self.window(), self.subviews().firstObject()) else { return };
+            let inside = shown.downcast_ref::<NSScrollView>().and_then(|scroll| scroll.documentView());
+            let control = inside.unwrap_or(shown);
             let me: *const Self = self;
             // The user may have gone elsewhere.
             if window.firstResponder().is_some_and(|first| std::ptr::eq(Retained::as_ptr(&first).cast(), me)) {
@@ -236,6 +239,16 @@ define_class!(
         }
     }
 );
+
+/// A table moves inside this.
+fn scrolled(table: &NSControl, main: MainThreadMarker) -> Retained<NSView> {
+    let scroll = NSScrollView::new(main);
+    scroll.setDrawsBackground(false);
+    scroll.setHasVerticalScroller(true);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDocumentView(Some(table));
+    Retained::into_super(scroll)
+}
 
 /// A control, for as long as it is shown.
 pub struct Native {
@@ -265,11 +278,16 @@ impl Native {
             // SAFETY: `initWithFrame:` is the designated initializer of `NSView`.
             let holder: Retained<Holder> = unsafe { msg_send![Holder::alloc(main), initWithFrame: frame] };
             holder.setWantsLayer(true);
-            control.setFrame(NSRect::new(NSPoint::new(ROOM, ROOM), size));
-            control.setAutoresizingMask(
+            let shown = if control.downcast_ref::<NSTableView>().is_some() {
+                scrolled(&control, main)
+            } else {
+                control.clone().into_super()
+            };
+            shown.setFrame(NSRect::new(NSPoint::new(ROOM, ROOM), size));
+            shown.setAutoresizingMask(
                 NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
             );
-            holder.addSubview(&control);
+            holder.addSubview(&shown);
             let target = Target::alloc(main).set_ivars(Heard::default());
             // SAFETY: `init` is the designated initializer of `NSObject`.
             let target: Retained<Target> = unsafe { msg_send![super(target), init] };
@@ -337,6 +355,18 @@ impl Native {
 
     /// As wide as its content, or as `width`.
     pub fn element(&self, width: Option<f32>, cx: &mut App) -> Div {
+        // Now, and not at the start: some have nothing inside then.
+        let size = self.control.fittingSize();
+        let width = width.unwrap_or(size.width as f32);
+        self.within(div().flex_none().w(px(width)).h(px(size.height as f32)), cx)
+    }
+
+    /// As large as what it is in.
+    pub fn fill(&self, cx: &mut App) -> Div {
+        self.within(div().size_full(), cx)
+    }
+
+    fn within(&self, space: Div, cx: &mut App) -> Div {
         let color = behind(cx);
         if self.behind.replace(Some(color)) != Some(color) {
             let rgb = gpui::Rgba::from(color);
@@ -350,11 +380,7 @@ impl Native {
         let takes_keys = self.control.acceptsFirstResponder() && self.control.isEnabled();
         let focus = self.view.focus_handle(cx).tab_stop(takes_keys);
         let room = px(ROOM as f32);
-        // Now, and not at the start: some have nothing inside then.
-        let size = self.control.fittingSize();
-        let box_of = div().flex_none().h(px(size.height as f32));
-        let width = width.unwrap_or(size.width as f32);
-        box_of.w(px(width)).relative().child(
+        space.relative().child(
             div()
                 .absolute()
                 .top(-room)

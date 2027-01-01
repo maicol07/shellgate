@@ -197,7 +197,7 @@ impl Hub {
             crate::ui::ScrollViewer::new(id).child(content).into_any_element()
         };
         let content = match part {
-            Part::Files => self.files_page(colors, window, cx),
+            Part::Files => self.files_page(colors, cx),
             Part::Inside => {
                 let group = Group { id: item.id.clone(), name: "".into(), count: 0, systems: below };
                 let list = self.branches(vec![group], &item.id, true, colors, window, cx);

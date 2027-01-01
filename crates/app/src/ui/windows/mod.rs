@@ -2,6 +2,7 @@
 
 mod buttons;
 mod fields;
+mod files;
 mod layout;
 mod page;
 mod shell;

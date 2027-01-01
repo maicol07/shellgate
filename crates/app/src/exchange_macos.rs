@@ -87,7 +87,22 @@ pub fn clipboard_number() -> u32 {
     NSPasteboard::generalPasteboard().changeCount() as u32
 }
 
-/// Gives the drag that is going on to macOS, which follows the mouse from here.
+/// What macOS gives to a program for each of them, and whether it is a directory.
+pub fn writers(offer: Offer) -> Vec<(Retained<ProtocolObject<dyn NSPasteboardWriting>>, bool)> {
+    match offer {
+        Offer::Paths(paths) => paths.iter().map(|p| (ProtocolObject::from_retained(url(p)), p.is_dir())).collect(),
+        Offer::Remote(names, fetch) => {
+            let source = Arc::new(Source { fetch, staged: Mutex::new(None) });
+            let promise = |(name, is_dir): (String, bool)| {
+                (ProtocolObject::from_retained(promise(name, is_dir, source.clone())), is_dir)
+            };
+            names.into_iter().map(promise).collect()
+        }
+    }
+}
+
+/// Gives the drag that is going on to macOS, which follows the mouse from here. The lists of AppKit drag by themselves.
+#[cfg_attr(not(feature = "winui"), allow(dead_code))]
 pub fn drag(offer: Offer) -> Result<(), Error> {
     let main = MainThreadMarker::new().ok_or(Error("not on the main thread"))?;
     let no_window = Error("there is no window to drag from");
@@ -106,16 +121,7 @@ pub fn drag(offer: Offer) -> Result<(), Error> {
         1.0,
     )
     .ok_or(Error("macOS did not start the drag"))?;
-    let writers: Vec<(Retained<ProtocolObject<dyn NSPasteboardWriting>>, bool)> = match offer {
-        Offer::Paths(paths) => paths.iter().map(|p| (ProtocolObject::from_retained(url(p)), p.is_dir())).collect(),
-        Offer::Remote(names, fetch) => {
-            let source = Arc::new(Source { fetch, staged: Mutex::new(None) });
-            let promise = |(name, is_dir): (String, bool)| {
-                (ProtocolObject::from_retained(promise(name, is_dir, source.clone())), is_dir)
-            };
-            names.into_iter().map(promise).collect()
-        }
-    };
+    let writers = writers(offer);
     let at = view.convertPoint_fromView(place, None);
     let frame = NSRect::new(NSPoint::new(at.x - 16.0, at.y - 16.0), NSSize::new(32.0, 32.0));
     let items: Vec<_> = writers
