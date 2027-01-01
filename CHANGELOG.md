@@ -1,5 +1,22 @@
 # Changelog
 
+<a name="0.2.1"></a>
+## [0.2.1](https://github.com/maicol07/shellgate/compare/0.2.0...0.2.1)
+
+> Released on January 01, 2027
+
+### ♻️ Code Refactoring
+
+- [`a01c134`](https://github.com/maicol07/shellgate/commit/a01c134100d8df576e83b00253417893841206bf) **app:** ♻️ move the shared drawing helpers out of the hub
+- [`329148c`](https://github.com/maicol07/shellgate/commit/329148c1301b19cbd8c5737455de8ee25d139c55) **app:** 🚚 group the modules in pages and platform
+- [`a7971d7`](https://github.com/maicol07/shellgate/commit/a7971d7c7da2e4717f72c8cf49045d9a629d7a4c) **app:** ♻️ split the files page in copies, edits and view
+
+### ✅ Tests
+
+- [`0ee7a01`](https://github.com/maicol07/shellgate/commit/0ee7a016156f378440c8a2632fa33d9a71d2b656) **core:** ✅ cover the changes of the vault, the edited files and the tree
+- [`612b077`](https://github.com/maicol07/shellgate/commit/612b0771b4adfd1ef173c64026f63322003b0b0a) **cli:** ✅ run the executable with a home of its own
+- [`87fcef3`](https://github.com/maicol07/shellgate/commit/87fcef3f5a098a055e6c44c35250d0017d46ca05) **app:** ✅ draw and use the whole window with a vault of its own
+
 <a name="0.2.0"></a>
 ## [0.2.0](https://github.com/maicol07/shellgate/compare/0.1.0...0.2.0)
 
