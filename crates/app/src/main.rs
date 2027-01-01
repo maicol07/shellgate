@@ -14,6 +14,8 @@ mod buttons_macos;
 mod category;
 mod cleanup;
 mod details;
+#[cfg(target_os = "macos")]
+mod dialogs_macos;
 #[cfg_attr(not(windows), path = "dock_macos.rs")]
 mod dock;
 #[cfg_attr(not(windows), path = "exchange_macos.rs")]

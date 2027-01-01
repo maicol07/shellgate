@@ -6,6 +6,7 @@ pub use gpui_winui::*;
 #[cfg(target_os = "macos")]
 pub use crate::{
     buttons_macos::{Button, DropDownButton, SplitButton, ToggleButton, ToggleSplitButton},
+    dialogs_macos::ContentDialog,
     icons_macos::FontIcon,
     menus_macos::{
         FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
