@@ -6,17 +6,17 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use gpui::{
-    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Point, Render,
-    SharedString, Styled, Task, WeakEntity, Window, div, prelude::*, px, relative, size,
-};
-use gpui_winui::{
+use crate::ui::{
     AutoSuggestBox, Button, Expander, FontIcon, HorizontalAlignment, InfoBar, InfoBarAction, InfoBarSeverity,
     KeyboardAccelerator, NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewMenuItem,
     ProgressRing, ScrollViewer, ToggleButton, ToolTip, ToolTipExt, ToolTipPlacement, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::{Color, ThemeVariant, keys},
+};
+use gpui::{
+    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Point, Render,
+    SharedString, Styled, Task, WeakEntity, Window, div, prelude::*, px, relative, size,
 };
 use shellgate_core::{
     Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, add_empty,

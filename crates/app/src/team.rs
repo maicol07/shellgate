@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px,
-};
-use gpui_winui::{
+use crate::ui::{
     Button, ComboBox, ContentDialog, ContentDialogButton, ContentDialogResult, ScrollViewer, TextBox, icons::glyphs,
     paint::hsla,
+};
+use gpui::{
+    AnyElement, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px,
 };
 use shellgate_core::{
     Item, KEYRING, Mapped, Named, Publication, SharedPassword, SharedState, create_team, forget_password, visible,

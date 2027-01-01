@@ -2,11 +2,11 @@
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
+use crate::ui::{Button, ProgressRing, TextBox};
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, IntoElement, ListHorizontalSizingBehavior, ParentElement, Styled,
     Task, UniformListScrollHandle, WeakEntity, div, prelude::*, px, uniform_list,
 };
-use gpui_winui::{Button, ProgressRing, TextBox};
 use shellgate_core::{Catalog, Item, LOG_LINES, Log};
 
 use crate::{

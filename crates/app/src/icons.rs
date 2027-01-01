@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
+use crate::ui::{Button, DropDownButton, MenuFlyout, MenuFlyoutItemBase, ProgressRing, TextBox, paint::hsla};
 use gpui::{
     AsyncApp, Context, Image, ImageFormat, ParentElement, PathPromptOptions, SharedString, Styled, WeakEntity, div,
     prelude::*, px,
 };
-use gpui_winui::{Button, DropDownButton, MenuFlyout, MenuFlyoutItemBase, ProgressRing, TextBox, paint::hsla};
 use shellgate_core::{Catalog, IconError, Item, Logos, Png, file_icon, page, repository_icon, site_icon};
 
 use crate::{

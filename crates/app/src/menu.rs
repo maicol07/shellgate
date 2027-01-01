@@ -2,13 +2,13 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::{
-    Context, IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Styled, Window, div, prelude::*,
-};
-use gpui_winui::{
+use crate::ui::{
     FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
     ToggleMenuFlyoutItem,
     icons::{Glyph, glyphs},
+};
+use gpui::{
+    Context, IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Styled, Window, div, prelude::*,
 };
 use shellgate_core::{Action, Catalog, Entrance, Item, Named};
 

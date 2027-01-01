@@ -10,11 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::ui::{InfoBar, InfoBarAction, InfoBarSeverity, icons::glyphs};
 use gpui::{
     AnyElement, Bounds, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Task, Window, canvas, div,
     prelude::*, px,
 };
-use gpui_winui::{InfoBar, InfoBarAction, InfoBarSeverity, icons::glyphs};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use shellgate_core::{LAST_WINDOW, Opener, Terminal, TerminalError, Workspace, shared_window_settings};
 use windows::{

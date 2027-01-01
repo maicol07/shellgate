@@ -1,7 +1,7 @@
 //! Terminals open in a window of their own: only Windows Terminal can stay inside this one.
 
+use crate::ui::InfoBar;
 use gpui::{AnyElement, Context, SharedString, Window};
-use gpui_winui::InfoBar;
 use shellgate_core::{LAST_WINDOW, Opener, TerminalError, Workspace};
 
 use crate::hub::Hub;

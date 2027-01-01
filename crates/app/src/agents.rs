@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
+use crate::ui::{Button, ScrollViewer, TitleBar, ToggleSwitch, WinUiRoot, icons::glyphs, paint::hsla};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Bounds, Context, IntoElement, ParentElement, Render, SharedString, Styled,
     TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
 };
-use gpui_winui::{Button, ScrollViewer, TitleBar, ToggleSwitch, WinUiRoot, icons::glyphs, paint::hsla};
 use shellgate_core::{Approval, Catalog, Item, Permission, Record, Request, Settings, visible};
 
 use crate::{

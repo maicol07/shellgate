@@ -1,11 +1,11 @@
 //! Opening a terminal in another way, and running the scripts of the vault.
 
-use gpui::{App, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
-use gpui_winui::{
+use crate::ui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, FlyoutPlacementMode, FontIcon,
     MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ScrollViewer, ToggleSplitButton, ToolTip, ToolTipExt,
     icons::glyphs, paint::hsla, theme::Thickness,
 };
+use gpui::{App, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
 use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
 
 use crate::{

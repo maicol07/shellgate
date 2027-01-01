@@ -1,7 +1,7 @@
 //! Creates, changes and deletes the categories of a vault.
 
+use crate::ui::{ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, icons::glyphs};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString};
-use gpui_winui::{ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, icons::glyphs};
 use shellgate_core::{Catalog, CategoryDraft, Named};
 
 use crate::{

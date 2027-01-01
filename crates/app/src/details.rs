@@ -2,14 +2,14 @@
 
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div,
-    prelude::*, px,
-};
-use gpui_winui::{
+use crate::ui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity, ProgressRing,
     RadioButtons, ScrollViewer, ToolTip, ToolTipExt,
     icons::{Glyph, glyphs},
+};
+use gpui::{
+    AnyElement, AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div,
+    prelude::*, px,
 };
 use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
 

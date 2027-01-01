@@ -2,14 +2,14 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, AsyncApp, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, WeakEntity,
-    Window, div, prelude::*, px, relative,
-};
-use gpui_winui::{
+use crate::ui::{
     Button, ComboBox, Expander, FontIcon, HorizontalAlignment, SystemBackdrop, TextBox, ToggleSwitch, WinUiRoot,
     icons::{Glyph, glyphs},
     theme::Thickness,
+};
+use gpui::{
+    AnyElement, App, AsyncApp, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, WeakEntity,
+    Window, div, prelude::*, px, relative,
 };
 use shellgate_core::{
     Language, Logos, Settings, Terminal, Workspace, bridge_agent, clone, editors, remote_url, running_agents,

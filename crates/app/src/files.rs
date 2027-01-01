@@ -8,14 +8,14 @@ use std::{
     time::Duration,
 };
 
+use crate::ui::{
+    AutoSuggestBox, Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar,
+    InfoBarSeverity, ListView, ProgressBar, ProgressRing, ScrollViewer, SelectionMode, TextBox, icons::glyphs,
+};
 use gpui::{
     AnyElement, AsyncApp, Bounds, ClipboardEntry, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle,
     IntoElement, MouseButton, ParentElement, Point, SharedString, Styled, Task, WeakEntity, Window, div, prelude::*,
     px,
-};
-use gpui_winui::{
-    AutoSuggestBox, Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar,
-    InfoBarSeverity, ListView, ProgressBar, ProgressRing, ScrollViewer, SelectionMode, TextBox, icons::glyphs,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use shellgate_core::{
@@ -825,7 +825,7 @@ impl Hub {
             .update_text_on_select(false)
             .suggestions(labels)
             .on_text_changed(move |text, reason, _, cx| {
-                if reason == gpui_winui::TextChangeReason::UserInput {
+                if reason == crate::ui::TextChangeReason::UserInput {
                     let text = text.clone();
                     typing.update(cx, |hub, cx| {
                         hub.browser.panes[side].query = Some(text);

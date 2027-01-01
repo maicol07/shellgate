@@ -2,10 +2,8 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
+use crate::ui::{Button, ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, InfoBarSeverity, NumberBox};
 use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px};
-use gpui_winui::{
-    Button, ContentDialog, ContentDialogButton, ContentDialogResult, InfoBar, InfoBarSeverity, NumberBox,
-};
 use shellgate_core::{Action, Item, Kind, is_signing_in, refresh};
 
 use crate::{
@@ -279,7 +277,7 @@ impl Hub {
 /// A dot and a word.
 pub fn state(item: &Item, colors: Colors) -> Option<gpui::Div> {
     let state = item.state.as_ref()?;
-    let color = if state.running { gpui_winui::paint::hsla(colors.success) } else { colors.secondary };
+    let color = if state.running { crate::ui::paint::hsla(colors.success) } else { colors.secondary };
     let dot = div().flex_none().size(px(8.0)).rounded_full().bg(color);
     let word = div().text_size(px(12.0)).text_color(color).child(text::state(&state.text));
     Some(div().flex_none().flex().items_center().gap(px(6.0)).child(dot).child(word))

@@ -1,7 +1,7 @@
 //! Creates and changes the entries of a vault.
 
+use crate::ui::{Button, ComboBox, InfoBar, NumberBox, TextBox, TextWrapping};
 use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled, div, px};
-use gpui_winui::{Button, ComboBox, InfoBar, NumberBox, TextBox, TextWrapping};
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
 use crate::{

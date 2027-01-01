@@ -7,14 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::ui::{
+    Button, CheckBox, Expander, FontIcon, HorizontalAlignment, ScrollViewHandle, icons::glyphs, theme::Thickness,
+    visual_state::KeySpline,
+};
 use gpui::{
     AccessibleAction, AnyElement, App, Bounds, Canvas, ContentMask, Context, Div, FocusHandle, Hitbox, HitboxBehavior,
     Hsla, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Role,
     SharedString, Stateful, Styled, Window, canvas, div, fill, point, prelude::*, px, size,
-};
-use gpui_winui::{
-    Button, CheckBox, Expander, FontIcon, HorizontalAlignment, ScrollViewHandle, icons::glyphs, theme::Thickness,
-    visual_state::KeySpline,
 };
 use shellgate_core::{Branch, Item, Kind};
 

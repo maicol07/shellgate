@@ -5,13 +5,13 @@ use std::{
     time::Duration,
 };
 
-use gpui::{
-    AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px,
-};
-use gpui_winui::{
+use crate::ui::{
     Button, FontIcon, ProgressRing, TextBox,
     icons::{Glyph, glyphs},
     paint::hsla,
+};
+use gpui::{
+    AsyncApp, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px,
 };
 use shellgate_core::{
     Entrance, Item, Kind, Named, PortService, Protocol, ServiceDraft, Tunnel, declared_ports, page, web_page,

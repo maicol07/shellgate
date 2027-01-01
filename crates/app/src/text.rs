@@ -1,7 +1,7 @@
 //! Interface text for values that come from the core.
 
+use crate::ui::icons::{Glyph, glyphs};
 use gpui::SharedString;
-use gpui_winui::icons::{Glyph, glyphs};
 use shellgate_core::{
     Action, AskError, BridgeError, Difference, EditError, Failure, FilesError, IconError, Kind, LiveError, Reason,
     RepoError, ResolveError, Role, SyncError, TeamError, TunnelError,

@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
-use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px};
-use gpui_winui::{
+use crate::ui::{
     Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, ProgressRing, ScrollViewer,
 };
+use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px};
 use shellgate_core::{Stale, Why};
 
 use crate::{

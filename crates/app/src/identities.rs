@@ -2,11 +2,11 @@
 
 use std::mem::discriminant;
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
-use gpui_winui::{
+use crate::ui::{
     Button, FontIcon, InfoBar, PasswordBox, ToolTip, ToolTipExt,
     icons::{Glyph, glyphs},
 };
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
 use shellgate_core::{
     Catalog, EditError, IdentityDraft, IdentityInfo, KeyDraft, Mapped, Named, PasswordDraft, SharedState,
 };

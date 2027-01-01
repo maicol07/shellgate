@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
+use crate::ui::{Button, ProgressBar, ProgressRing, icons::glyphs};
 use gpui::{
     AsyncApp, Context, Div, IntoElement, ParentElement, SharedString, Styled, Task, WeakEntity, div, prelude::*, px,
 };
-use gpui_winui::{Button, ProgressBar, ProgressRing, icons::glyphs};
 use shellgate_core::{Amount, Item, LiveError, Metrics};
 
 use crate::{

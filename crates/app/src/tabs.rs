@@ -2,16 +2,16 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gpui::{
-    AnyElement, Context, Div, Image, ImageFormat, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
-    prelude::*, px,
-};
-use gpui_winui::{
+use crate::ui::{
     Button, FontIcon, SelectorBar, SelectorBarItem, TabView, TabViewItem, TabViewWidthMode, TitleBar,
     TitleBarContentAlignment, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::keys,
+};
+use gpui::{
+    AnyElement, Context, Div, Image, ImageFormat, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
+    prelude::*, px,
 };
 use shellgate_core::{Branch, Item, Kind, tree};
 
@@ -238,7 +238,7 @@ impl Hub {
             });
         let scroll = |id: &'static str, content: Div| {
             let content = div().w_full().px(px(24.0)).pb(px(24.0)).child(content);
-            gpui_winui::ScrollViewer::new(id).size_full().child(content).into_any_element()
+            crate::ui::ScrollViewer::new(id).size_full().child(content).into_any_element()
         };
         let content = match part {
             Part::Files => self.files_page(colors, window, cx),
@@ -246,7 +246,7 @@ impl Hub {
                 let group = Group { id: item.id.clone(), name: "".into(), count: 0, systems: below };
                 let list = self.branches(vec![group], &item.id, true, colors, window, cx);
                 let content = div().w_full().px(px(24.0)).pb(px(96.0)).child(list);
-                gpui_winui::ScrollViewer::new("inside")
+                crate::ui::ScrollViewer::new("inside")
                     .track_scroll(&self.tree.scroll)
                     .size_full()
                     .child(content)

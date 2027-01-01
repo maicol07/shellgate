@@ -2,13 +2,13 @@
 
 use std::{path::PathBuf, time::Duration};
 
+use crate::ui::{
+    Button, DropDownButton, HyperlinkButton, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ProgressRing, SplitButton,
+    TextBox, paint::hsla, theme::Thickness,
+};
 use gpui::{
     AsyncApp, Context, IntoElement, ParentElement, PathPromptOptions, SharedString, Styled, WeakEntity, div,
     prelude::*, px,
-};
-use gpui_winui::{
-    Button, DropDownButton, HyperlinkButton, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ProgressRing, SplitButton,
-    TextBox, paint::hsla, theme::Thickness,
 };
 use shellgate_core::{
     Catalog, Difference, Ide, Item, Location, Project, ProjectOrigin, RepoError, Repository, clone_in_terminal,

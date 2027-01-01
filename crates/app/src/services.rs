@@ -1,7 +1,7 @@
 //! Adds and changes the services of XPipe that a connection has.
 
+use crate::ui::InfoBar;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString};
-use gpui_winui::InfoBar;
 use shellgate_core::{PortService, Protocol, ServiceDraft};
 
 use crate::{

@@ -2,13 +2,13 @@
 
 use std::{collections::BTreeSet, rc::Rc};
 
+use crate::ui::{
+    Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, ProgressRing, ScrollViewer, TextBox,
+    icons::glyphs, paint::hsla,
+};
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, Div, IntoElement, ParentElement, SharedString, Styled, WeakEntity,
     Window, div, prelude::*, px,
-};
-use gpui_winui::{
-    Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, ProgressRing, ScrollViewer, TextBox,
-    icons::glyphs, paint::hsla,
 };
 use shellgate_core::{Action, AskError, Entrance, Item, Reply, ask_all, visible};
 

@@ -38,12 +38,13 @@ mod staging;
 mod tabs;
 mod team;
 mod text;
+mod ui;
 
 /// Opens a folder, or a page with the browser of the user.
 const BROWSER: &str = if cfg!(windows) { "explorer.exe" } else { "/usr/bin/open" };
 
+use crate::ui::WinUiRoot;
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use gpui_winui::WinUiRoot;
 use shellgate_core::Settings;
 
 /// What every window of the program needs.
@@ -54,7 +55,7 @@ fn prepare(cx: &mut App) {
         let symbols = include_bytes!("../../../assets/symbols/symbols.ttf");
         cx.text_system().add_fonts(vec![symbols.as_slice().into()]).expect("the font of the icons is valid");
     }
-    gpui_winui::init(cx);
+    crate::ui::init(cx);
     cx.set_reduce_motion(motion::is_reduced());
 }
 
@@ -123,7 +124,7 @@ mod tests {
                 let name = part.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
                 // The catalog has the names in another form, such as `GlobalNavButton`.
                 let plain = name.replace('_', "").to_lowercase();
-                let found = gpui_winui::icons::catalog().iter().find(|i| i.name.to_lowercase() == plain);
+                let found = crate::ui::icons::catalog().iter().find(|i| i.name.to_lowercase() == plain);
                 if let Some(icon) = found {
                     let code = format!("0x{:04X}: ", u32::from(icon.glyph.char()));
                     assert!(drawings.contains(&code), "{name} is not in assets/symbols/build.py");
