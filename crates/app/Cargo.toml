@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "runtime_shaders"] }
 gpui-winui = "=0.1.0"
 serde_json.workspace = true
 shellgate-core = { path = "../core" }
@@ -17,6 +17,7 @@ humansize = "2"
 jiff = "1.1.1"
 tempfile = "3.27.0"
 async-channel = "2.5.0"
+[target."cfg(windows)".dependencies]
 # The version of GPUI.
 raw-window-handle = "0.6"
 # The version of GPUI.
@@ -34,6 +35,41 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
+] }
+
+# The versions of GPUI.
+[target."cfg(target_os = \"macos\")".dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "NSApplication",
+    "NSDragging",
+    "NSDraggingItem",
+    "NSDraggingSession",
+    "NSEvent",
+    "NSFilePromiseProvider",
+    "NSGraphics",
+    "NSImage",
+    "NSPasteboard",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "NSArray",
+    "NSError",
+    "NSFileManager",
+    "NSGeometry",
+    "NSOperation",
+    "NSString",
+    "NSURL",
 ] }
 
 [build-dependencies]

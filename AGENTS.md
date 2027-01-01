@@ -27,7 +27,9 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - A vault script starts only after the user has seen its text, cleaned by `visible`; the approval is for that text (`Script::digest`), not for the entry.
 - A tunnel listens only on `127.0.0.1` and must not outlive the program, even if it is killed: a job on Windows, `process::supervised` on macOS.
 - An icon (connection, category, service or identity) is downloaded, or read from a file, only when the user picks it; the image goes in the vault, never an address to contact. The exception are the logos of the sites (`logo.rs`): off by default, looked for only after a refresh or a change of the setting, only for names that pass `is_public_name`, and kept on this PC. Those in the vault go through `icon::load`, which limits their size.
+- On macOS `exchange_macos.rs`, `dock_macos.rs` and `menu_bar.rs` take the place of `exchange.rs` and `dock.rs`, with the same functions. Files of other systems are promises when dragged to Finder, and are copied first (`staging.rs`) when put on the clipboard, which has no promises that Finder takes.
 - Outside Windows the icons come from `assets/symbols/symbols.ttf`, made by `build.py` there from Fluent UI System Icons: a new glyph goes in its list, and a test checks it. It has the family name of the Windows font, which `gpui-winui` asks for, and an "m", without which GPUI refuses it.
+- Shortcuts use `modifiers.secondary(cx)`, which is Cmd on macOS, never `control`.
 - The OLE calls in `exchange.rs`, on Windows only, are never made inside a GPUI `update`: Windows may call the window back.
 - Team vaults (`team.rs`): only what `Catalog::publication` allows gets in, and `team::problem` checks it again before every commit and push. A new field that can be shared goes in the preview too. A personal password is never used for a system of a team.
 - Categories (`categories.rs`) and services (`services.rs`) follow XPipe: a new category has `sync: true`, or XPipe would take it out of the repository; the default one is never moved or deleted; those of a team are not changed. The default identity of a category (`defaultIdentityStore`) is for the EC2 instances without their own, and the categories inside follow it; one for an AWS profile, which XPipe does not have, comes first (`shellgate/groups.json`). The user that the image tells comes before that of the identity. The `custom` protocol of a service is a command of the vault: it is never run, and only kept as it is.
@@ -45,7 +47,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 
 ## Commands
 
-    cargo test                     # on macOS, until phase 8b, add `-p shellgate-core -p shellgate` here and to clippy
+    cargo test
     cargo test -- --ignored        # this PC's credential store, and the real vault in SHELLGATE_VAULT, read-only
     cargo clippy --all-targets
     cargo run -p shellgate -- ls

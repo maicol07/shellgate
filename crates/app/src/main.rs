@@ -12,7 +12,9 @@ mod branches;
 mod category;
 mod cleanup;
 mod details;
+#[cfg_attr(not(windows), path = "dock_macos.rs")]
 mod dock;
+#[cfg_attr(not(windows), path = "exchange_macos.rs")]
 mod exchange;
 mod files;
 mod form;
@@ -23,6 +25,8 @@ mod live;
 mod log;
 mod many;
 mod menu;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 mod metrics;
 mod motion;
 mod ports;
@@ -34,6 +38,9 @@ mod staging;
 mod tabs;
 mod team;
 mod text;
+
+/// Opens a folder, or a page with the browser of the user.
+const BROWSER: &str = if cfg!(windows) { "explorer.exe" } else { "/usr/bin/open" };
 
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use gpui_winui::WinUiRoot;
@@ -71,6 +78,11 @@ fn main() {
         // A malformed file is reported by the window itself.
         let settings = Settings::load().unwrap_or_default();
         rust_i18n::set_locale(settings::locale(settings.language));
+        #[cfg(target_os = "macos")]
+        {
+            menu_bar::install(cx);
+            cx.activate(true);
+        }
         let backdrop = settings::backdrop(settings.mica_alt);
         WinUiRoot::open_window(options, backdrop, cx, |window, cx| cx.new(|cx| hub::Hub::new(window, cx))).detach();
         cx.on_window_closed(|cx, _| {

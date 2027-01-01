@@ -127,6 +127,8 @@ pub fn ask() {
     });
     gpui_platform::application().run(|cx: &mut App| {
         crate::prepare(cx);
+        #[cfg(target_os = "macos")]
+        cx.activate(true);
         let settings = Settings::load().unwrap_or_default();
         rust_i18n::set_locale(settings::locale(settings.language));
         let options = WindowOptions {
@@ -245,7 +247,7 @@ impl Render for Question {
             .text_size(px(14.0))
             .text_color(colors.primary)
             .child(self.wheel.layer())
-            .child(TitleBar::new("title-bar").title("Shellgate"))
+            .child(TitleBar::new("title-bar").title("Shellgate").window_title_bar(cfg!(target_os = "macos")))
             .child(content)
     }
 }

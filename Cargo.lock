@@ -5916,11 +5916,15 @@ name = "shellgate-app"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "block2 0.6.2",
  "gpui-pre",
  "gpui-pre-platform",
  "gpui-winui",
  "humansize",
  "jiff 1.1.1",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "raw-window-handle",
  "rust-i18n",
  "serde_json",

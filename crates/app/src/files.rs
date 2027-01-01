@@ -9,8 +9,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AsyncApp, ClipboardEntry, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle, IntoElement,
-    MouseButton, ParentElement, SharedString, Styled, Task, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, AsyncApp, Bounds, ClipboardEntry, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle,
+    IntoElement, MouseButton, ParentElement, Point, SharedString, Styled, Task, WeakEntity, Window, div, prelude::*,
+    px,
 };
 use gpui_winui::{
     AutoSuggestBox, Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar,
@@ -404,6 +405,14 @@ impl Hub {
         }
     }
 
+    /// A row that never left the window.
+    fn dropped_row(&mut self, row: &DraggedRow, side: usize, name: Option<&str>, cx: &mut Context<Self>) {
+        let entry = self.browser.panes[row.side].entries.get(row.index);
+        if let Some(picked) = entry.and_then(|e| self.picked(row.side, Some(e))) {
+            self.receive(picked, side, name, cx);
+        }
+    }
+
     fn paste(&mut self, side: usize, cx: &mut Context<Self>) {
         let number = exchange::clipboard_number();
         if let Some((picked, _)) = self.browser.copied.clone().filter(|(_, n)| *n == number) {
@@ -426,7 +435,17 @@ impl Hub {
         let offer = self.offer(&picked, cx);
         // Windows calls the window back: nothing can be borrowed here.
         cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            #[cfg(windows)]
             let result = exchange::copy(offer);
+            #[cfg(not(windows))]
+            let result = match offer {
+                Offer::Paths(paths) => exchange::copy(&paths),
+                Offer::Remote(..) => match Self::stage(&hub, picked.clone(), cx).await {
+                    Some(staged) => exchange::copy_staged(staged),
+                    // The row of the transfer says why.
+                    None => return,
+                },
+            };
             let _ = hub.update(cx, |hub, cx| {
                 match result {
                     Ok(number) => hub.browser.copied = Some((picked, number)),
@@ -920,7 +939,9 @@ impl Hub {
             // Windows drags in place of GPUI, so that other programs can take the files.
             .on_drag_move(cx.listener(move |hub, event: &DragMoveEvent<DraggedRow>, window, cx| {
                 let row = event.drag(cx);
-                if row.side == side {
+                // On macOS GPUI drags inside the window, and other programs only take over outside.
+                let inside = Bounds::new(Point::default(), window.viewport_size()).contains(&event.event.position);
+                if row.side == side && (cfg!(windows) || !inside) {
                     let row = DraggedRow { side, index: row.index };
                     cx.stop_active_drag(window);
                     hub.drag_out(&row, cx);
@@ -928,10 +949,12 @@ impl Hub {
             }))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(over))
             .on_drop(cx.listener(move |hub, paths: &ExternalPaths, _, cx| hub.dropped(paths, side, None, cx)))
+            .drag_over::<DraggedRow>(move |style, _, _, _| style.bg(over))
+            .on_drop(cx.listener(move |hub, row: &DraggedRow, _, cx| hub.dropped_row(row, side, None, cx)))
             .on_key_down(cx.listener(
                 move |hub, event: &gpui::KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
-                    "c" if event.keystroke.modifiers.control => hub.copy_out(side, cx),
-                    "v" if event.keystroke.modifiers.control => hub.paste(side, cx),
+                    "c" if event.keystroke.modifiers.secondary(cx) => hub.copy_out(side, cx),
+                    "v" if event.keystroke.modifiers.secondary(cx) => hub.paste(side, cx),
                     "enter" => {
                         if let [entry] = &hub.browser.panes[side].chosen()[..] {
                             hub.open_entry(side, entry, cx);
@@ -961,12 +984,20 @@ impl Hub {
                     hub.receive(picked, 1 - side, None, cx);
                 }
             }));
-        let clip = icon_button(["clip-0", "clip-1"][side], glyphs::COPY, tr!("Copy (Ctrl+C)"))
-            .disabled(!ready)
-            .on_click(cx.listener(move |hub, _, _, cx| hub.copy_out(side, cx)));
-        let paste = icon_button(["paste-0", "paste-1"][side], glyphs::PASTE, tr!("Paste (Ctrl+V)"))
-            .disabled(pane.files.is_none() || pane.loading || pane.path.is_empty())
-            .on_click(cx.listener(move |hub, _, _, cx| hub.paste(side, cx)));
+        let clip = icon_button(
+            ["clip-0", "clip-1"][side],
+            glyphs::COPY,
+            if cfg!(windows) { tr!("Copy (Ctrl+C)") } else { tr!("Copy (⌘C)") },
+        )
+        .disabled(!ready)
+        .on_click(cx.listener(move |hub, _, _, cx| hub.copy_out(side, cx)));
+        let paste = icon_button(
+            ["paste-0", "paste-1"][side],
+            glyphs::PASTE,
+            if cfg!(windows) { tr!("Paste (Ctrl+V)") } else { tr!("Paste (⌘V)") },
+        )
+        .disabled(pane.files.is_none() || pane.loading || pane.path.is_empty())
+        .on_click(cx.listener(move |hub, _, _, cx| hub.paste(side, cx)));
         let edit = Button::new(("edit-file", side)).content(tr!("Edit")).disabled(!single || !is_file).on_click(
             cx.listener(move |hub, _, _, cx| {
                 if let [entry] = &hub.browser.panes[side].chosen()[..] {
@@ -986,12 +1017,13 @@ impl Hub {
         // This PC has a bin, which Explorer uses.
         let last = if pane.id.is_none() {
             let path = pane.path.clone();
-            Button::new(("explorer", side)).content(tr!("Open in Explorer")).disabled(path.is_empty()).on_click(
-                move |_, _, _| {
+            Button::new(("explorer", side))
+                .content(if cfg!(windows) { tr!("Open in Explorer") } else { tr!("Open in Finder") })
+                .disabled(path.is_empty())
+                .on_click(move |_, _, _| {
                     // It gives an error code even when it works.
-                    let _ = std::process::Command::new("explorer.exe").arg(&path).spawn();
-                },
-            )
+                    let _ = std::process::Command::new(crate::BROWSER).arg(&path).spawn();
+                })
         } else {
             Button::new(("delete-files", side)).content(tr!("Delete")).disabled(!ready).on_click(cx.listener(
                 move |hub, _, _, cx| {
@@ -1178,6 +1210,7 @@ fn entry_row(
     let time =
         time.map(|t| t.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
     let (opened, hub_over, into) = (entry.clone(), hub.clone(), entry.name.clone());
+    let (hub_row, name) = (hub.clone(), entry.name.clone());
     let row = div()
         .id(("entry", index))
         .w_full()
@@ -1204,6 +1237,10 @@ fn entry_row(
         .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(colors.stroke))
         .on_drop(move |paths: &ExternalPaths, _, cx| {
             hub_over.update(cx, |hub, cx| hub.dropped(paths, side, Some(&into), cx))
+        })
+        .drag_over::<DraggedRow>(move |style, _, _, _| style.bg(colors.stroke))
+        .on_drop(move |row: &DraggedRow, _, cx| {
+            hub_row.update(cx, |hub, cx| hub.dropped_row(row, side, Some(&name), cx))
         })
         .into_any_element()
 }

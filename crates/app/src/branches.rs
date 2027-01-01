@@ -633,7 +633,7 @@ impl Hub {
         match &line.item {
             Some(item) if count == 2 => self.open_tab(item, Part::Overview, cx),
             Some(_) if modifiers.shift => self.tree.mark_until(&line.id),
-            Some(_) if modifiers.control || !self.tree.marked.is_empty() => self.tree.mark(&line.id),
+            Some(_) if modifiers.secondary(cx) || !self.tree.marked.is_empty() => self.tree.mark(&line.id),
             Some(_) => {
                 self.tree.anchor = Some(line.id.clone());
                 self.select(Some(line.id.clone()), cx);
@@ -694,7 +694,7 @@ impl Hub {
             }
             ("menu" | "contextmenu", _) => return self.open_menu_at(line, window, cx),
             ("f10", _) if event.keystroke.modifiers.shift => return self.open_menu_at(line, window, cx),
-            ("a", _) if event.keystroke.modifiers.control => {
+            ("a", _) if event.keystroke.modifiers.secondary(cx) => {
                 self.mark_all(cx);
                 return cx.stop_propagation();
             }

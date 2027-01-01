@@ -183,7 +183,14 @@ pub fn clip(width: f32, content: impl IntoElement) -> Div {
     div().flex_none().h_full().w(px(width)).overflow_hidden().opacity(width / PANE_WIDTH).child(content)
 }
 
+/// Whether macOS has been asked for fewer animations.
+#[cfg(target_os = "macos")]
+pub fn is_reduced() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
 /// Whether Windows has been asked for fewer animations.
+#[cfg(windows)]
 pub fn is_reduced() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,

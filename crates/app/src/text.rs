@@ -93,7 +93,13 @@ pub fn files_error(error: &FilesError) -> SharedString {
         FilesError::Incomplete => tr!("The transfer stopped before the end."),
         FilesError::Cancelled => tr!("Cancelled"),
         FilesError::Unsupported(what) => tr!("This is not possible here: %{what}.", what = tr!(*what)),
-        FilesError::BadName(name) => tr!("Windows does not accept the name “%{name}”.", name = name),
+        FilesError::BadName(name) => {
+            if cfg!(windows) {
+                tr!("Windows does not accept the name “%{name}”.", name = name)
+            } else {
+                tr!("The name “%{name}” cannot be used on this system.", name = name)
+            }
+        }
         FilesError::Local { .. } | FilesError::Failed(_) | FilesError::Terminal(_) | FilesError::Paths(_) => {
             error.to_string().into()
         }

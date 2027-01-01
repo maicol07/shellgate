@@ -192,6 +192,8 @@ impl Hub {
             .on_selection_changed(move |index, _, cx| {
                 let Some((language, _)) = index.and_then(|i| LANGUAGES.get(i)).copied() else { return };
                 rust_i18n::set_locale(locale(language));
+                #[cfg(target_os = "macos")]
+                crate::menu_bar::translate(cx);
                 hub.update(cx, |hub, cx| hub.configure(|s| s.language = language, cx))
             });
         let detail = tr!("Some messages of other programs stay in English");
@@ -290,10 +292,12 @@ impl Hub {
                 hub.update(cx, |hub, cx| hub.configure(|s| s.distribution = system, cx))
             });
         let detail = tr!("For the projects without a choice of their own");
-        vec![
-            card(glyphs::EDIT, tr!("Editor"), tr!("For the files of other systems"), editor, colors),
-            card(glyphs::FOLDER, tr!("New clones"), detail, projects, colors),
-        ]
+        let mut cards = vec![card(glyphs::EDIT, tr!("Editor"), tr!("For the files of other systems"), editor, colors)];
+        // Only WSL gives a choice.
+        if cfg!(windows) {
+            cards.push(card(glyphs::FOLDER, tr!("New clones"), detail, projects, colors));
+        }
+        cards
     }
 
     /// A switch for each WSL distribution that can use the agent of Windows.
