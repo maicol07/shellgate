@@ -36,6 +36,8 @@ mod project;
 mod scripts;
 mod services;
 mod settings;
+#[cfg(target_os = "macos")]
+mod sidebar_macos;
 mod staging;
 mod tabs;
 mod team;

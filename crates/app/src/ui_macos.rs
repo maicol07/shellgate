@@ -1,8 +1,8 @@
 //! What the components of `gpui-component` need on macOS. The files `*_macos.rs` give them the names and the methods
 //! that the pages use for those of `gpui-winui`: the look and the behaviour are those of the library.
 
-use gpui::{App, Application, Entity, Global, Render, Task, Window, WindowHandle, WindowOptions};
-use gpui_component::{ActiveTheme, Root};
+use gpui::{App, Application, Entity, Global, Render, Styled, Task, Window, WindowHandle, WindowOptions, px};
+use gpui_component::{Root, TitleBar};
 use gpui_winui::{
     SystemBackdrop,
     theme::{AccentColors, Color},
@@ -11,6 +11,9 @@ use native_theme_gpui::{
     ThemeSubscription,
     native_theme::{PartStated, Scheme, Stroke, Theme, detect::invalidate_caches},
 };
+
+/// The height of the title bar, and of the space for its buttons above the sidebar.
+pub const BAR: f32 = 40.0;
 
 /// With the icons that the library draws in its components.
 pub fn application() -> Application {
@@ -34,7 +37,13 @@ fn follow_system(cx: &mut App) {
         native_theme_gpui::apply(&theme.resolve(&system.clone().with_scheme(scheme)), cx)
             .expect("the theme of macOS has every value");
     }
-    let accent = gpui::Rgba::from(cx.theme().primary);
+    // The library gives the line under the mouse the colour of the selected one. Grey as in Finder, they differ.
+    let theme = gpui_component::Theme::global_mut(cx);
+    let text = theme.foreground;
+    theme.sidebar_accent = text.opacity(0.06);
+    theme.tokens.sidebar_accent = text.opacity(0.14).into();
+    theme.sidebar_accent_foreground = text;
+    let accent = gpui::Rgba::from(theme.primary);
     let [r, g, b] = [accent.r, accent.g, accent.b].map(|part| (part * 255.0).round() as u32);
     let accent = Color::from_argb(0xFF00_0000 | r << 16 | g << 8 | b);
     let shades = AccentColors {
@@ -84,4 +93,10 @@ impl WinUiRoot {
     pub fn set_backdrop(backdrop: SystemBackdrop, window: &mut Window, cx: &mut App) {
         gpui_winui::WinUiRoot::set_backdrop(backdrop, window, cx);
     }
+}
+
+/// The title bar. It leaves room for the buttons of the window, unless they are on the sidebar.
+pub fn title_bar(beside_sidebar: bool) -> TitleBar {
+    let bar = TitleBar::new().h(px(BAR)).border_0().bg(gpui::transparent_black());
+    if beside_sidebar { bar.pl(px(0.0)) } else { bar }
 }

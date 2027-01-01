@@ -3,8 +3,7 @@
 use std::sync::{Arc, LazyLock};
 
 use crate::ui::{
-    Button, FontIcon, SelectorBar, SelectorBarItem, TabView, TabViewItem, TabViewWidthMode, TitleBar,
-    TitleBarContentAlignment, active_theme,
+    Button, FontIcon, SelectorBar, SelectorBarItem, TabView, TabViewItem, TabViewWidthMode, TitleBar, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::keys,
@@ -177,6 +176,8 @@ impl Hub {
         let line = || div().absolute().bottom_0().h(px(1.0)).bg(line);
         let menu = icon_button("menu", glyphs::GLOBAL_NAV_BUTTON, tr!("Menu"))
             .on_click(cx.listener(|hub, _, _, cx| hub.toggle_menu(cx)));
+        // Beside it, the bar does not reach the edge of the window.
+        let has_sidebar = cfg!(target_os = "macos") && self.pane_open && self.tab.is_none();
         // On the same axis as the text of the tabs.
         let name = div()
             .relative()
@@ -187,27 +188,30 @@ impl Hub {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(line().left(px(-100.0)).right_0())
+            .child(line().left(px(if has_sidebar { 0.0 } else { -100.0 })).right_0())
             .child(TitleBar::interactive(menu))
-            .child(img(LOGO.clone()).size(px(16.0)).flex_none())
-            .child(div().text_size(px(12.0)).child("Shellgate"));
+            // A window of macOS does not have the name of its program.
+            .when(!cfg!(target_os = "macos"), |name| {
+                name.child(img(LOGO.clone()).size(px(16.0)).flex_none())
+                    .child(div().text_size(px(12.0)).child("Shellgate"))
+            });
+        let content = div()
+            .w_full()
+            .h(px(STRIP))
+            .flex()
+            .child(name)
+            .child(TitleBar::interactive(div().flex_none().w(px(width)).h(px(STRIP)).overflow_hidden().child(tabs)))
+            .child(div().relative().flex_1().h(px(STRIP)).child(line().left_0().right(px(-400.0))));
+        #[cfg(target_os = "macos")]
+        return crate::ui::title_bar(has_sidebar).child(content);
+        #[cfg(not(target_os = "macos"))]
         TitleBar::new("title-bar")
             // By default it is taller than the tabs.
             .height(STRIP)
             .window_title_bar(true)
-            .content_alignment(TitleBarContentAlignment::Stretch)
+            .content_alignment(crate::ui::TitleBarContentAlignment::Stretch)
             .content_is_drag_region(true)
-            .content(
-                div()
-                    .w_full()
-                    .h(px(STRIP))
-                    .flex()
-                    .child(name)
-                    .child(TitleBar::interactive(
-                        div().flex_none().w(px(width)).h(px(STRIP)).overflow_hidden().child(tabs),
-                    ))
-                    .child(div().relative().flex_1().h(px(STRIP)).child(line().left_0().right(px(-400.0)))),
-            )
+            .content(content)
     }
 
     /// The system of the tab that is shown.

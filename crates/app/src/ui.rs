@@ -6,7 +6,8 @@ pub use gpui_winui::*;
 #[cfg(target_os = "macos")]
 pub use crate::{
     icons_macos::FontIcon,
-    ui_macos::{WinUiRoot, application, init},
+    sidebar_macos::{NavigationView, NavigationViewItem, NavigationViewMenuItem},
+    ui_macos::{WinUiRoot, application, init, title_bar},
 };
 
 #[cfg(not(target_os = "macos"))]

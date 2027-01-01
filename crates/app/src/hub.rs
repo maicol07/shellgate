@@ -760,7 +760,8 @@ impl Render for Hub {
             .children(side.map(|side| clip(width, side)))
             .children(self.dialogs(colors, cx))
             .into_any_element();
-        div()
+        let bar = self.title_bar(colors, window, cx);
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -778,10 +779,15 @@ impl Render for Hub {
                     hub.close_pane(cx);
                 }
             }))
-            .child(self.wheel.layer())
-            .child(self.title_bar(colors, window, cx))
-            // The menu of the library is taller than its space, and touches the edge.
-            .child(div().flex_1().min_h(px(0.0)).pb(px(4.0)).child(self.navigation(content, cx)))
+            .child(self.wheel.layer());
+        if cfg!(target_os = "macos") {
+            // The sidebar is as tall as the window, and the bar is beside it.
+            let content = div().flex_1().min_h(px(0.0)).child(content);
+            let content = div().size_full().flex().flex_col().child(bar).child(content).into_any_element();
+            return root.child(self.navigation(content, cx));
+        }
+        // The menu of the library is taller than its space, and touches the edge.
+        root.child(bar).child(div().flex_1().min_h(px(0.0)).pb(px(4.0)).child(self.navigation(content, cx)))
     }
 }
 
