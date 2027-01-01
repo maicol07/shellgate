@@ -1,6 +1,6 @@
 //! Creates and changes the entries of a vault.
 
-use crate::ui::{Button, ComboBox, InfoBar, NumberBox, TextBox};
+use crate::ui::{self, Button, ComboBox, InfoBar, NumberBox, TextBox};
 use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled, div, px};
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
@@ -86,7 +86,7 @@ pub fn choice<F: Part>(
 }
 
 pub fn pane(title: SharedString, error: Option<InfoBar>) -> gpui::Div {
-    let title = div().text_size(px(20.0)).child(title);
+    let title = div().text_size(crate::ui::TITLE).child(title);
     div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(title).children(error)
 }
 
@@ -166,7 +166,7 @@ impl Form {
             }
             cx.notify();
         }));
-        div().flex().gap(px(8.0)).px(px(24.0)).py(px(16.0)).child(save).child(cancel)
+        ui::answers(save, cancel)
     }
 }
 

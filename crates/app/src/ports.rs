@@ -207,7 +207,7 @@ impl Hub {
         if item.blocked.is_some() || matches!(item.kind, Kind::Local) || state.id != item.id {
             return None;
         }
-        let small = |text: SharedString| div().text_size(px(12.0)).text_color(colors.secondary).child(text);
+        let small = |text: SharedString| div().text_size(crate::ui::SMALL).text_color(colors.secondary).child(text);
         let typed = || (SharedString::default(), Some(false));
         // Whether the user keeps the port. The services have rows of their own.
         let mut rows: BTreeMap<u16, (SharedString, Option<bool>)> = BTreeMap::new();

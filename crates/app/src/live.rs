@@ -274,6 +274,6 @@ pub fn state(item: &Item, colors: Colors) -> Option<gpui::Div> {
     let state = item.state.as_ref()?;
     let color = if state.running { crate::ui::paint::hsla(colors.success) } else { colors.secondary };
     let dot = div().flex_none().size(px(8.0)).rounded_full().bg(color);
-    let word = div().text_size(px(12.0)).text_color(color).child(text::state(&state.text));
+    let word = div().text_size(crate::ui::SMALL).text_color(color).child(text::state(&state.text));
     Some(div().flex_none().flex().items_center().gap(px(6.0)).child(dot).child(word))
 }

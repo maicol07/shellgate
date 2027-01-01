@@ -226,7 +226,7 @@ impl Hub {
 
     pub fn project_section(&self, item: &Item, colors: Colors, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let view = self.project.as_ref().filter(|p| p.id == item.id && (p.linkable || p.repository.is_some()))?;
-        let small = |text: SharedString| div().text_size(px(12.0)).text_color(colors.secondary).child(text);
+        let small = |text: SharedString| div().text_size(crate::ui::SMALL).text_color(colors.secondary).child(text);
         let button =
             |id: &'static str, label: SharedString| Button::new(id).stretch(true).disabled(view.busy).content(label);
         let row = |button: Button| div().flex_none().child(button);

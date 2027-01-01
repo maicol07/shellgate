@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use crate::ui::{
-    self, Button, ComboBox, Expander, FontIcon, Header, HorizontalAlignment, Screen, TextBox, ToggleSwitch,
+    self, Button, ComboBox, Header, Screen, SettingsCard, SettingsExpander, SettingsGroup, SettingsIcon, TextBox,
+    ToggleSwitch,
     icons::{Glyph, glyphs},
-    theme::Thickness,
 };
 use gpui::{
-    AnyElement, App, AsyncApp, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, WeakEntity,
-    Window, div, prelude::*, px, relative,
+    AnyElement, App, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div,
+    prelude::*, px,
 };
 use shellgate_core::{
     Language, Logos, Settings, Terminal, Workspace, bridge_agent, clone, editors, remote_url, running_agents,
@@ -47,23 +47,20 @@ impl Hub {
 
     pub fn settings_page(&self, colors: Colors, cx: &mut Context<Self>) -> Screen {
         let sections = [
-            (tr!("Workspaces and vaults"), self.workspace_settings(colors, cx)),
-            (tr!("Teams"), self.team_settings(colors, cx)),
+            (tr!("Workspaces and vaults"), self.workspace_settings(cx)),
+            (tr!("Teams"), self.team_settings(cx)),
             (tr!("SSH agent"), self.ssh_settings(colors, cx)),
-            (tr!("Files and projects"), self.project_settings(colors, cx)),
+            (tr!("Files and projects"), self.project_settings(cx)),
             (tr!("AI agents"), self.agents_settings(colors, cx)),
-            (tr!("In the background"), self.background_settings(colors, cx)),
-            (tr!("Appearance"), self.appearance_settings(colors, cx)),
+            (tr!("In the background"), self.background_settings(cx)),
+            (tr!("Appearance"), self.appearance_settings(cx)),
         ];
-        let sections = sections.into_iter().map(|(title, cards)| {
-            let title = div().pt(px(16.0)).pb(px(4.0)).font_weight(FontWeight::SEMIBOLD).child(title);
-            div().flex().flex_col().gap(px(4.0)).child(title).children(cards)
-        });
+        let sections = sections.into_iter().map(|(title, cards)| SettingsGroup { title: Some(title), cards });
         let body = column().children(self.error_bar(cx)).children(sections);
         document("settings", Some(1000.0), Header { title: tr!("Settings"), ..Default::default() }, body)
     }
 
-    fn workspace_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn workspace_settings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let active = self.settings.active();
         let names: Vec<String> = self.settings.workspaces.iter().map(|w| w.name.clone()).collect();
         let hub = cx.entity();
@@ -86,7 +83,7 @@ impl Hub {
             true => tr!("Read-only, from the XPipe vault on this PC"),
             false => self.remotes.iter().map(|r| without_login(r)).collect::<Vec<_>>().join(", ").into(),
         };
-        vec![card(glyphs::LIBRARY, tr!("Active workspace"), vaults, workspaces, colors), self.new_vault(colors, cx)]
+        vec![card(glyphs::LIBRARY, tr!("Active workspace"), vaults, workspaces), self.new_vault(cx)]
     }
 
     fn ssh_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -109,28 +106,20 @@ impl Hub {
             row(identity.name, tr!("SSH agent of the identity"), choose, colors)
         });
         let identities: Vec<gpui::Div> = identities.collect();
-        let mut cards =
-            vec![card(glyphs::PERMISSIONS, tr!("Agent of the workspace"), agents_found(&agents), agent, colors)];
+        let mut cards = vec![card(glyphs::PERMISSIONS, tr!("Agent of the workspace"), agents_found(&agents), agent)];
         if !identities.is_empty() {
             let detail = tr!("For those that do not use the one of the workspace");
-            cards.push(expander(
-                "identities",
-                glyphs::CONTACT,
-                tr!("Agents of the identities"),
-                detail,
-                identities,
-                colors,
-            ));
+            cards.push(expander("identities", glyphs::CONTACT, tr!("Agents of the identities"), detail, identities));
         }
         let bridges = self.bridges(colors, cx);
         if !bridges.is_empty() {
             let detail = tr!("WSL uses the agent of Windows, through a systemd service");
-            cards.push(expander("bridges", glyphs::COMMAND_PROMPT, tr!("Agent in WSL"), detail, bridges, colors));
+            cards.push(expander("bridges", glyphs::COMMAND_PROMPT, tr!("Agent in WSL"), detail, bridges));
         }
         cards
     }
 
-    fn background_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn background_settings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = cx.entity();
         let refresh = ToggleSwitch::new("auto-refresh")
             .is_on(self.settings.auto_refresh)
@@ -152,12 +141,12 @@ impl Hub {
             "The overview of a system connects over SSH or WSL to measure it. For the others, and when this is off, there is a button."
         );
         vec![
-            card(glyphs::REFRESH, tr!("Automatic refresh"), refreshed, refresh, colors),
-            card(glyphs::HEALTH, tr!("Automatic metrics"), measured, metrics, colors),
+            card(glyphs::REFRESH, tr!("Automatic refresh"), refreshed, refresh),
+            card(glyphs::HEALTH, tr!("Automatic metrics"), measured, metrics),
         ]
     }
 
-    fn appearance_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn appearance_settings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = cx.entity();
         let dock = ToggleSwitch::new("dock-terminal")
             .is_on(self.settings.dock_terminal)
@@ -234,8 +223,7 @@ impl Hub {
                 let Some(terminal) = index.and_then(|i| known.get(i)).copied() else { return };
                 hub.update(cx, |hub, cx| hub.configure(|s| s.terminal = terminal, cx))
             });
-        let program =
-            card(glyphs::COMMAND_PROMPT, tr!("Terminal"), tr!("Where the connections open"), programs, colors);
+        let program = card(glyphs::COMMAND_PROMPT, tr!("Terminal"), tr!("Where the connections open"), programs);
         let custom = (self.settings.terminal == Terminal::Custom).then(|| {
             let hub = cx.entity();
             let line = TextBox::new("terminal-command")
@@ -254,20 +242,20 @@ impl Hub {
                     })
                 });
             let detail = tr!("$CMD is the script that opens the connection");
-            card(glyphs::EDIT, tr!("Command of the terminal"), detail, line, colors)
+            card(glyphs::EDIT, tr!("Command of the terminal"), detail, line)
         });
         let shared = self.shared_bar().map(IntoElement::into_any_element);
         let terminal = (self.settings.terminal == Terminal::WindowsTerminal)
-            .then(|| card(glyphs::COMMAND_PROMPT, tr!("Terminal in this window"), docked, dock, colors));
+            .then(|| card(glyphs::COMMAND_PROMPT, tr!("Terminal in this window"), docked, dock));
         let others = [
-            card(glyphs::PICTURE, tr!("Logos of the sites"), about, logos, colors),
-            card(glyphs::TIME_LANGUAGE, tr!("Language"), detail, languages, colors),
-            card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica, colors),
+            card(glyphs::PICTURE, tr!("Logos of the sites"), about, logos),
+            card(glyphs::TIME_LANGUAGE, tr!("Language"), detail, languages),
+            card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica),
         ];
         std::iter::once(program).chain(custom).chain(terminal).chain(shared).chain(others).collect()
     }
 
-    fn project_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn project_settings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let known: Vec<&str> = editors().into_iter().map(|(name, _)| name).collect();
         let chosen = known.iter().position(|n| Some(*n) == self.settings.editor.as_deref()).unwrap_or(0);
         let hub = cx.entity();
@@ -293,10 +281,10 @@ impl Hub {
                 hub.update(cx, |hub, cx| hub.configure(|s| s.distribution = system, cx))
             });
         let detail = tr!("For the projects without a choice of their own");
-        let mut cards = vec![card(glyphs::EDIT, tr!("Editor"), tr!("For the files of other systems"), editor, colors)];
+        let mut cards = vec![card(glyphs::EDIT, tr!("Editor"), tr!("For the files of other systems"), editor)];
         // Only WSL gives a choice.
         if cfg!(windows) {
-            cards.push(card(glyphs::FOLDER, tr!("New clones"), detail, projects, colors));
+            cards.push(card(glyphs::FOLDER, tr!("New clones"), detail, projects));
         }
         cards
     }
@@ -347,7 +335,7 @@ impl Hub {
         cx.notify();
     }
 
-    fn new_vault(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+    fn new_vault(&self, cx: &mut Context<Self>) -> AnyElement {
         let new = &self.new_vault;
         let edit = |id: &'static str, value: &str, cx: &mut Context<Self>, set: fn(&mut NewVault, String)| {
             let hub = cx.entity();
@@ -391,7 +379,7 @@ impl Hub {
             )
             .child(div().flex().gap(px(8.0)).child(add).child(find));
         let detail = tr!("Shellgate changes its own clone of the repository. XPipe receives the changes through git.");
-        expander("new-vault", glyphs::ADD, tr!("Add a vault"), detail, vec![form], colors)
+        expander("new-vault", glyphs::ADD, tr!("Add a vault"), detail, vec![form])
     }
 
     fn use_xpipe_remote(&mut self, cx: &mut Context<Self>) {
@@ -495,12 +483,6 @@ fn agent_box(
         })
 }
 
-/// What a setting is, on as many lines as it needs.
-fn about(title: impl Into<SharedString>, detail: impl Into<SharedString>, colors: Colors) -> gpui::Div {
-    let detail = div().text_size(px(12.0)).text_color(colors.secondary).child(detail.into());
-    div().flex_1().min_w(px(0.0)).flex().flex_col().line_height(relative(1.4)).child(title.into()).child(detail)
-}
-
 /// A setting inside an `expander`.
 pub fn row(
     title: impl Into<SharedString>,
@@ -508,71 +490,25 @@ pub fn row(
     control: impl IntoElement,
     colors: Colors,
 ) -> gpui::Div {
-    let control = div().flex_none().child(control);
-    div().flex().items_center().gap(px(16.0)).child(about(title, detail, colors)).child(control)
+    ui::setting_row(title.into(), detail.into(), control, colors)
 }
 
-/// The `SettingsCard` of the Windows Community Toolkit.
 pub fn card(
     icon: Glyph,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     control: impl IntoElement,
-    colors: Colors,
 ) -> AnyElement {
-    card_with(FontIcon::new(icon).font_size(20.0), title, detail, control, colors)
+    let (title, detail, control) = (title.into(), detail.into(), control.into_any_element());
+    SettingsCard { icon: SettingsIcon::Usual(icon), title, detail, control }.into_any_element()
 }
 
-/// A [`card`] whose icon can be an image.
-pub fn card_with(
-    icon: impl IntoElement,
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    control: impl IntoElement,
-    colors: Colors,
-) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(20.0))
-        .p(px(16.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(colors.stroke)
-        .bg(colors.card)
-        .child(icon)
-        .child(ui::surface(colors.card, row(title, detail, control, colors).flex_1().min_w(px(0.0))))
-        .into_any_element()
-}
-
-/// The `SettingsExpander` of the Windows Community Toolkit.
 pub fn expander(
     id: &'static str,
     icon: Glyph,
     title: SharedString,
     detail: impl Into<SharedString>,
     rows: Vec<gpui::Div>,
-    colors: Colors,
 ) -> AnyElement {
-    let header = div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(20.0))
-        .py(px(16.0))
-        .child(FontIcon::new(icon).font_size(20.0))
-        .child(about(title.clone(), detail, colors));
-    let rows = rows.into_iter().enumerate().map(|(i, row)| {
-        // Under the title, not under the icon.
-        let row = div().pl(px(56.0)).pr(px(16.0)).py(px(12.0)).child(row);
-        if i > 0 { row.border_t_1().border_color(colors.stroke) } else { row }
-    });
-    Expander::new(id)
-        .header(header.into_any_element())
-        .accessibility_label(title)
-        .horizontal_content_alignment(HorizontalAlignment::Stretch)
-        .padding(Thickness::default())
-        .w_full()
-        .content(ui::surface(colors.inside, div().w_full().flex().flex_col().children(rows)).into_any_element())
-        .into_any_element()
+    SettingsExpander { id, icon, title, detail: detail.into(), rows }.into_any_element()
 }

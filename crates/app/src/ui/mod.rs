@@ -5,6 +5,7 @@ mod buttons;
 mod component;
 mod fields;
 mod layout;
+mod page;
 mod shell;
 mod status;
 #[cfg_attr(all(target_os = "macos", not(feature = "winui")), path = "macos/mod.rs")]
@@ -17,6 +18,9 @@ pub use fields::{
     CheckBox, ComboBox, NumberBox, PasswordBox, RadioButtons, SearchBox, SuggestBox, TextBox, ToggleSwitch,
 };
 pub use layout::{ScrollViewer, SelectorBar};
+pub use page::{
+    Expander, ListGroup, ListStyle, Panel, Scope, Scopes, SettingsCard, SettingsExpander, SettingsGroup, SettingsIcon,
+};
 pub use shell::{Body, Handler, Header, Picture, Place, Screen, Shell, Sidebar, Tab, TabIcon, Tabs};
 pub use status::{InfoBar, InfoBarSeverity, ProgressBar, ProgressRing, ToolTip, ToolTipExt};
 pub use system::*;

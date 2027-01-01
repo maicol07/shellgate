@@ -69,7 +69,8 @@ impl RenderOnce for ToggleSwitch {
             control.downcast_ref::<NSSwitch>().is_some_and(|switch| switch.state() == NSControlStateValueOn)
         };
         on_action(&native, read, self.on_change, window, cx);
-        under(self.header, native.element(None, cx))
+        let header = (!self.header.is_empty()).then(|| div().text_size(px(13.0)).child(self.header));
+        div().flex().items_center().justify_between().gap(px(12.0)).children(header).child(native.element(None, cx))
     }
 }
 

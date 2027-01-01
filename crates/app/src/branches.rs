@@ -8,8 +8,8 @@ use std::{
 };
 
 use crate::ui::{
-    Button, CheckBox, Expander, FontIcon, HorizontalAlignment, ScrollViewHandle, icons::glyphs, scroll_handle,
-    theme::Thickness, visual_state::KeySpline,
+    Button, CheckBox, FontIcon, LIST, ListGroup, ScrollViewHandle, icons::glyphs, scroll_handle,
+    visual_state::KeySpline,
 };
 use gpui::{
     AccessibleAction, AnyElement, App, Bounds, Canvas, ContentMask, Context, Div, FocusHandle, Hitbox, HitboxBehavior,
@@ -26,10 +26,9 @@ use crate::{
     text,
 };
 
-const ROW: f32 = 48.0;
+const ROW: f32 = LIST.row;
 const INDENT: f32 = 24.0;
-/// The height of the header of an `Expander`.
-const HEADER: f32 = 48.0;
+const HEADER: f32 = LIST.header;
 /// How an `Expander` slides its content, from `expander.rs` of the library.
 const EXPAND: (Duration, KeySpline) = (Duration::from_millis(333), KeySpline { p1: (0.0, 0.0), p2: (0.0, 1.0) });
 const COLLAPSE: (Duration, KeySpline) = (Duration::from_millis(167), KeySpline { p1: (1.0, 1.0), p2: (0.0, 1.0) });
@@ -338,7 +337,7 @@ impl Drawing<'_> {
         let is_selected = is_marked || self.hub.selected.as_ref() == Some(&line.id);
         let has_cursor = self.cursor_shown && tree.cursor.as_ref() == Some(&line.id);
         let check_shown = self.check_shown(&line.id);
-        let check = line.item.as_ref().map(|item| {
+        let check = line.item.as_ref().filter(|_| LIST.has_checks).map(|item| {
             let (hub, id) = (cx.entity(), line.id.clone());
             let check = CheckBox::new(SharedString::from(format!("mark/{id}")))
                 // The library makes room for a label, which would cover the rest of the line.
@@ -379,6 +378,7 @@ impl Drawing<'_> {
             .aria_label(SharedString::from(name.to_string()))
             .aria_level(depth + 1)
             .aria_selected(is_selected)
+            .group("line")
             .relative()
             .w_full()
             .flex_none()
@@ -396,11 +396,11 @@ impl Drawing<'_> {
                     .pr(px(8.0))
                     .rounded(px(4.0))
                     .when(has_cursor, |d| d.border_1().border_color(colors.primary))
-                    .child(div().w(px(20.0)).h(px(32.0)).flex_none().children(check))
+                    .when(LIST.has_checks, |d| d.child(div().w(px(20.0)).h(px(32.0)).flex_none().children(check)))
                     .child(div().size(px(24.0)).flex_none().children(arrow))
-                    .children(self.content(line, name, kind, holds, cx)),
+                    .children(self.content(line, name, kind, holds, is_selected, cx)),
             )
-            .when(is_selected && !is_marked, |d| d.child(self.bar(&line.id)));
+            .when(LIST.has_bar && is_selected && !is_marked, |d| d.child(self.bar(&line.id)));
         if has_cursor && tree.reveal.get() {
             row = row.child(self.reveal());
         }
@@ -434,10 +434,18 @@ impl Drawing<'_> {
     }
 
     /// `holds` says what the line contains, under its name.
-    fn content(&self, line: &Line, name: &str, kind: Kind, holds: String, cx: &mut Context<Hub>) -> Vec<AnyElement> {
+    fn content(
+        &self,
+        line: &Line,
+        name: &str,
+        kind: Kind,
+        holds: String,
+        is_selected: bool,
+        cx: &mut Context<Hub>,
+    ) -> Vec<AnyElement> {
         let (icons, colors) = (&self.hub.icons, self.colors);
         let Some(item) = &line.item else {
-            let icon = tile(kind, 28.0, colors);
+            let icon = tile(kind, LIST.icon, colors);
             let name = two_lines(name.to_string(), holds, colors).flex_1();
             return vec![icon.into_any_element(), name.into_any_element()];
         };
@@ -452,7 +460,7 @@ impl Drawing<'_> {
             }
         };
         let mut out = vec![
-            picture(icons, item, 28.0, colors),
+            picture(icons, item, LIST.icon, colors),
             two_lines(item.name.clone(), detail, colors).flex_1().into_any_element(),
         ];
         out.extend(live::state(item, colors).map(IntoElement::into_any_element));
@@ -463,6 +471,7 @@ impl Drawing<'_> {
             .flex_none()
             .flex()
             .items_center()
+            .when(LIST.hides_actions && !is_selected, |d| d.opacity(0.0).group_hover("line", |s| s.opacity(1.0)))
             .on_click(|_, _, cx| cx.stop_propagation())
             .children(item.blocked.is_none().then(|| self.hub.terminal_icons(item, cx)))
             .children(self.hub.part_icons(item, cx).into_iter().map(|icon| icon.tab_stop(false)));
@@ -477,14 +486,20 @@ impl Drawing<'_> {
     /// The background of the line it is in, when it is selected or under the mouse.
     /// It also decides how much of the check box the next picture shows.
     fn light(&self, id: &str, is_selected: bool, check_shown: f32) -> Canvas<Hitbox> {
-        let (lights, id, color, still) = (self.hub.tree.lights.clone(), id.to_string(), self.colors.hover, self.still);
+        let (lights, id, color, still) = (
+            self.hub.tree.lights.clone(),
+            id.to_string(),
+            if is_selected { (LIST.selected)(self.colors) } else { self.colors.hover },
+            self.still,
+        );
         let has_marks = !self.hub.tree.marked.is_empty();
         let paint = move |place: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
             // Windows tells when the mouse leaves the window, but not with a move.
             let is_over = move |window: &Window| window.is_window_hovered() && hitbox.is_hovered(window);
             let (is_hovered, now) = (is_over(window), Instant::now());
             let target = |is_shown: bool| if is_shown { 1.0 } else { 0.0 };
-            let (back, check) = (target(is_selected || is_hovered), target(has_marks || is_hovered));
+            let (back, check) =
+                (target(is_selected || (is_hovered && LIST.has_hover)), target(has_marks || is_hovered));
             let view = window.current_view();
             // Compared with what was painted: a scroll also changes the line under the mouse.
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
@@ -737,11 +752,9 @@ impl Drawing<'_> {
                 .w_full()
                 .flex()
                 .flex_col()
-                .py(px(4.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(colors.stroke)
-                .bg(colors.card)
+                .when(LIST.has_frame, |d| {
+                    d.py(px(4.0)).rounded(px(8.0)).border_1().border_color(colors.stroke).bg(colors.card)
+                })
                 .children(below);
         }
         let (shift, opacity) = self.rearranging(&group.id);
@@ -769,34 +782,29 @@ impl Drawing<'_> {
                 .content(FontIcon::new(glyphs::EDIT).font_size(16.0).into_any_element())
                 .on_click(cx.listener(move |hub, _, _, cx| hub.edit_category(&category.id, cx)));
             // To the left of the arrow of the control.
-            let place = div().absolute().top_0().right(px(56.0)).h(px(HEADER)).flex().items_center();
+            let place = div().absolute().top_0().right(px(LIST.edge)).h(px(HEADER)).flex().items_center();
             place.child(div().occlude().child(button))
         });
         let (hub, clicked) = (cx.entity(), line.clone());
-        let mut expander = Expander::new(id)
-            .header(header.into_any_element())
-            .accessibility_label(group.name)
-            .horizontal_content_alignment(HorizontalAlignment::Stretch)
-            .padding(Thickness::new(0.0, 4.0, 0.0, 4.0))
-            .expanded(open)
-            .w_full()
-            .on_expanded_change(move |_, window, cx| {
+        let mut lines = ListGroup::new(id).header(header.into_any_element()).label(group.name).open(open).on_toggle(
+            move |(), window, cx| {
                 hub.update(cx, |hub, cx| hub.click(&clicked, 1, Modifiers::default(), window, cx));
-            });
+            },
+        );
         self.lines.push(line);
         self.y += HEADER;
         let mut height = 0.0;
         // The control slides its content by itself, and needs it until it is closed.
         if open || is_moving {
             let start = self.y;
-            self.y += 4.0;
+            self.y += LIST.above;
             let (below, rows) = self.below(group.systems, &group.id, 0, 1.0, cx);
             // Of a long one only what fits in the window slides, or it would fly by.
             let rows = if is_moving { rows.min(self.height) } else { rows };
             let inside = div().w_full().h(px(rows)).when(is_moving, |d| d.overflow_hidden()).children(below);
-            expander = expander.content(inside.into_any_element());
+            lines = lines.content(inside.into_any_element());
             // With the padding and the border of the control.
-            height = rows + 9.0;
+            height = rows + LIST.around;
             if is_moving {
                 let slid = slide(open).1.easing().sample(t);
                 height *= if open { slid } else { 1.0 - slid };
@@ -809,7 +817,7 @@ impl Drawing<'_> {
             frame.when(self.hub.tree.reveal.get(), |d| d.child(self.reveal()))
         });
         // The control takes all its space at once: here what is below follows its edge.
-        let space = div().relative().top(px(shift)).opacity(opacity).w_full().flex_none().child(expander);
+        let space = div().relative().top(px(shift)).opacity(opacity).w_full().flex_none().child(lines);
         let space = space.children(edit).children(cursor);
         let space = self.hub.with_menu(space, menu, cx);
         if is_moving { space.h(px(HEADER + height)).overflow_hidden() } else { space }

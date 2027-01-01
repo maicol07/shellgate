@@ -73,7 +73,7 @@ impl Hub {
             .items_center()
             .gap(px(4.0))
             .child(div().pr(px(8.0)).child(picture(&self.icons, &item, 36.0, colors)))
-            .child(title.flex_1().text_size(px(20.0)))
+            .child(title.flex_1().text_size(crate::ui::TITLE))
             .child(self.edit_buttons(&item, cx))
             .child(icon_button("close-pane", glyphs::CLOSE_PANE, tr!("Close the details")).on_click(close));
         let mut pane = div().p(px(24.0)).flex().flex_col().gap(px(16.0)).child(header);

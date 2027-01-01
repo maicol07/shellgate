@@ -150,7 +150,8 @@ fn page(screen: Screen, colors: Colors) -> impl IntoElement {
             let page = div().w_full().flex().flex_col().gap(px(8.0)).p(px(24.0));
             let page = max_width.into_iter().fold(page, |page, width| page.max_w(px(width)));
             let view = ScrollViewer::new(id).scroll(scroll);
-            view.child(page.children(above).child(content)).into_any_element()
+            view.child(page.children(above).children(screen.search).children(screen.scopes).child(content))
+                .into_any_element()
         }
         Body::Whole(content) => {
             let content = div().flex_1().min_h(px(0.0)).child(content);

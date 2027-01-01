@@ -794,7 +794,7 @@ impl Hub {
         }
         if pane.truncated {
             let text = tr!("There are more files, which are not shown.");
-            out = out.child(div().text_size(px(12.0)).text_color(colors.secondary).child(text));
+            out = out.child(div().text_size(crate::ui::SMALL).text_color(colors.secondary).child(text));
         }
         out.child(self.entry_list(side, colors, cx)).child(self.commands(side, cx))
     }
@@ -1188,7 +1188,7 @@ fn entry_row(
         FileKind::Special => glyphs::LINK,
     };
     let small = |width: f32, text: String| {
-        div().flex_none().w(px(width)).truncate().text_size(px(12.0)).text_color(colors.secondary).child(text)
+        div().flex_none().w(px(width)).truncate().text_size(crate::ui::SMALL).text_color(colors.secondary).child(text)
     };
     let size = if entry.kind == FileKind::File {
         humansize::format_size(entry.size, humansize::WINDOWS)
@@ -1272,7 +1272,7 @@ fn transfer_row(transfer: &Transfer, colors: Colors, cx: &mut Context<Hub>) -> A
         cx.background_spawn(async move { progress.cancel() }).detach();
     });
     row.child(div().w(px(200.0)).child(bar))
-        .child(div().w(px(140.0)).text_size(px(12.0)).text_color(colors.secondary).child(amount))
+        .child(div().w(px(140.0)).text_size(crate::ui::SMALL).text_color(colors.secondary).child(amount))
         .child(cancel)
         .into_any_element()
 }

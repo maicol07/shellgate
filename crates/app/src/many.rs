@@ -149,7 +149,13 @@ impl Hub {
             title: tr!("Run a command"),
             ..Default::default()
         };
-        Screen { id: "many".into(), header: Some(header), body: Body::Whole(content.into_any_element()) }
+        Screen {
+            id: "many".into(),
+            header: Some(header),
+            search: None,
+            scopes: None,
+            body: Body::Whole(content.into_any_element()),
+        }
     }
 
     /// What can be done to the marked connections, over the bottom of the list.
@@ -349,7 +355,7 @@ impl Hub {
             .gap(px(8.0))
             .child(picture(&self.icons, &answer.item, 24.0, colors))
             .child(two_lines(answer.item.name.clone(), answer.item.group.clone(), colors).flex_1());
-        let status = |text: SharedString, color| div().text_size(px(12.0)).text_color(hsla(color)).child(text);
+        let status = |text: SharedString, color| div().text_size(crate::ui::SMALL).text_color(hsla(color)).child(text);
         let text: Rc<str> = match &answer.reply {
             None => {
                 header = header.child(ProgressRing::new(("many-busy", index)));
@@ -382,7 +388,7 @@ impl Hub {
         let output = div()
             .h(px(height))
             .font_family("Cascadia Mono")
-            .text_size(px(12.0))
+            .text_size(crate::ui::SMALL)
             .child(ScrollViewer::new(("many-text", index)).child(div().flex().flex_col().children(lines)));
         div()
             .flex_1()
@@ -407,7 +413,7 @@ impl Hub {
             .flex_col()
             .gap(px(12.0))
             .child(tr!("Production systems: %{names}.", names = names.join(", ")))
-            .child(div().font_family("Cascadia Mono").text_size(px(12.0)).child(visible(&self.many.line)));
+            .child(div().font_family("Cascadia Mono").text_size(crate::ui::SMALL).child(visible(&self.many.line)));
         ContentDialog::new("confirm-many")
             .open(self.many.confirming)
             .title(tr!("Run the command in production too?"))

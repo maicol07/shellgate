@@ -7,6 +7,7 @@ mod dialogs;
 mod fields;
 mod layout;
 mod menus;
+mod page;
 mod shell;
 mod status;
 mod symbols;
@@ -19,6 +20,7 @@ pub use menus::{
     FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
     ToggleMenuFlyoutItem,
 };
+pub use page::{LIST, SMALL, TEXT, TITLE, answers, fact, hairline, setting_row};
 pub use symbols::FontIcon;
 
 use gpui::{App, Application, Entity, Global, Render, Window, WindowOptions};

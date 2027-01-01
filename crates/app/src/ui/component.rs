@@ -8,7 +8,7 @@ macro_rules! component {
             pub(super) id: gpui::ElementId,
             $(pub(super) $into: $into_type,)*
             $(pub(super) $plain: $plain_type,)*
-            $(pub(super) $on: Handler<$value>,)*
+            $(pub(super) $on: $crate::ui::Handler<$value>,)*
         }
 
         impl $name {

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::ui::{
-    self, Body, Button, FontIcon, Header, Screen, SelectorBar, TabIcon, Tabs,
+    self, Body, Button, FontIcon, Header, Panel, Screen, SelectorBar, TabIcon, Tabs,
     icons::{Glyph, glyphs},
 };
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
@@ -208,7 +208,9 @@ impl Hub {
                     .into_any_element()
             }
             Part::Ports => {
-                let ports = self.ports_section(&item, colors, cx).map(|p| panel(None, p, colors).max_w(px(640.0)));
+                let ports = self
+                    .ports_section(&item, colors, cx)
+                    .map(|p| div().max_w(px(640.0)).child(Panel { title: None, content: p }));
                 scroll("ports", div().children(ports))
             }
             Part::Log => {
@@ -228,6 +230,8 @@ impl Hub {
         Some(Screen {
             id: "tab".into(),
             header: Some(self.tab_header(&item, colors, cx)),
+            search: None,
+            scopes: None,
             body: Body::Whole(page.into_any_element()),
         })
     }
@@ -272,24 +276,25 @@ impl Hub {
             .child(self.diagnose_button(item, cx));
         let facts = self.facts(item, colors);
         let column = || div().flex_1().min_w(px(300.0)).flex().flex_col().gap(px(12.0));
-        let left = column().child(panel(Some(tr!("Path")), path, colors)).children((!facts.is_empty()).then(|| {
-            let facts = div().flex().flex_col().gap(px(12.0)).children(facts);
-            panel(Some(tr!("Information")), facts, colors)
-        }));
+        let left = column().child(Panel { title: Some(tr!("Path")), content: path }).children(
+            (!facts.is_empty()).then(|| {
+                let facts = div().flex().flex_col().gap(px(12.0)).children(facts);
+                Panel { title: Some(tr!("Information")), content: facts }
+            }),
+        );
         let actions = (!item.actions.is_empty())
-            .then(|| panel(Some(tr!("Actions")), div().child(self.action_buttons(item, cx)), colors));
-        let project = self.project_section(item, colors, cx).map(|p| panel(Some(tr!("Project")), p, colors));
-        let right = column().children(actions).children(project).child(panel(
-            Some(tr!("Tools")),
-            self.tools(item, colors, cx),
-            colors,
-        ));
+            .then(|| Panel { title: Some(tr!("Actions")), content: div().child(self.action_buttons(item, cx)) });
+        let project = self.project_section(item, colors, cx).map(|p| Panel { title: Some(tr!("Project")), content: p });
+        let right = column()
+            .children(actions)
+            .children(project)
+            .child(Panel { title: Some(tr!("Tools")), content: self.tools(item, colors, cx) });
         div()
             .flex()
             .flex_col()
             .gap(px(12.0))
             .children(blocked)
-            .children(self.metrics_section(item, colors, cx).map(|m| panel(Some(tr!("Metrics")), m, colors)))
+            .children(self.metrics_section(item, colors, cx).map(|m| Panel { title: Some(tr!("Metrics")), content: m }))
             .child(div().flex().flex_wrap().items_start().gap(px(12.0)).child(left).child(right))
     }
 }
@@ -297,21 +302,6 @@ impl Hub {
 fn inside_name(below: &[Branch]) -> SharedString {
     let container = |b: &Branch| matches!(b.spot.kind, Some(Kind::Container | Kind::Service));
     if below.iter().all(container) { tr!("Containers") } else { tr!("Systems inside") }
-}
-
-fn panel(title: Option<SharedString>, content: Div, colors: Colors) -> Div {
-    div()
-        .w_full()
-        .p(px(16.0))
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(colors.stroke)
-        .bg(colors.card)
-        .children(title.map(|t| div().font_weight(gpui::FontWeight::SEMIBOLD).child(t)))
-        .child(ui::surface(colors.card, content))
 }
 
 /// An icon and a word.

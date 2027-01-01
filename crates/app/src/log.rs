@@ -159,7 +159,7 @@ impl LogView {
                     .border_color(colors.stroke)
                     .bg(colors.card)
                     .font_family("Cascadia Mono")
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::SMALL)
                     .child(list),
             )
             .into_any_element()

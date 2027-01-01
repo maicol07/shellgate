@@ -178,7 +178,7 @@ fn gauge(
         .flex()
         .justify_between()
         .gap(px(8.0))
-        .child(div().text_size(px(12.0)).text_color(colors.secondary).child(label))
+        .child(div().text_size(crate::ui::SMALL).text_color(colors.secondary).child(label))
         .child(value);
     div().flex_1().min_w(px(180.0)).flex().flex_col().gap(px(6.0)).child(title).children(bar)
 }

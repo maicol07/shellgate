@@ -7,11 +7,10 @@ use std::{
 };
 
 use crate::ui::{
-    Body, Button, Expander, FontIcon, Header, HorizontalAlignment, InfoBar, InfoBarSeverity, Picture, Place,
-    ProgressRing, Screen, SearchBox, Shell, Sidebar, ToggleButton, ToolTipExt, active_theme,
+    Body, Button, Expander, FontIcon, Header, InfoBar, InfoBarSeverity, Picture, Place, ProgressRing, Scope, Scopes,
+    Screen, SearchBox, Shell, Sidebar, ToolTipExt, active_theme, fact,
     icons::{Glyph, glyphs},
     paint::hsla,
-    surface,
     theme::{Color, ThemeVariant, keys},
 };
 use gpui::{
@@ -458,7 +457,7 @@ impl Hub {
             let asked = sources.clone();
             actions = actions
                 .children(refreshing.then(|| ProgressRing::new("refreshing")))
-                .child(div().text_size(px(12.0)).text_color(colors.secondary).child(self.freshness(&sources)))
+                .child(div().text_size(crate::ui::SMALL).text_color(colors.secondary).child(self.freshness(&sources)))
                 .children(refreshing.then(|| {
                     Button::new("cancel-refresh").content(tr!("Cancel")).on_click(|_, _, _| cancel_refreshes())
                 }))
@@ -502,9 +501,12 @@ impl Hub {
             actions: vec![actions.into_any_element()],
             ..Default::default()
         };
+        let (search, scopes) = (self.search_box(cx), self.scopes(colors, cx));
         let screen = |content: gpui::Div| Screen {
             id: format!("list/{:?}", self.category).into(),
             header: Some(header),
+            search: Some(search),
+            scopes: Some(scopes),
             body: Body::Document {
                 id: "list",
                 content: content.into_any_element(),
@@ -513,7 +515,7 @@ impl Hub {
             },
         };
         // The bar of the marked connections may be over the last ones.
-        let mut page = column().pb(px(72.0)).child(self.search_box(cx));
+        let mut page = column().pb(px(72.0));
         // The form shows its own errors.
         if self.form.is_none() {
             page = page.children(self.error_bar(cx));
@@ -551,7 +553,7 @@ impl Hub {
                 page.child(div().flex().justify_center().p(px(48.0)).child(ProgressRing::new("loading").size(32.0))),
             );
         }
-        page = page.children(self.open_tunnels(colors, cx)).child(self.filters(colors, cx));
+        page = page.children(self.open_tunnels(colors, cx));
         if !recent.is_empty() {
             let shown = recent.iter().map(|i| i.id.as_str()).collect::<Vec<_>>().join("/");
             let cards = recent.into_iter().enumerate().map(|(i, item)| self.recent_card(i, item, colors, cx));
@@ -578,7 +580,7 @@ impl Hub {
         if name.is_empty() { tr!("No group") } else { name.into() }
     }
 
-    fn search_box(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn search_box(&self, cx: &mut Context<Self>) -> SearchBox {
         let hub = cx.entity();
         SearchBox::new("search")
             .text(self.query.clone())
@@ -604,37 +606,26 @@ impl Hub {
     }
 
     /// The kinds of connection there are, to show one at a time.
-    fn filters(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let filter = |kind: Option<Kind>, icon: Glyph, label: SharedString, count: usize| {
-            let id = SharedString::from(format!("filter/{kind:?}"));
-            let (hub, checked) = (cx.entity(), self.section == kind);
-            let icon = FontIcon::new(icon).font_size(16.0);
-            // On the accent colour it takes the one of the text.
-            let icon = match kind {
-                Some(kind) if !checked => icon.foreground(tint(kind, colors)),
-                _ => icon,
-            };
-            let content = div().flex().items_center().gap(px(8.0)).child(icon).child(label.clone()).child(total(count));
-            ToggleButton::new(id)
-                .checked(checked)
-                .accessibility_label(format!("{label}: {count}"))
-                .content(content.into_any_element())
-                .on_change(move |_, _, cx| {
-                    hub.update(cx, |hub, cx| {
-                        // A second click on a filter removes it.
-                        hub.section = kind.filter(|_| hub.section != kind);
-                        hub.tree.rearrange();
-                        cx.notify();
-                    })
-                })
-        };
-        let kinds = KINDS.into_iter().filter_map(|kind| {
-            let count = self.items.iter().filter(|i| i.kind == kind && self.is_in_category(i)).count();
-            (count > 0).then(|| filter(Some(kind), glyph(kind), text::kind(kind), count))
-        });
+    fn scopes(&self, colors: Colors, cx: &mut Context<Self>) -> Scopes {
+        let (mut shown, mut choices) = (vec![None], Vec::new());
         let total = self.items.iter().filter(|i| self.is_in_category(i)).count();
-        let all = filter(None, glyphs::ALL_APPS, tr!("All"), total);
-        div().flex().flex_wrap().gap(px(6.0)).pb(px(8.0)).child(all).children(kinds)
+        choices.push(Scope { label: tr!("All"), icon: glyphs::ALL_APPS, tint: None, count: total });
+        for kind in KINDS {
+            let count = self.items.iter().filter(|i| i.kind == kind && self.is_in_category(i)).count();
+            if count > 0 {
+                let tint = Some(tint(kind, colors));
+                choices.push(Scope { label: text::kind(kind), icon: glyph(kind), tint, count });
+                shown.push(Some(kind));
+            }
+        }
+        let (hub, selected) = (cx.entity(), shown.iter().position(|kind| *kind == self.section).unwrap_or(0));
+        Scopes::new("scopes").choices(choices).selected(selected).on_change(move |index, _, cx| {
+            hub.update(cx, |hub, cx| {
+                hub.section = shown.get(index).copied().flatten();
+                hub.tree.rearrange();
+                cx.notify();
+            })
+        })
     }
 
     fn is_in_category(&self, item: &Item) -> bool {
@@ -709,27 +700,28 @@ impl Hub {
     ) -> Expander {
         let expanded = starts_open != self.folded.contains(id);
         let hub = cx.entity();
-        let expander = Expander::new(id)
-            .header(title)
-            .horizontal_content_alignment(HorizontalAlignment::Stretch)
-            .expanded(expanded)
-            .w_full()
-            .on_expanded_change(move |_, _, cx| {
-                hub.update(cx, |hub, cx| {
-                    if !hub.folded.remove(id) {
-                        hub.folded.insert(id);
-                    }
-                    cx.notify();
-                })
-            });
-        if expanded { expander.content(surface(Colors::of(cx).inside, content).into_any_element()) } else { expander }
+        let content = expanded.then(|| content.into_any_element());
+        Expander::new(id).header(title).expanded(expanded).content(content).on_expanded_change(move |_, _, cx| {
+            hub.update(cx, |hub, cx| {
+                if !hub.folded.remove(id) {
+                    hub.folded.insert(id);
+                }
+                cx.notify();
+            })
+        })
     }
 }
 
 impl Render for Hub {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
-        let docked = self.dock_page(cx).map(|d| Screen { id: "tab".into(), header: None, body: Body::Whole(d) });
+        let docked = self.dock_page(cx).map(|d| Screen {
+            id: "tab".into(),
+            header: None,
+            search: None,
+            scopes: None,
+            body: Body::Whole(d),
+        });
         let is_docked = docked.is_some();
         let screen = match (docked.or_else(|| self.tab_page(colors, window, cx)), self.page) {
             (Some(screen), _) => screen,
@@ -752,7 +744,7 @@ impl Render for Hub {
         };
         div()
             .size_full()
-            .text_size(px(14.0))
+            .text_size(crate::ui::TEXT)
             .text_color(colors.primary)
             .on_key_down(cx.listener(|hub, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key != "escape" {
@@ -778,8 +770,6 @@ pub struct Colors {
     pub secondary: Hsla,
     pub stroke: Hsla,
     pub card: Hsla,
-    /// Of what an expander has inside.
-    pub inside: Hsla,
     /// For what covers something else.
     pub solid: Hsla,
     /// Under the mouse, or selected.
@@ -796,10 +786,9 @@ impl Colors {
         Self {
             primary: hsla(theme.color(keys::TEXT_FILL_COLOR_PRIMARY)),
             secondary: hsla(theme.color(keys::TEXT_FILL_COLOR_SECONDARY)),
-            stroke: hsla(theme.color(keys::CARD_STROKE_COLOR_DEFAULT)),
+            stroke: crate::ui::hairline(cx),
             solid: hsla(theme.color(keys::SOLID_BACKGROUND_FILL_COLOR_QUARTERNARY)),
             card: hsla(theme.color(keys::CARD_BACKGROUND_FILL_COLOR_DEFAULT)),
-            inside: hsla(theme.color(keys::EXPANDER_CONTENT_BACKGROUND)),
             hover: hsla(theme.color(keys::SUBTLE_FILL_COLOR_SECONDARY)),
             accent: hsla(theme.color(keys::ACCENT_TEXT_FILL_COLOR_PRIMARY_BRUSH)),
             is_dark: theme.variant() == ThemeVariant::Dark,
@@ -834,7 +823,7 @@ pub fn column() -> gpui::Div {
 /// A page that scrolls.
 pub fn document(id: &'static str, max_width: Option<f32>, header: Header, content: gpui::Div) -> Screen {
     let body = Body::Document { id, content: content.into_any_element(), scroll: None, max_width };
-    Screen { id: id.into(), header: Some(header), body }
+    Screen { id: id.into(), header: Some(header), search: None, scopes: None, body }
 }
 
 /// A button with only an icon, which its tooltip explains.
@@ -883,7 +872,7 @@ pub fn production(colors: Colors) -> gpui::Div {
         .border_color(hsla(colors.critical))
         .bg(hsla(colors.critical.with_opacity(0.14)))
         .text_color(hsla(colors.critical))
-        .text_size(px(12.0))
+        .text_size(crate::ui::SMALL)
         .child(tr!("Production"))
 }
 
@@ -894,17 +883,11 @@ pub fn two_lines(first: impl Into<SharedString>, second: impl Into<SharedString>
         .min_w(px(0.0))
         .line_height(relative(1.4))
         .child(div().truncate().child(first.into()))
-        .child(div().truncate().text_size(px(12.0)).text_color(colors.secondary).child(second.into()))
+        .child(div().truncate().text_size(crate::ui::SMALL).text_color(colors.secondary).child(second.into()))
 }
 
 pub fn field(label: SharedString, value: &str, colors: Colors) -> Option<gpui::Div> {
-    (!value.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .child(div().text_size(px(12.0)).text_color(colors.secondary).child(label))
-            .child(value.to_string())
-    })
+    (!value.is_empty()).then(|| fact(label, value.to_string(), colors))
 }
 
 pub fn used(item: &Item) -> SharedString {
@@ -968,7 +951,7 @@ pub fn tag(text: &str, colors: Colors) -> gpui::Div {
         .rounded(px(10.0))
         .bg(colors.accent.opacity(0.14))
         .text_color(colors.accent)
-        .text_size(px(12.0))
+        .text_size(crate::ui::SMALL)
         .child(text.to_string())
 }
 

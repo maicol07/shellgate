@@ -126,7 +126,7 @@ impl Hub {
             .border_color(colors.stroke)
             .bg(colors.card)
             .font_family("Cascadia Mono")
-            .text_size(px(12.0))
+            .text_size(crate::ui::SMALL)
             .child(ScrollViewer::new("script-text").child(div().p(px(8.0)).children(lines)));
         let warning = |text: SharedString| div().text_color(hsla(colors.critical)).child(text);
         let content = div()

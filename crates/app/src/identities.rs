@@ -3,7 +3,7 @@
 use std::mem::discriminant;
 
 use crate::ui::{
-    Button, FontIcon, Header, InfoBar, PasswordBox, Screen, ToolTipExt,
+    Button, FontIcon, Header, InfoBar, PasswordBox, Screen, SettingsCard, SettingsGroup, SettingsIcon, ToolTipExt,
     icons::{Glyph, glyphs},
 };
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
@@ -16,7 +16,6 @@ use crate::{
     form::{Form, Part, change, choice, pane, text_box},
     hub::{Colors, Hub, column, document, icon_button, logo},
     icons::IconChoice,
-    settings::card_with,
 };
 
 pub struct IdentityForm {
@@ -338,12 +337,9 @@ impl Hub {
         if list.is_empty() {
             out = out.child(div().py(px(12.0)).child(tr!("The vault has no identities.")));
         }
-        out = out.children(list.into_iter().map(|identity| self.identity_card(identity, colors, cx)));
+        let cards: Vec<_> = list.into_iter().map(|identity| self.identity_card(identity, cx)).collect();
+        out = out.children((!cards.is_empty()).then(|| SettingsGroup { title: None, cards }));
         let teams = catalog.team_identities();
-        if !teams.is_empty() {
-            let title = tr!("Identities of the teams");
-            out = out.child(div().pt(px(16.0)).font_weight(FontWeight::SEMIBOLD).child(title));
-        }
         let mut cards = Vec::new();
         for (identity, mapped) in teams {
             let mapped = match mapped {
@@ -368,12 +364,18 @@ impl Hub {
             let id = format!("identity/{}", identity.id).into();
             let choose = self.choose_button(id, identity, cx);
             let buttons = div().flex().gap(px(4.0)).children(password).child(choose).children(edit).child(delete);
-            cards.push(card_with(icon, name, details.join(" · "), buttons, colors));
+            let detail = details.join(" · ").into();
+            let control = buttons.into_any_element();
+            cards.push(
+                SettingsCard { icon: SettingsIcon::Own(icon), title: name.into(), detail, control }.into_any_element(),
+            );
         }
-        document("identities", Some(1000.0), header, out.children(cards))
+        let title = Some(tr!("Identities of the teams"));
+        let teams = (!cards.is_empty()).then(|| SettingsGroup { title, cards });
+        document("identities", Some(1000.0), header, out.children(teams))
     }
 
-    fn identity_card(&self, identity: IdentityInfo, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+    fn identity_card(&self, identity: IdentityInfo, cx: &mut Context<Self>) -> AnyElement {
         let IdentityInfo { id, name, user, has_password, has_key, supported, editable, users } = identity;
         let mut details = Vec::new();
         if supported {
@@ -394,6 +396,8 @@ impl Hub {
             let delete = delete_button(&identity, Removal::Identity, !users.is_empty(), cx);
             div().flex().gap(px(4.0)).child(edit).child(delete)
         });
-        card_with(self.identity_icon(&id, glyphs::CONTACT), name, detail, div().children(buttons), colors)
+        let icon = SettingsIcon::Own(self.identity_icon(&id, glyphs::CONTACT));
+        let control = div().children(buttons).into_any_element();
+        SettingsCard { icon, title: name.into(), detail: detail.into(), control }.into_any_element()
     }
 }

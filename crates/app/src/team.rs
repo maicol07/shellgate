@@ -298,11 +298,11 @@ impl Hub {
         }
     }
 
-    pub fn team_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![self.new_team(colors, cx)]
+    pub fn team_settings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![self.new_team(cx)]
     }
 
-    fn new_team(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+    fn new_team(&self, cx: &mut Context<Self>) -> AnyElement {
         let Teams { name, remote, creating, .. } = &self.teams;
         let edit = |id: &'static str, value: &str, cx: &mut Context<Self>, set: fn(&mut Teams, String)| {
             let hub = cx.entity();
@@ -328,7 +328,7 @@ impl Hub {
             .child(edit("team-name", name, cx, |t, text| t.name = text).header(tr!("Name")))
             .child(edit("team-remote", remote, cx, |t, text| t.remote = text).header(tr!("Git repository")))
             .child(div().flex().child(create));
-        expander("new-team", glyphs::PEOPLE, tr!("Create a team"), about, vec![form], colors)
+        expander("new-team", glyphs::PEOPLE, tr!("Create a team"), about, vec![form])
     }
 
     fn create_team(&mut self, cx: &mut Context<Self>) {

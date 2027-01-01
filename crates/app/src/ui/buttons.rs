@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, ClickEvent, Edges, SharedString, Window};
 
-use super::{Handler, MenuFlyout, component};
+use super::{MenuFlyout, component};
 
 /// What a button shows.
 pub enum Content {

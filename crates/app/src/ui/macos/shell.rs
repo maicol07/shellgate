@@ -22,7 +22,7 @@ use super::symbols::symbol;
 use crate::{
     hub::{Colors, icon_button},
     motion::enter,
-    ui::{Body, FontIcon, Handler, Header, Place, ScrollViewer, Shell, Sidebar, TabIcon, Tabs},
+    ui::{Body, FontIcon, Handler, Header, Place, ScrollViewer, SearchBox, Shell, Sidebar, TabIcon, Tabs},
 };
 
 /// The height of the bar, with the buttons of the window in the middle of it.
@@ -31,6 +31,7 @@ pub const LIGHTS: Point<Pixels> = point(px(20.0), px(19.0));
 /// What the buttons of the window take.
 const LIGHTS_WIDTH: f32 = 84.0;
 const WIDTH: f32 = 260.0;
+const SEARCH: f32 = 220.0;
 /// Between the glass and the edges of the window.
 const INSET: f32 = 8.0;
 const RADIUS: f32 = 18.0;
@@ -110,7 +111,7 @@ fn menu_button(on_menu: Handler<()>) -> impl IntoElement {
 }
 
 /// What the page is about, and its buttons: on macOS they do not scroll.
-fn header(header: Header, colors: Colors) -> gpui::Div {
+fn header(header: Header, search: Option<SearchBox>, colors: Colors) -> gpui::Div {
     let back = header.on_back.map(|(label, on_back)| {
         icon_button("back", glyphs::BACK, label).on_click(move |_, window, cx| on_back((), window, cx))
     });
@@ -126,6 +127,7 @@ fn header(header: Header, colors: Colors) -> gpui::Div {
         .children(header.badges)
         .child(div().flex_1())
         .child(div().flex_none().flex().items_center().gap(px(6.0)).children(header.actions))
+        .children(search.map(|s| div().flex_1().max_w(px(SEARCH)).child(s.placeholder(tr!("Search")))))
 }
 
 /// Below the bar, as in Finder, and only when there is something to choose.
@@ -165,7 +167,7 @@ impl RenderOnce for Shell {
         let above = bar(if has_sidebar { 20.0 } else { LIGHTS_WIDTH }).pr(px(16.0)).flex_none().gap(px(8.0));
         let above = above
             .children((!has_sidebar).then(|| menu_button(on_menu)))
-            .children(self.screen.header.map(|h| header(h, colors)));
+            .children(self.screen.header.map(|h| header(h, self.screen.search, colors)));
         let body = match self.screen.body {
             Body::Document { id, content, scroll, max_width } => {
                 let page = div().w_full().px(px(20.0)).pt(px(4.0)).pb(px(20.0));
@@ -177,7 +179,12 @@ impl RenderOnce for Shell {
         };
         let body = div().flex_1().min_h(px(0.0)).relative().overflow_hidden().child(enter(self.screen.id, body));
         let main = div().relative().flex_1().min_w(px(0.0)).h_full().flex().flex_col();
-        let main = main.child(above).children(strip(self.tabs)).child(body).children(self.floating);
+        let main = main
+            .child(above)
+            .children(strip(self.tabs))
+            .children(self.screen.scopes)
+            .child(body)
+            .children(self.floating);
         div().size_full().flex().children(side).child(main).children(self.side)
     }
 }
@@ -235,7 +242,13 @@ mod tests {
                     }),
                     on_close: Rc::new(move |tab, _, cx| close.update(cx, |page, _| page.closed.push(tab))),
                 },
-                screen: Screen { id: "page".into(), header: None, body: Body::Whole(div().into_any_element()) },
+                screen: Screen {
+                    id: "page".into(),
+                    header: None,
+                    search: None,
+                    scopes: None,
+                    body: Body::Whole(div().into_any_element()),
+                },
                 floating: None,
                 side: None,
             }

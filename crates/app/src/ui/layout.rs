@@ -2,7 +2,7 @@
 
 use gpui::{AnyElement, IntoElement, SharedString};
 
-use super::{Handler, ScrollViewHandle, component, icons::Glyph};
+use super::{ScrollViewHandle, component, icons::Glyph};
 
 component! {
     /// Takes the whole space, and scrolls what does not fit.

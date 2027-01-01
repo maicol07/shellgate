@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, SharedString, Window};
 
-use super::{ScrollViewHandle, icons::Glyph};
+use super::{Scopes, ScrollViewHandle, SearchBox, icons::Glyph};
 
 /// What to do with a choice of the user.
 pub type Handler<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
@@ -80,6 +80,9 @@ pub struct Screen {
     /// Another one comes in with a movement.
     pub id: SharedString,
     pub header: Option<Header>,
+    /// What a document is searched with, and what it shows of a kind.
+    pub search: Option<SearchBox>,
+    pub scopes: Option<Scopes>,
     pub body: Body,
 }
 

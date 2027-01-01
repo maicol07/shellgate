@@ -82,8 +82,8 @@ impl Hub {
             "For the connections without a choice of their own, also future ones. Those of a team are only enabled one by one."
         );
         let mut cards = vec![
-            settings::card(glyphs::ROBOT, tr!("MCP server"), setup, copy, colors),
-            settings::card(glyphs::VIEW, tr!("Visible by default"), detail, by_default, colors),
+            settings::card(glyphs::ROBOT, tr!("MCP server"), setup, copy),
+            settings::card(glyphs::VIEW, tr!("Visible by default"), detail, by_default),
         ];
         let records = self.agents.records.iter().map(|record| {
             let detail = visible(&record.detail).replace('\n', " ");
@@ -100,7 +100,7 @@ impl Hub {
         let records: Vec<_> = records.collect();
         if !records.is_empty() {
             let (title, detail) = (tr!("What they did"), tr!("The last requests, also those that were refused"));
-            cards.push(settings::expander("records", glyphs::HISTORY, title, detail, records, colors));
+            cards.push(settings::expander("records", glyphs::HISTORY, title, detail, records));
         }
         cards
     }
@@ -205,7 +205,7 @@ impl Render for Question {
             .border_color(colors.stroke)
             .bg(colors.card)
             .font_family("Cascadia Mono")
-            .text_size(px(12.0))
+            .text_size(crate::ui::SMALL)
             .child(ScrollViewer::new("request").child(div().p(px(8.0)).children(lines)));
         let agree = Button::new("agree")
             .accent()
@@ -222,7 +222,7 @@ impl Render for Question {
             .flex_col()
             .gap(px(12.0))
             .p(px(24.0))
-            .child(div().text_size(px(20.0)).child(SharedString::from(visible(&title))))
+            .child(div().text_size(crate::ui::TITLE).child(SharedString::from(visible(&title))))
             .child(
                 div()
                     .text_color(colors.secondary)
@@ -233,7 +233,7 @@ impl Render for Question {
             .child(if shown.is_empty() { div().flex_1() } else { code })
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::SMALL)
                     .text_color(hsla(colors.critical))
                     .child(tr!("The agent may be repeating what a hostile system told it.")),
             )
@@ -242,7 +242,7 @@ impl Render for Question {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(px(14.0))
+            .text_size(crate::ui::TEXT)
             .text_color(colors.primary)
             .child(self.wheel.layer())
             .child(TitleBar::new("title-bar").title("Shellgate").window_title_bar(cfg!(target_os = "macos")))

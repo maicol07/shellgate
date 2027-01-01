@@ -76,7 +76,7 @@ impl Hub {
             .children(self.error_bar(cx))
             .children(self.refresh_errors(&sources))
             .child(div().text_color(colors.secondary).child(intro))
-            .child(div().text_size(px(12.0)).text_color(colors.secondary).child(self.freshness(&sources)));
+            .child(div().text_size(crate::ui::SMALL).text_color(colors.secondary).child(self.freshness(&sources)));
         let found = self.cleanup.found.as_deref().unwrap_or_default();
         if found.is_empty() && self.cleanup.found.is_some() {
             out = out.child(tr!("Nothing to delete."));

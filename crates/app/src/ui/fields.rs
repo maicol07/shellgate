@@ -2,7 +2,7 @@
 
 use gpui::{SharedString, StyleRefinement, Styled};
 
-use super::{Handler, component};
+use super::component;
 
 component! {
     /// Something that is on or off. macOS does not write which: the switch says it.
