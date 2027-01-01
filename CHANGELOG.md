@@ -1,5 +1,233 @@
 # Changelog
 
+<a name="0.2.0"></a>
+## [0.2.0](https://github.com/maicol07/shellgate/compare/0.1.0...0.2.0)
+
+> Released on January 01, 2027
+
+### ✨ Features
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/3eb7b2188c5c16f5d96dc3c429ab2dcafa42ac71"><code>3eb7b21</code></a> ✨ use the system programs of macOS</summary>
+
+  > The browser, the clipboard, `curl` and the console, and executables without `.exe`. The icon is compiled only for Windows.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/566643c2edb812e64981d96cf384fe8a9e5c30bc"><code>566643c</code></a> <b>core:</b> ✨ keep the data in the folders of macOS</summary>
+
+  > Vault clones and files being edited are in Application Support, as the system may empty Caches. The file for `ssh -F` is in Caches: for a gateway `ssh` repeats its path without quotes.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/46a22b2e4457277dbe71ee6085071bffcb40a551"><code>46a22b2</code></a> <b>core:</b> ✨ open the terminals, IDEs and editors of macOS</summary>
+
+  > Terminal, iTerm, Ghostty, WezTerm, Alacritty and Tabby. Warp has no documented way to run a command.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/f811c9801931ee08d25800329a9c070398d6995b"><code>f811c98</code></a> <b>core:</b> ✨ stop processes and tunnels on macOS</summary>
+
+  > Each process has a group of its own. A tunnel ends even if Shellgate is killed: the kernel closes the pipe that its supervisor reads.
+
+  </details>
+- [`ea4ed8b`](https://github.com/maicol07/shellgate/commit/ea4ed8b9aa85297743210148ac6be8e6a74c1118) ✨ keep the passwords in the Keychain
+- [`31dcadb`](https://github.com/maicol07/shellgate/commit/31dcadbb1241166ae41e301e15bd7be1360bd00d) **core:** ✨ use SSH agents and keys with the paths of macOS
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/221d29a51da66019ec3794686336b327c79c058b"><code>221d29a</code></a> ✨ work with the folders of macOS</summary>
+
+  > For files, clones, Compose projects and MCP. WSL is not offered.
+
+  </details>
+- [`829d7ac`](https://github.com/maicol07/shellgate/commit/829d7ac52b24dd45f50ead0500d9160264d4f628) **core:** ✨ run the local shell and scripts of macOS
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/40d8a8f70378738994107c0f5967a6a964bc457f"><code>40d8a8f</code></a> <b>app:</b> ✨ draw the icons outside Windows</summary>
+
+  > Only Windows has their font. This one has the drawings of Fluent UI System Icons (MIT) at the same codes, so the app and gpui-winui ask for them as before.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/daeffa210298ddc06a12fa41e6fe7d1438f16f82"><code>daeffa2</code></a> <b>app:</b> ✨ run the app on macOS</summary>
+
+  > With its menu bar and the shortcuts with Cmd. Files go to Finder by copying and by dragging: those of other systems are promises when dragged, and are copied first for the clipboard. Terminals open in windows of their own.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/209bfcf0b316ed073208518b9ad4a5fdcca7d651"><code>209bfcf</code></a> <b>app:</b> ✨ use the system font and Cmd in the lists of macOS</summary>
+
+  > From the branch `feat/macos-font-and-cmd` of the fork of gpui-winui.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/8a2909909b190871f8c7de52ab692e520951ee9c"><code>8a29099</code></a> ✨ find the programs of the user when Finder starts the app</summary>
+
+  > Its PATH lacks Homebrew and the like, so it is read from a login shell.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/cabc9fc86dba221b50085a9b21ee9adeb8b58c7e"><code>cabc9fc</code></a> <b>app:</b> ✨ draw SF Symbols and follow the theme of macOS</summary>
+
+  > With `gpui-component`, which has the components for macOS, and
+  > `native-theme-gpui`, which gives it the colours and fonts of the system.
+
+  </details>
+- [`263f357`](https://github.com/maicol07/shellgate/commit/263f357f5c78eed58320bc6e4d234d6758b4401e) **app:** ✨ put the sidebar on the glass of macOS
+- [`72f58bd`](https://github.com/maicol07/shellgate/commit/72f58bd29e17a8781949037d13b3f1acf70cf3b7) **app:** ✨ use buttons of macOS and menus of the system
+- [`65a3563`](https://github.com/maicol07/shellgate/commit/65a356332d2eb3b4ba8eb9423a23fe8153f507f7) **app:** ✨ use dialogs of macOS
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/ff541137ed4850b59f8d74ed6ba039ee139ff73e"><code>ff54113</code></a> <b>app:</b> ✨ give each system its own window, from the same pages</summary>
+
+  > The pages say what they show; `ui/windows` and `ui/macos` put it where the
+  > programs of that system have it. On macOS the title and the buttons of the
+  > page are in the bar, and the tabs are below it, only when there are some.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/63c9587146ab09a94c486dce59527a0cdc316daf"><code>63c9587</code></a> <b>app:</b> ✨ use the fields of macOS, and describe fields and buttons once</summary>
+
+  > Fields, switches and lists are those of AppKit on macOS; buttons, marks and
+  > choices are of `gpui-component`, because native ones would follow the scroll
+  > of a list late. What is behind a native control is told with `surface`.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/e63cd3f38c3a6cbc912aeafe7c99a8be3d6dc766"><code>e63cd3f</code></a> <b>app:</b> ✨ describe messages, progress and scrolling once</summary>
+
+  > On macOS the parts of a page are a segmented control of AppKit; messages,
+  > progress and tips are of `gpui-component`.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/6021cb18b2bfef01c805f8a86667fc0a3442e3df"><code>6021cb1</code></a> <b>app:</b> ✨ lay out the pages as macOS does</summary>
+
+  > The pages now say what they show by its meaning, and each system lays it
+  > out in its own way: on macOS the search is in the bar, the titles are
+  > outside the groups, labels and values share a line, and the actions of a
+  > row appear under the mouse. Windows stays as it was.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/b3da37dbb101c322f93130f61bc62fbf79337f97"><code>b3da37d</code></a> <b>app:</b> ✨ open the settings in their own window on macOS</summary>
+
+  > With Cmd+, and from the menu of the program, as the others do. They are no
+  > longer in the sidebar there, and the tint of Mica, which only Windows has,
+  > is not among them.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/e6901d6220c541d2048f08f5b20fb7e18c04b245"><code>e6901d6</code></a> <b>app:</b> ✨ make the window of the approvals one of macOS</summary>
+
+  > It has the bar of the system, and the button that agrees is the last.
+  > Commands and logs are in Menlo there: the font of Windows is missing, and
+  > they were not in columns.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/c0461a19937b721e9ac55f6f5dd83479963ac3ba"><code>c0461a1</code></a> <b>app:</b> ✨ show the files in a table of AppKit on macOS</summary>
+
+  > As in the list of Finder: columns that can be resized, the icons of the
+  > system, the search by typing and its own way to select and drag. What a
+  > list of files is, and what it tells the page, is described once for both
+  > systems. On Windows it is the list of WinUI, as before.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/52abd21862b77041d7dee0559e063fb46fd0c20b"><code>52abd21</code></a> <b>app:</b> ✨ sort the files by clicking on the columns on macOS</summary>
+
+  > The directories stay first, the selection follows its files, and the order
+  > is kept in the other directories and systems of the pane.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/8eeaef3bbfa4165d1e1fa87b5caedd40b7cf96d4"><code>8eeaef3</code></a> <b>app:</b> ✨ sort the names of the files as Finder does</summary>
+
+  > On macOS a number counts for its value, and accents and case follow the
+  > language of the user. Foundation does the sort: its comparison contradicts
+  > itself with some names, and the sort of Rust would end the program.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/44dcd5914a84cef06b7ed95bdb8edd0e2abe8378"><code>44dcd59</code></a> <b>app:</b> ✨ sort the names of the files as Explorer does on Windows</summary>
+
+  > A number counts for its value there too, with the sort keys of the system.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/ff2d8e57e4c3368a178ddfe7ab182d43365155ee"><code>ff2d8e5</code></a> ✨ sort the names of the files as the system does in the TUI too</summary>
+
+  > The order of Finder and Explorer goes from the app to core, which reads the
+  > directories for all: app, TUI, CLI and MCP have the same one.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/a26caf1c11a10e5f1433b19f54ce7aa406730366"><code>a26caf1</code></a> <b>app:</b> ✨ show the settings of macOS in panes, in the bar of their window</summary>
+
+  > The bar is the one of the system for the settings, with the title of the
+  > pane that is shown. On Windows they are still one page.
+
+  </details>
+- [`4b1965d`](https://github.com/maicol07/shellgate/commit/4b1965d0d4ec5bb371beae1f9971e7cd12d78873) **app:** ✨ install the shellgate command from the menu on macOS
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/673c6300b3b26031591437d46316f7cd5c233928"><code>673c630</code></a> <b>core:</b> ✨ create a vault without git, and put it in a repository later</summary>
+
+  > The repository is prepared aside and moved into the vault only once it is
+  > sent, so a failure leaves the vault as it was.
+
+  </details>
+- [`4239dcc`](https://github.com/maicol07/shellgate/commit/4239dcc792472af6034158be9c789ea8e7e06917) **cli:** ✨ create and connect local vaults, and ask for one at the first start of the TUI
+- [`2f5c15b`](https://github.com/maicol07/shellgate/commit/2f5c15b7fa51871854935331de66942aa8b8ddb5) **app:** ✨ ask which vault to use at the first start, and create local ones
+
+### 🐛 Bug Fixes
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/72f3398df0cc85b69c185c6a5df11b231fbe5fd1"><code>72f3398</code></a> <b>cli:</b> 🐛 find the approval window through a link</summary>
+
+  > In the PATH of macOS `shellgate` is a link to the one of the bundle.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/f09d93b13e3cee9d9f1a482477f8221f49c170bf"><code>f09d93b</code></a> <b>core:</b> 🐛 copy folders from a Mac without its `._` files</summary>
+
+  > Its `tar` adds one for each file with extended attributes.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/dc103aa8662785a8980fd90d93f1f98a5aec5bf2"><code>dc103aa</code></a> <b>app:</b> 🚨 remove what a system does not use</summary>
+
+  > Each system leaves unused a part of what the pages say, and clippy stops
+  > the build for it.
+
+  </details>
+
+### 💄 UI & Style
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/0411ecd6d411bf54739ade8390d00c70e59a0f20"><code>0411ecd</code></a> <b>app:</b> 💄 make the sidebar of macOS as large as the others</summary>
+
+  > Lines, text and icons have the medium size of the system.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/86506698f8e9e883bb0775ead6bacfc1980289dd"><code>8650669</code></a> <b>app:</b> 💄 close the tabs of macOS with a symbol of the system</summary>
+
+  > It was the last glyph of Fluent there, and is smaller than the text now, as
+  > in the programs of Apple.
+
+  </details>
+
+### ♻️ Code Refactoring
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/d0fd6971ac134d6fb34a76c5c3db6accc50d6052"><code>d0fd697</code></a> <b>app:</b> ♻️ keep the folder of the copies apart from OLE</summary>
+
+  > macOS needs it too.
+
+  </details>
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/7ecea78e801d6c977f751ea2ba56ce7aeb7f5a82"><code>7ecea78</code></a> <b>app:</b> ♻️ import the components from one module</summary>
+
+  > Each system can then have its own.
+
+  </details>
+
+### 📝 Docs changes
+
+- [`55f08c5`](https://github.com/maicol07/shellgate/commit/55f08c58f26d718cb728dcf68733803a636c520a) 📝 show the app, the TUI and the CLI in the README
+- [`426aacd`](https://github.com/maicol07/shellgate/commit/426aacd41f575b21e9d23f6e3fabf696477035cd) 📝 record the state of the macOS version
+- [`d9d5853`](https://github.com/maicol07/shellgate/commit/d9d58531e12f52c32279e1f10cf08b84a0ad5708) 📝 describe the macOS version
+- [`12f867c`](https://github.com/maicol07/shellgate/commit/12f867c5702611224736c84c2f5393f8ec57a07d) 📝 describe the components for macOS
+- [`17c8945`](https://github.com/maicol07/shellgate/commit/17c894544faf2646cb751eb0e2d9d6708097ad02) 📝 record the first CI run on macOS
+
+### ✅ Tests
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/140d7f368d9e5e39d2e929894c1433c17992752f"><code>140d7f3</code></a> <b>core:</b> ✅ do not sign the commits of the tests</summary>
+
+  > A signing key can ask for an approval.
+
+  </details>
+
+### 👷 Building scripts changes
+
+- <details><summary><a href="https://github.com/maicol07/shellgate/commit/1ebcff920031c5b1d3bc477310f628759d1544da"><code>1ebcff9</code></a> 📦 make the disk image for macOS</summary>
+
+  > Signed only ad hoc, as there is no Apple Developer account.
+
+  </details>
+
+### 👷 CI changes
+
+- [`1017f51`](https://github.com/maicol07/shellgate/commit/1017f518771c12ae55bf0c7fabb9dd8ffb840292) 👷 check and release on macOS too
+
 <a name="0.1.0"></a>
 ## 0.1.0
 
