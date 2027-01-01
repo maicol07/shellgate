@@ -19,6 +19,9 @@ updates:
       # Stays at the exact version required by gpui-winui.
       - dependency-name: 'gpui-pre*'
       - dependency-name: 'gpui-winui*'
+      - dependency-name: gpui-component
+      - dependency-name: gpui-kit-assets
+      - dependency-name: native-theme-gpui
       # The versions of GPUI.
       - dependency-name: windows
       - dependency-name: windows-core

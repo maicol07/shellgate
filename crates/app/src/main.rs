@@ -20,6 +20,8 @@ mod files;
 mod form;
 mod hub;
 mod icons;
+#[cfg(target_os = "macos")]
+mod icons_macos;
 mod identities;
 mod live;
 mod log;
@@ -39,12 +41,14 @@ mod tabs;
 mod team;
 mod text;
 mod ui;
+#[cfg(target_os = "macos")]
+mod ui_macos;
 
 /// Opens a folder, or a page with the browser of the user.
 const BROWSER: &str = if cfg!(windows) { "explorer.exe" } else { "/usr/bin/open" };
 
 use crate::ui::WinUiRoot;
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
 use shellgate_core::Settings;
 
 /// What every window of the program needs.
@@ -65,7 +69,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--approve") {
         return agents::ask();
     }
-    gpui_platform::application().run(|cx: &mut App| {
+    ui::application().run(|cx: &mut App| {
         prepare(cx);
         cx.background_spawn(async { staging::tidy() }).detach();
         let options = WindowOptions {
@@ -74,7 +78,8 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Shellgate".into()),
                 appears_transparent: true,
-                ..Default::default()
+                // In the glass of the sidebar.
+                traffic_light_position: cfg!(target_os = "macos").then(|| point(px(20.0), px(20.0))),
             }),
             ..Default::default()
         };

@@ -125,7 +125,7 @@ pub fn ask() {
         let _ = stdin().lock().read_to_end(&mut Vec::new());
         std::process::exit(0);
     });
-    gpui_platform::application().run(|cx: &mut App| {
+    crate::ui::application().run(|cx: &mut App| {
         crate::prepare(cx);
         #[cfg(target_os = "macos")]
         cx.activate(true);

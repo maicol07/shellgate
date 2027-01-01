@@ -39,7 +39,17 @@ windows = { version = "0.62.2", features = [
 
 # The versions of GPUI.
 [target."cfg(target_os = \"macos\")".dependencies]
+base64 = "0.22"
 block2 = "0.6.2"
+gpui-component = "=0.13.0"
+gpui-kit-assets = "=0.13.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+native-theme-gpui = { version = "=0.8.2", default-features = false, features = [
+    "gpui-pre",
+    "native",
+    "system-icons",
+    "watch",
+] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -51,11 +61,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSDraggingSession",
     "NSEvent",
     "NSFilePromiseProvider",
+    "NSGlassEffectView",
     "NSGraphics",
     "NSImage",
     "NSPasteboard",
     "NSResponder",
     "NSView",
+    "NSVisualEffectView",
     "NSWindow",
     "NSWorkspace",
 ] }
@@ -71,6 +83,9 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSString",
     "NSURL",
 ] }
+
+[target."cfg(target_os = \"macos\")".dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 
 [build-dependencies]
 winresource = "0.1"
