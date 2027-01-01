@@ -8,9 +8,10 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 
 ## Rules
 
-- Never write in `~/.xpipe`: only the workspace's git clone is changed, under `%LOCALAPPDATA%\shellgate\vaults`, or `~/Library/Application Support/shellgate/vaults` on macOS.
+- Never write in `~/.xpipe`: only the workspace's git clone, or its vault without a repository (`vault::create`), is changed, under `%LOCALAPPDATA%\shellgate\vaults`, or `~/Library/Application Support/shellgate/vaults` on macOS.
 - What XPipe has goes in its own fields; what only Shellgate has goes in `shellgate/*.json` of the vault, which XPipe leaves as it is, never as new fields in the files of XPipe.
 - Vault JSON is written only with `json::to_string`, starting from the file that was read: XPipe and Shellgate must produce the same bytes.
+- A vault may have no `.git` (`sync::is_repository`): its lock is next to it, `sync` does nothing, and `connect` prepares the repository aside, so that a failure leaves the vault as it was.
 - New versions of the format: try them with XPipe, then raise `NEWEST_WRITABLE` in `vault.rs`.
 - Folders (`paths.rs`): on macOS what must not be lost goes in `local_dir`, never in `cache_dir`, which the system may empty. The file for `ssh -F` stays in `Caches`: for a gateway `ssh` repeats its path without quotes, and "Application Support" has a space.
 - Processes that can hang (network, agents) go through `process::run`, with a time limit. Outside Windows each has a group of its own (`process::hide`), which `stop_tree` ends.

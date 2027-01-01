@@ -47,6 +47,8 @@ pub enum SyncError {
     Secret { name: String, what: &'static str },
     #[error("this repository already contains a vault: add it as it is")]
     AlreadyAVault,
+    #[error("this repository is not empty: a vault can only go in a new one")]
+    NotEmpty,
     #[error(transparent)]
     Paths(#[from] PathsError),
 }
@@ -92,11 +94,18 @@ pub struct Lock(#[expect(dead_code, reason = "closing the file releases the lock
 
 impl Lock {
     pub fn acquire(dir: &Path) -> Result<Self, std::io::Error> {
-        let file =
-            File::options().create(true).write(true).truncate(false).open(dir.join(".git").join("shellgate.lock"))?;
+        // Without a repository it goes next to the vault, or it would end up in the first commit.
+        let path =
+            if is_repository(dir) { dir.join(".git").join("shellgate.lock") } else { dir.with_extension("lock") };
+        let file = File::options().create(true).write(true).truncate(false).open(path)?;
         file.lock()?;
         Ok(Self(file))
     }
+}
+
+/// Whether a vault has a repository of its own. Git alone would also find one in the folders above.
+pub fn is_repository(dir: &Path) -> bool {
+    dir.join(".git").exists()
 }
 
 struct Repo<'a>(&'a Path);
@@ -399,6 +408,37 @@ pub fn create_team(name: &str, remote: &str, dir: &Path) -> Result<(), SyncError
     create().or_else(|error| discard(dir).and(Err(error)))
 }
 
+/// Puts a vault that is only on this PC in an empty repository. If it fails the vault stays as it was.
+pub fn connect(remote: &str, dir: &Path) -> Result<(), SyncError> {
+    let _lock = Lock::acquire(dir).map_err(SyncError::Lock)?;
+    if is_repository(dir) {
+        return Err(SyncError::AlreadyAVault);
+    }
+    // The repository is prepared elsewhere, and moved into the vault only once it is sent.
+    let aside = dir.with_extension("connecting");
+    if aside.exists() {
+        discard(&aside)?;
+    }
+    download(remote, &aside)?;
+    let send = || {
+        let repo = Repo(&aside);
+        if !repo.git(&["for-each-ref"])?.is_empty() {
+            return Err(SyncError::NotEmpty);
+        }
+        repo.git(&["config", "core.worktree", &dir.to_string_lossy()])?;
+        repo.git(&["add", "-A", "--", &dir.to_string_lossy()])?;
+        repo.git_within(&["commit", "-q", "-m", MESSAGE], NETWORK_TIMEOUT)?;
+        let branch = repo.git(&["symbolic-ref", "--short", "HEAD"])?;
+        let target = format!("HEAD:refs/heads/{}", branch.trim());
+        repo.git_within(&["push", "-q", "origin", &target], NETWORK_TIMEOUT)?;
+        repo.git(&["config", "--unset", "core.worktree"])?;
+        let git = dir.join(".git");
+        Ok(std::fs::rename(aside.join(".git"), &git).map_err(|source| PathsError::Write { path: git, source })?)
+    };
+    let sent = send();
+    discard(&aside).and(sent)
+}
+
 /// Removes a clone made a moment ago, with nothing of the user in it.
 fn discard(dir: &Path) -> Result<(), SyncError> {
     Ok(std::fs::remove_dir_all(dir).map_err(|source| PathsError::Write { path: dir.into(), source })?)
@@ -421,6 +461,9 @@ pub fn tracked_entries(dir: &Path) -> HashSet<String> {
 
 /// The address of the first remote of a repository, if it has one.
 pub fn remote_url(dir: &Path) -> Option<String> {
+    if !is_repository(dir) {
+        return None;
+    }
     // One program for the name and the address: this is most of the time that reading a vault takes.
     let remotes = Repo(dir).git(&["remote", "--verbose"]).ok()?;
     let (_, address) = remotes.lines().next()?.split_once('\t')?;
@@ -430,8 +473,11 @@ pub fn remote_url(dir: &Path) -> Option<String> {
 /// Sends and receives the changes of a clone.
 ///
 /// Fields changed on one side only are merged. For the others it returns
-/// [`Outcome::Conflicts`]: call it again with the user's choices.
+/// [`Outcome::Conflicts`]: call it again with the user's choices. A vault without a repository has nothing to do.
 pub fn sync(dir: &Path, choices: &[(Conflict, Side)]) -> Result<Outcome, SyncError> {
+    if !is_repository(dir) {
+        return Ok(Outcome::Synced { received: false, sent: false });
+    }
     let repo = Repo(dir);
     let locked = || Lock::acquire(dir).map_err(SyncError::Lock);
     let branch = repo.git(&["symbolic-ref", "--short", "HEAD"])?.trim().to_string();
@@ -553,6 +599,36 @@ pub mod tests {
         for (key, value) in [("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
             Repo(dir).git(&["config", key, value]).unwrap();
         }
+    }
+
+    #[test]
+    fn a_vault_of_this_pc_goes_in_an_empty_repository() {
+        let root = tempfile::tempdir().unwrap();
+        Repo(root.path()).git(&["init", "-q", "--bare", "-b", "master", "remote.git"]).unwrap();
+        let remote = root.path().join("remote.git").to_string_lossy().into_owned();
+        // A repository above is not the one of the vault.
+        Repo(root.path()).git(&["init", "-q"]).unwrap();
+        Repo(root.path()).git(&["remote", "add", "origin", "elsewhere"]).unwrap();
+        let (mine, late, other) = (root.path().join("mine"), root.path().join("late"), root.path().join("other"));
+        vault::create(&mine).unwrap();
+        vault::create(&late).unwrap();
+        assert_eq!(remote_url(&mine), None);
+        assert_eq!(sync(&mine, &[]).unwrap(), Outcome::Synced { received: false, sent: false });
+        assert!(connect(&root.path().join("nowhere").to_string_lossy(), &mine).is_err() && !is_repository(&mine));
+
+        connect(&remote, &mine).unwrap();
+        assert!(remote_url(&mine).is_some());
+        assert!(matches!(connect(&remote, &late), Err(SyncError::NotEmpty)) && !is_repository(&late));
+        assert!(!root.path().join("mine.connecting").exists() && !root.path().join("late.connecting").exists());
+        assert_eq!(sync(&mine, &[]).unwrap(), Outcome::Synced { received: false, sent: false }, "all was sent");
+
+        clone(&remote, &other).unwrap();
+        for file in ["vaultkey", "vaultversion"] {
+            assert_eq!(std::fs::read(other.join(file)).unwrap(), std::fs::read(mine.join(file)).unwrap());
+        }
+        write(&mine, "stores/x/entry.json", &entry("x"));
+        assert_eq!(sync(&mine, &[]).unwrap(), Outcome::Synced { received: false, sent: true });
+        assert_eq!(sync(&other, &[]).unwrap(), Outcome::Synced { received: true, sent: false });
     }
 
     #[test]

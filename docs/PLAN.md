@@ -59,7 +59,7 @@ Rules:
 6. XPipe vaults with a user passphrase or roles are left out: that code is closed. Entries encrypted that way are shown as not accessible and are not touched.
 
 ### Workspaces
-A workspace is a folder with its own settings and one or more vaults, for example personal and team together. Every vault has its git repository. It is changed from the app or with `shellgate -w <name>`.
+A workspace is a folder with its own settings and one or more vaults, for example personal and team together. Every vault has its git repository, except a new one made here, which is only on this PC until `shellgate workspace connect` puts it in an empty one. That one was never opened with XPipe. It is changed from the app or with `shellgate -w <name>`.
 
 ### Team vault
 XPipe uses a shared repository with one key per role, taken from the password manager. Whoever has a role can change everything that role sees; removing a role does not erase the git history. Beware: without users or roles, `vaultkey` is in the repository, so whoever reads the repository can decrypt the secrets.

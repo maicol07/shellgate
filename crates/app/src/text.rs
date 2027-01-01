@@ -153,6 +153,7 @@ pub fn sync_error(error: &SyncError) -> SharedString {
             tr!("Nothing was sent to the team: “%{name}” contains %{what}.", name = name, what = tr!(*what))
         }
         SyncError::AlreadyAVault => tr!("This repository already contains a vault: add it as a vault."),
+        SyncError::NotEmpty => tr!("This repository is not empty: a vault can only go in a new one."),
         SyncError::Git { step, message } => format!("git {step}: {message}").into(),
         SyncError::Start(_) | SyncError::Lock(_) | SyncError::Paths(_) => error.to_string().into(),
     }

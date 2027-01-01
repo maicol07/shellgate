@@ -7,10 +7,12 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
+    catalog::{DEFAULT_CATEGORY, now, rfc3339},
     categories,
     crypto::{KeyError, VaultKey},
+    edit::{self, EditError},
     icon,
-    paths::PathsError,
+    paths::{self, PathsError},
     repo::{self, Repository},
     store::Store,
     team::{Team, TeamError},
@@ -41,6 +43,17 @@ pub enum VaultError {
 /// The XPipe version that wrote the vault.
 pub fn version(dir: &Path) -> Option<String> {
     std::fs::read_to_string(dir.join("vaultversion")).ok()
+}
+
+/// Writes an empty vault in a new folder. It has no repository until [`crate::connect`].
+pub fn create(dir: &Path) -> Result<(), EditError> {
+    let write = |file: &str, text: &str| paths::write_atomic(&dir.join(file), text);
+    write("vaultkey", &VaultKey::new_file())?;
+    write(".gitattributes", "* text=auto eol=lf\n")?;
+    // XPipe adds its other categories by itself.
+    edit::create_category(dir, DEFAULT_CATEGORY, ("Default", categories::ALL, None), &rfc3339(now()))?;
+    // The last one: without it the folder is not a vault.
+    Ok(write("vaultversion", "25.4")?)
 }
 
 fn major(version: &str) -> Option<u32> {
@@ -224,4 +237,40 @@ fn read_entry(key: &VaultKey, id: &str, dir: &Path) -> Option<Entry> {
         store: Store::deserialize(&raw).ok()?,
         raw,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::Catalog,
+        identities::{IdentityDraft, KeyDraft, PasswordDraft},
+        password::Password,
+        workspace::Workspace,
+    };
+
+    #[test]
+    fn a_new_vault_takes_connections_and_passwords() {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, other) = (root.path().join("new"), root.path().join("other"));
+        create(&dir).unwrap();
+        create(&other).unwrap();
+        let key = |dir: &Path| std::fs::read(dir.join("vaultkey")).unwrap();
+        assert_ne!(key(&dir), key(&other));
+        let load = || Vault::load(&Source { dir: dir.clone(), writable: true, own: true }).unwrap();
+        let vault = load();
+        assert!(vault.writable && vault.entries.is_empty() && vault.unreadable.is_empty());
+        let catalog = Catalog::of(Workspace::default(), vec![vault]);
+        assert_eq!(catalog.categories_for(None).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [DEFAULT_CATEGORY]);
+        let draft = IdentityDraft {
+            name: "Me".into(),
+            user: "me".into(),
+            password: PasswordDraft::Vault("secret".into()),
+            key: KeyDraft::None,
+        };
+        let id = catalog.save_identity(None, &draft).unwrap();
+        let vault = load();
+        let opened = vault.key.open(vault.entries[&id].raw["password"].clone()).unwrap();
+        assert_eq!(Password::from_strategy(&opened).unwrap().read().unwrap(), "secret");
+    }
 }

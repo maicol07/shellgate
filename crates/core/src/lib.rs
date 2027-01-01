@@ -79,7 +79,7 @@ pub use repo::{
 pub use script::{Entrance, Script, visible};
 pub use services::{PortService, Protocol, ServiceDraft};
 pub use sso::is_signing_in;
-pub use sync::{Conflict, Outcome, Side, SyncError, clone, create_team, remote_url, sync};
+pub use sync::{Conflict, Outcome, Side, SyncError, clone, connect, create_team, remote_url, sync};
 pub use team::{Mapped, Part, Publication, SharedPassword, SharedState, TeamError};
 pub use terminal::{
     LAST_WINDOW, TerminalError, clone_in_terminal, launch, open_in_terminal, run_here, run_in_terminal,
@@ -88,4 +88,4 @@ pub use terminal::{
 pub use tree::{Branch, Role, Spot, add_empty, tree};
 pub use tunnel::{Port, Tunnel, TunnelError, declared_ports, page, web_page};
 pub use vault::{Vault, VaultError};
-pub use workspace::{Language, Settings, Workspace, WorkspaceError, running_agents, xpipe_dir};
+pub use workspace::{Language, Settings, Workspace, WorkspaceError, has_xpipe, running_agents, xpipe_dir};

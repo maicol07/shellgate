@@ -8,12 +8,14 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    edit::{self, EditError},
     logo::Logos,
     opener::Terminal,
     paths::{self, PathsError},
     ssh_config,
-    sync::remote_url,
+    sync::{is_repository, remote_url},
     team::{Mapped, Publication, SharedPassword},
+    vault,
 };
 
 /// Name of the workspace that exists without any configuration.
@@ -29,6 +31,10 @@ pub enum WorkspaceError {
     Malformed { path: PathBuf, source: serde_json::Error },
     #[error("there is no workspace called \"{0}\"")]
     Unknown(String),
+    #[error("there is already a workspace called \"{0}\"")]
+    Exists(String),
+    #[error("cannot create the vault: {0}")]
+    Create(#[from] EditError),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,6 +168,21 @@ impl Settings {
         self.active = workspace.name.clone();
     }
 
+    /// Adds a workspace with a new vault, empty and only on this PC, and activates it.
+    pub fn create_vault(&mut self, name: &str) -> Result<(), WorkspaceError> {
+        if !edit::is_line(name) {
+            return Err(EditError::Invalid("name").into());
+        }
+        if self.workspaces.iter().any(|w| w.name.eq_ignore_ascii_case(name)) {
+            return Err(WorkspaceError::Exists(name.into()));
+        }
+        // Never the folder of another one, even if its workspace is gone.
+        let dir = self.clone_dir(&format!("{}/{name}", uuid::Uuid::new_v4()))?;
+        vault::create(&dir)?;
+        self.add_vault(name, dir, false);
+        Ok(())
+    }
+
     /// The folder for a new clone, or the one that already holds this repository.
     pub fn clone_dir(&self, remote: &str) -> Result<PathBuf, PathsError> {
         let name = remote.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default();
@@ -193,6 +214,17 @@ impl Workspace {
             Some(dir) => Ok(Self { name: dir.to_string_lossy().into_owned(), only: Some(dir), ..Default::default() }),
             None => Ok(Settings::load()?.active().clone()),
         }
+    }
+
+    /// Whether the user has still to say which vault to use: at the first start, or when there is none to read.
+    pub fn needs_vault(&self) -> Result<bool, PathsError> {
+        let is_chosen = self.only.is_some() || !self.vaults.is_empty();
+        Ok(!is_chosen && !(self.xpipe && file()?.exists() && has_xpipe()))
+    }
+
+    /// The vault that is only on this PC, which [`crate::connect`] can put in a repository.
+    pub fn local_vault(&self) -> Option<&PathBuf> {
+        self.vaults.iter().find(|dir| !is_repository(dir) && vault::version(dir).is_some())
     }
 
     /// Uses the identities of who publishes for the ones that the team will see.
@@ -252,6 +284,11 @@ pub fn xpipe_dir() -> Result<PathBuf, PathsError> {
     Ok(paths::home()?.join(".xpipe").join("storage"))
 }
 
+/// Whether XPipe has a vault on this PC.
+pub fn has_xpipe() -> bool {
+    xpipe_dir().is_ok_and(|dir| vault::version(&dir).is_some())
+}
+
 /// The SSH agents that are listening now, without the one that `ssh` uses by itself (`SSH_AUTH_SOCK`): macOS gives it
 /// another path at every start.
 #[cfg(not(windows))]
@@ -287,5 +324,14 @@ mod tests {
         let dir = |remote: &str| settings.clone_dir(remote).unwrap();
         assert_ne!(dir("git@a:x/vault.git"), dir("git@b:x/vault.git"));
         assert!(dir("git@a:x/vault.git").file_name().unwrap().to_str().unwrap().starts_with("vault-"));
+    }
+
+    #[test]
+    fn a_workspace_without_a_vault_asks_for_one() {
+        let is_asked = |w: Workspace| w.needs_vault().unwrap();
+        assert!(is_asked(Workspace::default()));
+        assert!(!is_asked(Workspace { only: Some("vault".into()), ..Default::default() }));
+        assert!(!is_asked(Workspace { vaults: vec!["vault".into()], xpipe: true, ..Default::default() }));
+        assert!(matches!(Settings::default().create_vault("xpipe"), Err(WorkspaceError::Exists(_))));
     }
 }

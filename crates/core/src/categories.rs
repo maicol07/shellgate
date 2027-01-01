@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// "All connections", above every category of connections. A synchronized vault may not have it.
-const ALL: &str = "bfb0b51a-e7a3-4ce4-8878-8d4cb5828d6c";
+pub(crate) const ALL: &str = "bfb0b51a-e7a3-4ce4-8878-8d4cb5828d6c";
 
 /// The file of a vault that XPipe does not know, and leaves as it is.
 const GROUPS: &str = "shellgate/groups.json";

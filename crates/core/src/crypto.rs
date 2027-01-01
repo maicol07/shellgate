@@ -4,7 +4,7 @@ use std::path::Path;
 
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
-    aead::{Aead, Generate, array::typenum::U12},
+    aead::{Aead, Generate, Key, array::typenum::U12},
 };
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{
@@ -60,6 +60,11 @@ impl VaultKey {
             .hash_password_into(id.as_bytes(), &salt, &mut key)
             .map_err(|_| KeyError::Malformed)?;
         Ok(Self(Some(Aes256Gcm::new_from_slice(&key).expect("the key is 32 bytes"))))
+    }
+
+    /// The text of a new key file, with a random id and salt.
+    pub fn new_file() -> String {
+        format!("{}\n{}", uuid::Uuid::new_v4(), STANDARD.encode(Key::<Aes256Gcm>::generate()))
     }
 
     fn decrypt(&self, value: &str) -> Option<Vec<u8>> {
