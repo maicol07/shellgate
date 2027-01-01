@@ -25,7 +25,12 @@ jobs:
       !(github.head_ref == 'release/next' && github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'push' && (
         startsWith(github.event.head_commit.message, 'chore(release):') ||
         (startsWith(github.event.head_commit.message, 'Merge pull request') && contains(github.event.head_commit.message, '/release/next'))))
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest macOS that Shellgate supports.
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       # The Rust of the runner can be older than `rust-version`.
@@ -59,18 +64,25 @@ jobs:
   installer:
     needs: release
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.tag }}
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, build: installer/build.ps1 }
+          - { os: macos-15, build: installer/build.sh }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable
-      - run: installer/build.ps1
+      - run: ${{ matrix.build }}
       - uses: actions/upload-artifact@v7
         with:
-          name: installer
-          path: target/installer/*.exe
+          name: installer-${{ matrix.os }}
+          path: |
+            target/installer/*.exe
+            target/installer/*.dmg
           if-no-files-found: error
 
   publish:
@@ -82,9 +94,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: installer
+          pattern: installer-*
+          merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" ./*.exe --clobber && gh release edit "$TAG" --draft=false
+        run: gh release upload "$TAG" ./*.exe ./*.dmg --clobber && gh release edit "$TAG" --draft=false
