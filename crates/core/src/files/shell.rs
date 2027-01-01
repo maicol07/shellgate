@@ -302,11 +302,12 @@ printf '%s ' {token}; stat -c '%s:%i:%z' -- "$p""#,
 
 /// Prints a line with `token`, then an archive with a directory. `token` on the
 /// standard error means that the archive is whole: some programs lose the end
-/// of the output and still report success.
+/// of the output and still report success. Without `COPYFILE_DISABLE` the `tar` of macOS
+/// adds a `._` file for each one with extended attributes.
 pub fn pack_script(dir: &str, name: &str, token: &str) -> String {
     let name = quote(&format!("./{name}"));
     format!(
-        "cd -- {} || exit 1\n[ -e {name} ] || {{ echo 'it does not exist' >&2; exit 1; }}\necho {token}\ntar -cf - {name} && echo {token} >&2",
+        "cd -- {} || exit 1\n[ -e {name} ] || {{ echo 'it does not exist' >&2; exit 1; }}\necho {token}\nCOPYFILE_DISABLE=1 tar -cf - {name} && echo {token} >&2",
         quote(dir)
     )
 }
@@ -352,6 +353,22 @@ pub fn failure(code: Option<i32>, errors: &str) -> FilesError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn packs_no_files_of_macos() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |script: &str| {
+            let output =
+                std::process::Command::new("/bin/sh").arg("-c").arg(script).current_dir(&dir).output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        run("mkdir d && echo a > d/a && /usr/bin/xattr -w user.lab 1 d/a");
+        let script = pack_script(&dir.path().to_string_lossy(), "d", "T");
+        // Its own `tar` does not list them.
+        assert!(!run(&script).contains("._a"));
+    }
 
     #[test]
     fn reads_odd_names() {
