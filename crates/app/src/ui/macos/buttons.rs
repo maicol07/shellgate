@@ -10,7 +10,7 @@ use gpui_winui::icons::glyphs;
 
 use super::symbols::symbol;
 use crate::ui::{
-    Button, DropDownButton, HyperlinkButton, MenuFlyout, SplitButton, ToggleButton,
+    Button, DropDownButton, HyperlinkButton, MenuFlyout, SplitButton,
     buttons::{Content, Look},
 };
 
@@ -40,16 +40,6 @@ impl RenderOnce for Button {
             .when_some(self.click, |button, click| button.on_click(move |event, window, cx| click(event, window, cx)));
         // What it has inside may be taller than a button.
         if self.stretch { button.flex_1().w_full().h_auto().min_h(px(28.0)) } else { button.flex_none() }
-    }
-}
-
-impl RenderOnce for ToggleButton {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (on_change, checked) = (self.on_change, self.checked);
-        with(Push::new(self.id), self.content, self.accessibility_label, accent(checked))
-            .flex_none()
-            .toggled(checked)
-            .on_click(move |_, window, cx| on_change(!checked, window, cx))
     }
 }
 
@@ -115,7 +105,7 @@ mod tests {
                 let page = page.clone();
                 move |cx: &mut App| page.update(cx, |page, _| page.clicked.push(name))
             };
-            let (usual, disabled, toggle, split) = (note("usual"), note("disabled"), note("toggle"), note("split"));
+            let (usual, disabled, split) = (note("usual"), note("disabled"), note("split"));
             let item = MenuFlyoutItem::new("Item");
             let split = SplitButton::new("split")
                 .content("Split")
@@ -133,15 +123,6 @@ mod tests {
                         .on_click(move |_, _, cx| disabled(cx))
                         .into_any_element(),
                 ))
-                .child(line(
-                    ToggleButton::new("toggle")
-                        .content("Toggle")
-                        .on_change(move |on, _, cx| {
-                            assert!(on);
-                            toggle(cx)
-                        })
-                        .into_any_element(),
-                ))
                 .child(line(split.into_any_element()))
         }
     }
@@ -150,9 +131,9 @@ mod tests {
     fn only_enabled_buttons_answer(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
         let (page, cx) = cx.add_window_view(|_, _| Buttons { clicked: Vec::new() });
-        for line in 0..4 {
+        for line in 0..3 {
             cx.simulate_click(point(px(20.0), px(40.0 * line as f32 + 14.0)), Modifiers::default());
         }
-        page.read_with(cx, |page, _| assert_eq!(page.clicked, ["usual", "toggle", "split"]));
+        page.read_with(cx, |page, _| assert_eq!(page.clicked, ["usual", "split"]));
     }
 }

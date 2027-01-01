@@ -11,7 +11,7 @@ use crate::{
     hub::{Colors, total},
     ui::{
         Button, Expander, ListGroup, ListStyle, Panel, Scopes, SettingsCard, SettingsExpander, SettingsGroup,
-        SettingsIcon, ToggleButton,
+        SettingsIcon,
     },
 };
 
@@ -77,12 +77,12 @@ impl RenderOnce for Scopes {
             };
             let label = scope.label;
             let content = div().flex().items_center().gap(px(8.0)).child(icon).child(label.clone());
-            ToggleButton::new(("scope", index))
+            win::ToggleButton::new(("scope", index))
                 .checked(checked)
                 .accessibility_label(format!("{label}: {}", scope.count))
                 .content(content.child(total(scope.count)).into_any_element())
                 // A second click on a kind shows all of them again.
-                .on_change(move |on, window, cx| on_change(if on { index } else { 0 }, window, cx))
+                .on_change(move |_, window, cx| on_change(if checked { 0 } else { index }, window, cx))
         });
         div().id(self.id).flex().flex_wrap().gap(px(6.0)).pb(px(8.0)).children(scopes)
     }

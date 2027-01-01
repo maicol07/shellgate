@@ -12,7 +12,7 @@ mod status;
 #[cfg_attr(not(all(target_os = "macos", not(feature = "winui"))), path = "windows/mod.rs")]
 mod system;
 
-pub use buttons::{Button, DropDownButton, HyperlinkButton, SplitButton, ToggleButton};
+pub use buttons::{Button, DropDownButton, HyperlinkButton, SplitButton};
 use component::component;
 pub use fields::{
     CheckBox, ComboBox, NumberBox, PasswordBox, RadioButtons, SearchBox, SuggestBox, TextBox, ToggleSwitch,

@@ -76,18 +76,6 @@ impl Button {
 }
 
 component! {
-    /// A button that stays down.
-    ToggleButton {
-        content: Content,
-        accessibility_label: SharedString,
-        ;
-        checked: bool = false,
-        ;
-        on_change: bool,
-    }
-}
-
-component! {
     /// A button that opens a menu.
     DropDownButton {
         content: Content,

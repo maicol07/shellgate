@@ -3,7 +3,7 @@ use gpui_winui::{self as win, common::presenter::Content as Shown, theme::Thickn
 
 use super::with;
 use crate::ui::{
-    Button, DropDownButton, HyperlinkButton, SplitButton, ToggleButton,
+    Button, DropDownButton, HyperlinkButton, SplitButton,
     buttons::{Content, Look},
 };
 
@@ -29,17 +29,6 @@ impl RenderOnce for Button {
         with(button, self.accessibility_label, |button, label| button.accessibility_label(label))
             .when_some(self.padding, |button, p| button.padding(Thickness::new(p.left, p.top, p.right, p.bottom)))
             .when_some(self.click, |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
-    }
-}
-
-impl RenderOnce for ToggleButton {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (on_change, checked) = (self.on_change, self.checked);
-        let button = win::ToggleButton::new(self.id)
-            .content(shown(self.content))
-            .checked(checked)
-            .on_change(move |_, window, cx| on_change(!checked, window, cx));
-        with(button, self.accessibility_label, |button, label| button.accessibility_label(label))
     }
 }
 

@@ -338,7 +338,7 @@ impl Hub {
             out = out.child(div().py(px(12.0)).child(tr!("The vault has no identities.")));
         }
         let cards: Vec<_> = list.into_iter().map(|identity| self.identity_card(identity, cx)).collect();
-        out = out.children((!cards.is_empty()).then(|| SettingsGroup { title: None, cards }));
+        out = out.children((!cards.is_empty()).then_some(SettingsGroup { title: None, cards }));
         let teams = catalog.team_identities();
         let mut cards = Vec::new();
         for (identity, mapped) in teams {
@@ -371,7 +371,7 @@ impl Hub {
             );
         }
         let title = Some(tr!("Identities of the teams"));
-        let teams = (!cards.is_empty()).then(|| SettingsGroup { title, cards });
+        let teams = (!cards.is_empty()).then_some(SettingsGroup { title, cards });
         document("identities", Some(1000.0), header, out.children(teams))
     }
 

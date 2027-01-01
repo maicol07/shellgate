@@ -55,6 +55,8 @@ component! {
 pub struct Scope {
     pub label: SharedString,
     pub icon: Glyph,
+    /// Not on macOS.
+    #[allow(dead_code)]
     pub tint: Option<Color>,
     pub count: usize,
 }
@@ -86,6 +88,7 @@ pub struct SettingsGroup {
 
 pub enum SettingsIcon {
     /// Of a setting: macOS does not show it.
+    #[allow(dead_code)]
     Usual(Glyph),
     /// It tells one from the others.
     Own(AnyElement),
@@ -103,6 +106,8 @@ pub struct SettingsCard {
 #[derive(IntoElement)]
 pub struct SettingsExpander {
     pub id: &'static str,
+    /// Not on macOS.
+    #[allow(dead_code)]
     pub icon: Glyph,
     pub title: SharedString,
     pub detail: SharedString,
