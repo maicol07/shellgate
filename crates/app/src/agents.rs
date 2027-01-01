@@ -15,7 +15,7 @@ use shellgate_core::{Approval, Catalog, Item, Permission, Record, Request, Setti
 
 use crate::{
     hub::{Colors, Hub, now},
-    motion::{self, Wheel},
+    motion::Wheel,
     settings, text,
 };
 
@@ -126,8 +126,7 @@ pub fn ask() {
         std::process::exit(0);
     });
     gpui_platform::application().run(|cx: &mut App| {
-        gpui_winui::init(cx);
-        cx.set_reduce_motion(motion::is_reduced());
+        crate::prepare(cx);
         let settings = Settings::load().unwrap_or_default();
         rust_i18n::set_locale(settings::locale(settings.language));
         let options = WindowOptions {

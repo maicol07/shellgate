@@ -39,13 +39,24 @@ use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions
 use gpui_winui::WinUiRoot;
 use shellgate_core::Settings;
 
+/// What every window of the program needs.
+fn prepare(cx: &mut App) {
+    // Only Windows has the font of the icons. See `assets/symbols/build.py`.
+    #[cfg(not(windows))]
+    {
+        let symbols = include_bytes!("../../../assets/symbols/symbols.ttf");
+        cx.text_system().add_fonts(vec![symbols.as_slice().into()]).expect("the font of the icons is valid");
+    }
+    gpui_winui::init(cx);
+    cx.set_reduce_motion(motion::is_reduced());
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--approve") {
         return agents::ask();
     }
     gpui_platform::application().run(|cx: &mut App| {
-        gpui_winui::init(cx);
-        cx.set_reduce_motion(motion::is_reduced());
+        prepare(cx);
         cx.background_spawn(async { staging::tidy() }).detach();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx))),
@@ -86,6 +97,25 @@ mod tests {
         assert_eq!(rust_i18n::t!("Open %{name}", locale = "it", name = "a.b"), "Apri a.b");
         let unknown = "an unknown setting";
         assert_eq!([rust_i18n::t!(unknown, locale = "en"), rust_i18n::t!(unknown, locale = "it")], [unknown; 2]);
+    }
+
+    #[test]
+    fn every_icon_has_a_drawing() {
+        let builder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/symbols/build.py");
+        let drawings = std::fs::read_to_string(builder).unwrap();
+        for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+            let source = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            for part in source.split("glyphs::").skip(1) {
+                let name = part.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
+                // The catalog has the names in another form, such as `GlobalNavButton`.
+                let plain = name.replace('_', "").to_lowercase();
+                let found = gpui_winui::icons::catalog().iter().find(|i| i.name.to_lowercase() == plain);
+                if let Some(icon) = found {
+                    let code = format!("0x{:04X}: ", u32::from(icon.glyph.char()));
+                    assert!(drawings.contains(&code), "{name} is not in assets/symbols/build.py");
+                }
+            }
+        }
     }
 
     #[test]
