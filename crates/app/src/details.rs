@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::ui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity, ProgressRing,
-    RadioButtons, ScrollViewer, ToolTip, ToolTipExt,
+    RadioButtons, ScrollViewer, ToolTipExt,
     icons::{Glyph, glyphs},
 };
 use gpui::{
@@ -61,7 +61,7 @@ impl Hub {
             }
         };
         let pane = div().size_full().flex().flex_col().border_l_1().border_color(colors.stroke);
-        let content = div().flex_1().min_h(px(0.0)).child(ScrollViewer::new(id).size_full().child(content));
+        let content = div().flex_1().min_h(px(0.0)).child(ScrollViewer::new(id).child(content));
         Some(pane.child(content).children(footer))
     }
 
@@ -86,12 +86,12 @@ impl Hub {
         let environment = self.environment_button(&item, cx).map(|b| {
             let label = tr!("Open environment");
             let button = b.subtle().accessibility_label(label.clone()).content(icon(glyphs::LIBRARY));
-            button.tool_tip("environment-tip", ToolTip::new(label))
+            button.tool_tip("environment-tip", label)
         });
         let scripts = self.scripts_button(&item, cx).map(|b| {
             let label = tr!("Run a script");
             let button = b.accessibility_label(label.clone()).content(icon(glyphs::CODE));
-            button.tool_tip("scripts-tip", ToolTip::new(label))
+            button.tool_tip("scripts-tip", label)
         });
         let row = || div().flex().flex_wrap().items_center();
         // Exactly as wide as the pane: a gap would send the last icon below.
@@ -171,11 +171,7 @@ impl Hub {
     /// Why a connection cannot be opened, and what to do when it is a choice of the user.
     pub fn blocked_bar(&self, item: &Item, cx: &mut Context<Self>) -> Option<gpui::Div> {
         item.blocked.as_ref().map(|reason| {
-            let bar = InfoBar::new("blocked")
-                .severity(InfoBarSeverity::Informational)
-                .message(text::blocked(reason))
-                .closable(false)
-                .open(true);
+            let bar = InfoBar::new("blocked").severity(InfoBarSeverity::Informational).message(text::blocked(reason));
             let choose = self.identity_button(item, cx).map(|b| div().flex().child(b));
             div().w_full().flex().flex_col().gap(px(8.0)).child(bar).children(choose)
         })
@@ -208,7 +204,7 @@ impl Hub {
             .on_click(cx.listener(|hub, _, _, cx| hub.diagnose(cx)))
             .tool_tip(
                 "diagnose-tip",
-                ToolTip::new(tr!("Tries the systems on the way one at a time, and tells which one fails and why")),
+                tr!("Tries the systems on the way one at a time, and tells which one fails and why"),
             );
         div().flex().child(diagnose)
     }
@@ -358,7 +354,7 @@ impl Hub {
         });
         let list = div().flex().flex_col().gap(px(12.0)).text_color(colors.primary).children(list);
         let height = (88.0 * self.questions.len() as f32).min(300.0);
-        div().h(px(height)).child(ScrollViewer::new("conflict-list").size_full().child(list)).into_any_element()
+        div().h(px(height)).child(ScrollViewer::new("conflict-list").child(list)).into_any_element()
     }
 }
 
@@ -384,7 +380,7 @@ impl Diagnosis {
             } else if self.failure.is_some() {
                 icon(glyphs::STATUS_ERROR_FULL, colors.critical)
             } else {
-                ProgressRing::new("checking").size(px(16.0)).into_any_element()
+                ProgressRing::new("checking").into_any_element()
             };
             list = list.child(div().flex().items_center().gap(px(12.0)).child(mark).child(step.name.clone()));
         }

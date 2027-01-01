@@ -40,7 +40,7 @@ fn about(description: SharedString, cx: &App) -> Option<Div> {
 }
 
 /// Tells what `read` finds when the control does its action.
-fn on_action<T: 'static>(
+pub(super) fn on_action<T: 'static>(
     native: &Native,
     read: impl Fn(&NSControl) -> T + 'static,
     tell: Handler<T>,

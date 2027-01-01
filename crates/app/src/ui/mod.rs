@@ -4,7 +4,9 @@
 mod buttons;
 mod component;
 mod fields;
+mod layout;
 mod shell;
+mod status;
 #[cfg_attr(all(target_os = "macos", not(feature = "winui")), path = "macos/mod.rs")]
 #[cfg_attr(not(all(target_os = "macos", not(feature = "winui"))), path = "windows/mod.rs")]
 mod system;
@@ -14,5 +16,7 @@ use component::component;
 pub use fields::{
     CheckBox, ComboBox, NumberBox, PasswordBox, RadioButtons, SearchBox, SuggestBox, TextBox, ToggleSwitch,
 };
+pub use layout::{ScrollViewer, SelectorBar};
 pub use shell::{Body, Handler, Header, Picture, Place, Screen, Shell, Sidebar, Tab, TabIcon, Tabs};
+pub use status::{InfoBar, InfoBarSeverity, ProgressBar, ProgressRing, ToolTip, ToolTipExt};
 pub use system::*;

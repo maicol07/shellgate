@@ -104,7 +104,7 @@ impl LogView {
     pub fn render(&self, colors: Colors, cx: &mut Context<Hub>) -> AnyElement {
         let (hub, id) = (cx.entity(), self.id.clone());
         let status = match (self.open, self.lines.is_empty()) {
-            (true, true) => div().child(ProgressRing::new("reading-log").size(px(16.0))),
+            (true, true) => div().child(ProgressRing::new("reading-log")),
             (true, false) => div().child(tr!("Lines: %{count}, live", count = self.shown.len())),
             (false, _) => div().child(tr!("Lines: %{count}, ended", count = self.shown.len())),
         };

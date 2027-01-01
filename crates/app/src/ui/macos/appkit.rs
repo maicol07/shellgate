@@ -243,7 +243,6 @@ pub struct Native {
     holder: Retained<Holder>,
     view: NativeView,
     target: Retained<Target>,
-    size: NSSize,
     /// Events that the page does not know yet: until then what it says of the control is old.
     pending: Rc<Cell<usize>>,
     behind: Cell<Option<Hsla>>,
@@ -285,7 +284,7 @@ impl Native {
             }
             // SAFETY: it is a live `NSView` without a superview, which GPUI retains.
             let view = unsafe { NativeView::new(NonNull::from(&*holder).cast(), window, cx) }.ok()?;
-            Some(Rc::new(Self { control, holder, view, target, size, pending: Rc::default(), behind: Cell::new(None) }))
+            Some(Rc::new(Self { control, holder, view, target, pending: Rc::default(), behind: Cell::new(None) }))
         };
         window.use_keyed_state(id, cx, |window, cx| make(window, cx)).read(cx).clone()
     }
@@ -351,8 +350,10 @@ impl Native {
         let takes_keys = self.control.acceptsFirstResponder() && self.control.isEnabled();
         let focus = self.view.focus_handle(cx).tab_stop(takes_keys);
         let room = px(ROOM as f32);
-        let box_of = div().flex_none().h(px(self.size.height as f32));
-        let width = width.unwrap_or(self.size.width as f32);
+        // Now, and not at the start: some have nothing inside then.
+        let size = self.control.fittingSize();
+        let box_of = div().flex_none().h(px(size.height as f32));
+        let width = width.unwrap_or(size.width as f32);
         box_of.w(px(width)).relative().child(
             div()
                 .absolute()

@@ -3,21 +3,21 @@
 macro_rules! component {
     ($(#[$about:meta])* $name:ident { $($into:ident: $into_type:ty,)* ; $($plain:ident: $plain_type:ty = $start:expr,)* ; $($(#[$told:meta])* $on:ident: $value:ty,)* }) => {
         $(#[$about])*
-        #[derive(IntoElement)]
+        #[derive(gpui::IntoElement)]
         pub struct $name {
-            pub(super) id: ElementId,
+            pub(super) id: gpui::ElementId,
             $(pub(super) $into: $into_type,)*
             $(pub(super) $plain: $plain_type,)*
             $(pub(super) $on: Handler<$value>,)*
         }
 
         impl $name {
-            pub fn new(id: impl Into<ElementId>) -> Self {
+            pub fn new(id: impl Into<gpui::ElementId>) -> Self {
                 Self {
                     id: id.into(),
                     $($into: Default::default(),)*
                     $($plain: $start,)*
-                    $($on: Rc::new(|_, _, _| {}),)*
+                    $($on: std::rc::Rc::new(|_, _, _| {}),)*
                 }
             }
 
@@ -34,8 +34,8 @@ macro_rules! component {
             })*
 
             $($(#[$told])*
-            pub fn $on(mut self, handler: impl Fn($value, &mut Window, &mut App) + 'static) -> Self {
-                self.$on = Rc::new(handler);
+            pub fn $on(mut self, handler: impl Fn($value, &mut gpui::Window, &mut gpui::App) + 'static) -> Self {
+                self.$on = std::rc::Rc::new(handler);
                 self
             })*
         }

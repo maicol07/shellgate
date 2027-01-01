@@ -238,7 +238,7 @@ impl Hub {
             .flyout(MenuFlyout::new(("icon-menu", place)).items(menu));
         let mut row = div().flex().items_center().gap(px(8.0)).child(button);
         if choice.busy {
-            row = row.child(ProgressRing::new(("icon-busy", place)).size(px(16.0)));
+            row = row.child(ProgressRing::new(("icon-busy", place)));
         }
         let mut section = div().flex().flex_col().gap(px(8.0)).child(row);
         if let Some((provider, site)) = &choice.site {

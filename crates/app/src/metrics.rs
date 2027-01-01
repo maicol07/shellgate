@@ -134,7 +134,7 @@ impl Hub {
                 .gap(px(12.0))
                 .child(div().flex_1().min_w(px(0.0)).text_color(colors.secondary).child(error.clone()))
                 .child(Button::new("retry-metrics").content(tr!("Try again")).on_click(start)),
-            (None, None) => div().child(ProgressRing::new("measuring").size(px(16.0))),
+            (None, None) => div().child(ProgressRing::new("measuring")),
             (None, Some(metrics)) => gauges(metrics, colors),
         })
     }
@@ -173,7 +173,7 @@ fn gauge(
     percent: Option<f64>,
     colors: Colors,
 ) -> impl IntoElement {
-    let bar = percent.map(|p| ProgressBar::new(id).range(0.0, 100.0).value(p).accessibility_label(label.clone()));
+    let bar = percent.map(|p| ProgressBar::new(id).value(Some(p)).accessibility_label(label.clone()));
     let title = div()
         .flex()
         .justify_between()

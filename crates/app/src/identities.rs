@@ -3,7 +3,7 @@
 use std::mem::discriminant;
 
 use crate::ui::{
-    Button, FontIcon, Header, InfoBar, PasswordBox, Screen, ToolTip, ToolTipExt,
+    Button, FontIcon, Header, InfoBar, PasswordBox, Screen, ToolTipExt,
     icons::{Glyph, glyphs},
 };
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
@@ -284,7 +284,7 @@ fn edit_button(identity: &Named, cx: &mut Context<Hub>) -> impl IntoElement + us
                 hub.catalog.as_ref().and_then(|c| IdentityForm::edit(c, &id)).map(|f| Form::Identity(Box::new(f)));
             cx.notify();
         }))
-        .tool_tip(SharedString::from(format!("edit-tip/{}", identity.id)), ToolTip::new(label))
+        .tool_tip(SharedString::from(format!("edit-tip/{}", identity.id)), label)
 }
 
 fn delete_button(
@@ -300,7 +300,7 @@ fn delete_button(
             hub.removing = Some(removal(removed.clone()));
             cx.notify();
         }))
-        .tool_tip(SharedString::from(format!("delete-tip/{}", identity.id)), ToolTip::new(label))
+        .tool_tip(SharedString::from(format!("delete-tip/{}", identity.id)), label)
 }
 
 impl Hub {

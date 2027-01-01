@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::ui::{InfoBar, InfoBarAction, InfoBarSeverity, icons::glyphs};
+use crate::ui::{InfoBar, InfoBarSeverity, icons::glyphs};
 use gpui::{
     AnyElement, Bounds, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Task, Window, canvas, div,
     prelude::*, px,
@@ -348,17 +348,16 @@ impl Hub {
     /// Warns that terminals opened elsewhere may end up in the window of this program.
     pub fn shared_bar(&self) -> Option<InfoBar> {
         let file = self.dock.shared.clone().filter(|_| self.docks())?;
-        let open = InfoBarAction::button(tr!("Open its settings file"), move |_, _| {
-            let _ = std::process::Command::new("explorer.exe").arg(&file).spawn();
-        });
         let bar = InfoBar::new("shared-terminal")
             .severity(InfoBarSeverity::Warning)
             .title(tr!("Other terminals may end up in this window"))
             .message(tr!(
                 "Windows Terminal opens new instances as tabs of the last window. In its settings, under Startup, choose “Create a new window” as the new instance behavior, or write “useNew” as windowingBehavior in the file."
             ))
-            .action(open);
-        Some(bar.closable(false).open(true))
+            .action(tr!("Open its settings file"), move |_, _| {
+                let _ = std::process::Command::new("explorer.exe").arg(&file).spawn();
+            });
+        Some(bar)
     }
 
     /// The tab of the terminal, if it is the one that is shown.

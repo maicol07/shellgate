@@ -126,8 +126,6 @@ impl Hub {
                 .severity(InfoBarSeverity::Warning)
                 .title(tr!("Could not refresh"))
                 .message(errors.join("\n"))
-                .closable(false)
-                .open(true)
         })
     }
 

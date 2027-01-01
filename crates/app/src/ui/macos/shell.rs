@@ -10,7 +10,7 @@ use gpui_component::{
     sidebar::{Sidebar as Side, SidebarItem, SidebarMenu, SidebarMenuItem},
     tab::{Tab, TabBar},
 };
-use gpui_winui::{ScrollViewer, active_theme, icons::glyphs, paint::hsla, theme::keys};
+use gpui_winui::{active_theme, icons::glyphs, paint::hsla, theme::keys};
 use objc2::{MainThreadMarker, MainThreadOnly, runtime::AnyClass};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSGlassEffectView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
@@ -22,7 +22,7 @@ use super::symbols::symbol;
 use crate::{
     hub::{Colors, icon_button},
     motion::enter,
-    ui::{Body, FontIcon, Handler, Header, Place, Shell, Sidebar, TabIcon, Tabs},
+    ui::{Body, FontIcon, Handler, Header, Place, ScrollViewer, Shell, Sidebar, TabIcon, Tabs},
 };
 
 /// The height of the bar, with the buttons of the window in the middle of it.
@@ -170,8 +170,8 @@ impl RenderOnce for Shell {
             Body::Document { id, content, scroll, max_width } => {
                 let page = div().w_full().px(px(20.0)).pt(px(4.0)).pb(px(20.0));
                 let page = max_width.into_iter().fold(page, |page, width| page.max_w(px(width)));
-                let view = scroll.iter().fold(ScrollViewer::new(id), |view, scroll| view.track_scroll(scroll));
-                view.size_full().child(page.child(content)).into_any_element()
+                let view = ScrollViewer::new(id).scroll(scroll);
+                view.child(page.child(content)).into_any_element()
             }
             Body::Whole(content) => content,
         };

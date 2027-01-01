@@ -323,7 +323,7 @@ impl Hub {
                     .on_click(cx.listener(|hub, _, _, cx| hub.ask_origins(cx)))));
             }
         }
-        section = section.children(view.busy.then(|| ProgressRing::new("project-busy").size(px(16.0))));
+        section = section.children(view.busy.then(|| ProgressRing::new("project-busy")));
         Some(section.children(view.error.clone().map(|e| div().text_color(hsla(colors.critical)).child(e))))
     }
 

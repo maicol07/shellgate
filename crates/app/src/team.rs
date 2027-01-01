@@ -101,7 +101,7 @@ impl Hub {
                     let about = tr!("Everyone who can read the repository of the team will see only this:");
                     let list = div().flex().flex_col().gap(px(12.0)).children(parts(publication, colors));
                     let height = (publication.parts.len() as f32 * 170.0).min(320.0);
-                    let list = ScrollViewer::new("share-preview").size_full().child(list);
+                    let list = ScrollViewer::new("share-preview").child(list);
                     content.child(about).child(div().h(px(height)).child(list))
                 }
             };
@@ -254,7 +254,7 @@ impl Hub {
                 .child(secondary(tr!("Shellgate will read this from your 1Password:")))
                 .child(visible(&shared.reference))
                 .child(secondary(tr!("and will give it only to these systems:")))
-                .child(div().h(px(height)).child(ScrollViewer::new("password-targets").size_full().child(targets)))
+                .child(div().h(px(height)).child(ScrollViewer::new("password-targets").child(targets)))
                 .child(secondary(tr!("Someone in the team chose them: check that the item is the right one.")));
             if state == Some(SharedState::Other) {
                 content = content.child(tr!("It takes the place of the password chosen on this PC."));

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ClickEvent, Edges, ElementId, IntoElement, SharedString, Window};
+use gpui::{AnyElement, App, ClickEvent, Edges, SharedString, Window};
 
 use super::{Handler, MenuFlyout, component};
 

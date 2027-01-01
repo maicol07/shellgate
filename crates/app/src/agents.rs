@@ -206,7 +206,7 @@ impl Render for Question {
             .bg(colors.card)
             .font_family("Cascadia Mono")
             .text_size(px(12.0))
-            .child(ScrollViewer::new("request").size_full().child(div().p(px(8.0)).children(lines)));
+            .child(ScrollViewer::new("request").child(div().p(px(8.0)).children(lines)));
         let agree = Button::new("agree")
             .accent()
             .disabled(!self.ready)

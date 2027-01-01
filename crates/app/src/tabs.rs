@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::ui::{
-    self, Body, Button, FontIcon, Header, Screen, SelectorBar, SelectorBarItem, TabIcon, Tabs,
+    self, Body, Button, FontIcon, Header, Screen, SelectorBar, TabIcon, Tabs,
     icons::{Glyph, glyphs},
 };
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
@@ -187,14 +187,14 @@ impl Hub {
         let (hub, id) = (cx.entity(), item.id.clone());
         let known: Vec<Part> = parts.iter().map(|p| p.0).collect();
         let bar = SelectorBar::new("parts")
-            .items(parts.into_iter().map(|(_, name, icon)| SelectorBarItem::new(name).icon(icon)))
+            .parts(parts.into_iter().map(|(_, name, icon)| (name, icon)).collect())
             .selected_index(known.iter().position(|p| *p == part))
             .on_selection_changed(move |index, _, cx| {
                 hub.update(cx, |hub, cx| hub.enter_tab(Some(id.clone()), known.get(index).copied(), cx))
             });
         let scroll = |id: &'static str, content: Div| {
             let content = div().w_full().px(px(24.0)).pb(px(24.0)).child(content);
-            crate::ui::ScrollViewer::new(id).size_full().child(content).into_any_element()
+            crate::ui::ScrollViewer::new(id).child(content).into_any_element()
         };
         let content = match part {
             Part::Files => self.files_page(colors, window, cx),
@@ -203,8 +203,7 @@ impl Hub {
                 let list = self.branches(vec![group], &item.id, true, colors, window, cx);
                 let content = div().w_full().px(px(24.0)).pb(px(96.0)).child(list);
                 crate::ui::ScrollViewer::new("inside")
-                    .track_scroll(&self.tree.scroll)
-                    .size_full()
+                    .scroll(self.tree.scroll.clone())
                     .child(content)
                     .into_any_element()
             }

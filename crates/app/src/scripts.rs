@@ -2,8 +2,7 @@
 
 use crate::ui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, FlyoutPlacementMode, FontIcon,
-    MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ScrollViewer, SplitButton, ToolTip, ToolTipExt, icons::glyphs,
-    paint::hsla,
+    MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ScrollViewer, SplitButton, ToolTipExt, icons::glyphs, paint::hsla,
 };
 use gpui::{App, Context, Edges, IntoElement, ParentElement, SharedString, Styled, div, px};
 use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
@@ -54,7 +53,7 @@ impl Hub {
                     .accessibility_label(label.clone())
                     .content(FontIcon::new(glyphs::CHEVRON_DOWN).font_size(10.0).into_any_element())
                     .on_click(move |_, window, cx| handle.show(window, cx))
-                    .tool_tip("terminal-more-tip", ToolTip::new(label))
+                    .tool_tip("terminal-more-tip", label)
             })
         });
         div().flex().items_center().child(open).children(more)
@@ -128,7 +127,7 @@ impl Hub {
             .bg(colors.card)
             .font_family("Cascadia Mono")
             .text_size(px(12.0))
-            .child(ScrollViewer::new("script-text").size_full().child(div().p(px(8.0)).children(lines)));
+            .child(ScrollViewer::new("script-text").child(div().p(px(8.0)).children(lines)));
         let warning = |text: SharedString| div().text_color(hsla(colors.critical)).child(text);
         let content = div()
             .flex()

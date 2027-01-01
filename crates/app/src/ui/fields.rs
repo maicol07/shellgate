@@ -1,8 +1,6 @@
 //! What the user fills in or chooses.
 
-use std::rc::Rc;
-
-use gpui::{App, ElementId, IntoElement, SharedString, StyleRefinement, Styled, Window};
+use gpui::{SharedString, StyleRefinement, Styled};
 
 use super::{Handler, component};
 

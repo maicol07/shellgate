@@ -5,13 +5,16 @@ mod appkit;
 mod buttons;
 mod dialogs;
 mod fields;
+mod layout;
 mod menus;
 mod shell;
+mod status;
 mod symbols;
 
 pub use appkit::surface;
 pub use dialogs::ContentDialog;
 pub use gpui_winui::*;
+pub use layout::{ScrollViewHandle, scroll_handle};
 pub use menus::{
     FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
     ToggleMenuFlyoutItem,
@@ -59,7 +62,8 @@ fn follow_system(cx: &mut App) {
     theme.sidebar_accent_foreground = text;
     // And it writes the chosen tab in white, on white.
     theme.tab_active_foreground = text;
-    theme.tokens.tab_bar_segmented = text.opacity(0.06).into();
+    // The chosen one has the background of the window: what is behind is always darker.
+    theme.tokens.tab_bar_segmented = gpui::black().opacity(if theme.is_dark() { 0.35 } else { 0.06 }).into();
     let accent = gpui::Rgba::from(theme.primary);
     let [r, g, b] = [accent.r, accent.g, accent.b].map(|part| (part * 255.0).round() as u32);
     let accent = Color::from_argb(0xFF00_0000 | r << 16 | g << 8 | b);

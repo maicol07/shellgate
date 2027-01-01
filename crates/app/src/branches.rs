@@ -8,8 +8,8 @@ use std::{
 };
 
 use crate::ui::{
-    Button, CheckBox, Expander, FontIcon, HorizontalAlignment, ScrollViewHandle, icons::glyphs, theme::Thickness,
-    visual_state::KeySpline,
+    Button, CheckBox, Expander, FontIcon, HorizontalAlignment, ScrollViewHandle, icons::glyphs, scroll_handle,
+    theme::Thickness, visual_state::KeySpline,
 };
 use gpui::{
     AccessibleAction, AnyElement, App, Bounds, Canvas, ContentMask, Context, Div, FocusHandle, Hitbox, HitboxBehavior,
@@ -546,7 +546,7 @@ impl Drawing<'_> {
 
     /// Scrolls until the line it is in can be seen.
     fn reveal(&self) -> impl IntoElement + use<> {
-        let (flag, scroll) = (self.hub.tree.reveal.clone(), self.hub.tree.scroll.scroll_handle().clone());
+        let (flag, scroll) = (self.hub.tree.reveal.clone(), scroll_handle(&self.hub.tree.scroll));
         // The bar of the marks covers the bottom.
         let covered = if self.hub.tree.marked.is_empty() { px(0.0) } else { px(96.0) };
         let measure = move |line: Bounds<Pixels>, window: &mut Window, _: &mut App| {

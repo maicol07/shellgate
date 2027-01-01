@@ -50,7 +50,7 @@ impl Hub {
         let count = self.cleanup.chosen.len();
         let mut actions = div().flex().items_center().gap(px(8.0));
         if busy {
-            actions = actions.child(ProgressRing::new("searching").size(px(16.0)));
+            actions = actions.child(ProgressRing::new("searching"));
         }
         let refreshed = sources.clone();
         actions = actions
@@ -145,7 +145,7 @@ impl Hub {
             .flex_col()
             .gap(px(12.0))
             .child(tr!("They disappear from every device that uses the vault."))
-            .child(div().h(px(height)).child(ScrollViewer::new("stale-names").size_full().child(list)));
+            .child(div().h(px(height)).child(ScrollViewer::new("stale-names").child(list)));
         ContentDialog::new("confirm-cleanup")
             .open(self.cleanup.confirming)
             .title(if names.len() == 1 {

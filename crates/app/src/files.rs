@@ -758,8 +758,7 @@ impl Hub {
             rows.extend(self.browser.edits.iter().map(|e| editing_row(e, colors, cx)));
             let list = div().flex().flex_col().gap(px(4.0)).children(rows);
             let height = (44.0 * running as f32).min(180.0);
-            page = page
-                .child(div().flex_none().h(px(height)).child(ScrollViewer::new("transfers").size_full().child(list)));
+            page = page.child(div().flex_none().h(px(height)).child(ScrollViewer::new("transfers").child(list)));
         }
         page.into_any_element()
     }
@@ -783,16 +782,14 @@ impl Hub {
         if let Some(error) = &pane.error {
             let hub = cx.entity();
             out = out.child(
-                InfoBar::new(("files-error", side))
-                    .severity(InfoBarSeverity::Error)
-                    .message(error.clone())
-                    .open(true)
-                    .on_close(move |_, cx| {
+                InfoBar::new(("files-error", side)).severity(InfoBarSeverity::Error).message(error.clone()).on_close(
+                    move |_, cx| {
                         hub.update(cx, |hub, cx| {
                             hub.browser.panes[side].error = None;
                             cx.notify();
                         })
-                    }),
+                    },
+                ),
             );
         }
         if pane.truncated {
@@ -837,7 +834,7 @@ impl Hub {
             });
         let mut row = div().flex().items_center().gap(px(8.0)).child(div().flex_1().min_w(px(0.0)).child(system));
         if pane.loading {
-            row = row.child(ProgressRing::new(("files-loading", side)).size(px(16.0)));
+            row = row.child(ProgressRing::new(("files-loading", side)));
         }
         if self.is_production(pane.id.as_deref()) {
             row = row.child(production(colors));
@@ -1267,9 +1264,7 @@ fn transfer_row(transfer: &Transfer, colors: Colors, cx: &mut Context<Hub>) -> A
     let size = |n| humansize::format_size(n, humansize::WINDOWS);
     let amount = if total == 0 { size(done) } else { format!("{} / {}", size(done), size(total)) };
     let bar = ProgressBar::new(("progress", id))
-        .range(0.0, total.max(1) as f64)
-        .value(done as f64)
-        .indeterminate(total == 0)
+        .value((total > 0).then_some(done as f64 / total as f64 * 100.0))
         .accessibility_label(transfer.label.clone());
     let cancel = Button::new(("cancel-transfer", id)).content(tr!("Cancel")).on_click(move |_, _, cx| {
         let progress = progress.clone();

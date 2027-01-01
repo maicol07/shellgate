@@ -2,12 +2,15 @@
 
 mod buttons;
 mod fields;
+mod layout;
 mod shell;
+mod status;
 
 pub use fields::surface;
 use gpui::{App, Entity, Render, SharedString, Window, WindowOptions};
 pub use gpui_platform::application;
 pub use gpui_winui::*;
+pub use layout::{ScrollViewHandle, scroll_handle};
 
 /// Sets what is not empty.
 fn with<T>(component: T, text: SharedString, set: impl Fn(T, SharedString) -> T) -> T {

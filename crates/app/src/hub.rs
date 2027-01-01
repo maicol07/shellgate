@@ -7,17 +7,16 @@ use std::{
 };
 
 use crate::ui::{
-    Body, Button, Expander, FontIcon, Header, HorizontalAlignment, InfoBar, InfoBarAction, InfoBarSeverity, Picture,
-    Place, ProgressRing, Screen, SearchBox, Shell, Sidebar, ToggleButton, ToolTip, ToolTipExt, ToolTipPlacement,
-    active_theme,
+    Body, Button, Expander, FontIcon, Header, HorizontalAlignment, InfoBar, InfoBarSeverity, Picture, Place,
+    ProgressRing, Screen, SearchBox, Shell, Sidebar, ToggleButton, ToolTipExt, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     surface,
     theme::{Color, ThemeVariant, keys},
 };
 use gpui::{
-    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Point, Render,
-    SharedString, Styled, Task, WeakEntity, Window, div, prelude::*, px, relative, size,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Render, SharedString,
+    Styled, Task, WeakEntity, Window, div, prelude::*, px, relative,
 };
 use shellgate_core::{
     Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, add_empty,
@@ -449,7 +448,7 @@ impl Hub {
         let mut actions = div().flex().items_center().gap(px(4.0));
         if self.syncing {
             actions = actions
-                .child(ProgressRing::new("syncing").size(px(16.0)))
+                .child(ProgressRing::new("syncing"))
                 .child(div().px(px(4.0)).text_color(colors.secondary).child(tr!("Syncing")));
         }
         // In the general list it would question every system at once.
@@ -458,7 +457,7 @@ impl Hub {
             let refreshing = self.is_refreshing(&sources);
             let asked = sources.clone();
             actions = actions
-                .children(refreshing.then(|| ProgressRing::new("refreshing").size(px(16.0))))
+                .children(refreshing.then(|| ProgressRing::new("refreshing")))
                 .child(div().text_size(px(12.0)).text_color(colors.secondary).child(self.freshness(&sources)))
                 .children(refreshing.then(|| {
                     Button::new("cancel-refresh").content(tr!("Cancel")).on_click(|_, _, _| cancel_refreshes())
@@ -467,7 +466,7 @@ impl Hub {
                     Button::new("refresh")
                         .content(tr!("Refresh"))
                         .on_click(cx.listener(move |hub, _, _, cx| hub.refresh(asked.clone(), cx)))
-                        .tool_tip("refresh-tip", ToolTip::new(tr!("Ask again which systems there are and their state")))
+                        .tool_tip("refresh-tip", tr!("Ask again which systems there are and their state"))
                 }));
         }
         if has_vaults {
@@ -523,21 +522,19 @@ impl Hub {
         let is_chosen = self.catalog.as_ref().is_some_and(|c| c.workspace().only.is_none());
         if !has_vaults && is_chosen {
             let hub = cx.entity();
-            let connect = InfoBarAction::button(tr!("Open the settings"), move |_, cx| {
+            let connect = move |_: &mut Window, cx: &mut App| {
                 hub.update(cx, |hub, cx| {
                     hub.page = Page::Settings;
                     hub.select(None, cx);
                     cx.notify();
                 })
-            });
+            };
             page = page.child(
                 InfoBar::new("read-only")
                     .severity(InfoBarSeverity::Informational)
                     .title(tr!("Read-only vault"))
                     .message(tr!("To change the connections, the categories and the services, add its git repository."))
-                    .action(connect)
-                    .closable(false)
-                    .open(true),
+                    .action(tr!("Open the settings"), connect),
             );
         }
         let unreadable = self.catalog.as_ref().map_or(0, |c| c.unreadable());
@@ -546,13 +543,13 @@ impl Hub {
                 InfoBar::new("unreadable")
                     .severity(InfoBarSeverity::Warning)
                     .title(tr!("Unreadable entries: %{count}", count = unreadable))
-                    .message(tr!("They belong to another user or role of the vault, or they are damaged."))
-                    .closable(false)
-                    .open(true),
+                    .message(tr!("They belong to another user or role of the vault, or they are damaged.")),
             );
         }
         if self.loading && self.items.is_empty() {
-            return screen(page.child(div().flex().justify_center().p(px(48.0)).child(ProgressRing::new("loading"))));
+            return screen(
+                page.child(div().flex().justify_center().p(px(48.0)).child(ProgressRing::new("loading").size(32.0))),
+            );
         }
         page = page.children(self.open_tunnels(colors, cx)).child(self.filters(colors, cx));
         if !recent.is_empty() {
@@ -651,7 +648,6 @@ impl Hub {
                 .severity(InfoBarSeverity::Error)
                 .title(tr!("Something went wrong"))
                 .message(error.clone())
-                .open(true)
                 .on_close(move |_, cx| {
                     hub.update(cx, |hub, cx| {
                         hub.error = None;
@@ -874,10 +870,7 @@ impl IconButton {
 
 impl RenderOnce for IconButton {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // Below the button and not at the pointer, where it would cover the icon.
-        let button = Bounds::new(Point::default(), size(px(40.0), px(36.0)));
-        let tip = ToolTip::new(self.label).placement(ToolTipPlacement::Bottom).placement_rect(button);
-        self.button.tool_tip((self.id, 1usize), tip)
+        self.button.tool_tip((self.id, 1usize), self.label).below()
     }
 }
 

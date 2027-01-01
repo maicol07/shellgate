@@ -143,7 +143,7 @@ impl Hub {
             .children(self.error_bar(cx))
             .child(div().flex().flex_wrap().gap(px(6.0)).children(names))
             .child(div().flex().gap(px(8.0)).child(div().flex_1().min_w(px(0.0)).child(line)).child(run))
-            .child(div().flex_1().min_h(px(0.0)).child(ScrollViewer::new("many-answers").size_full().child(answers)));
+            .child(div().flex_1().min_h(px(0.0)).child(ScrollViewer::new("many-answers").child(answers)));
         let header = Header {
             on_back: Some((tr!("Back to the list"), back)),
             title: tr!("Run a command"),
@@ -352,7 +352,7 @@ impl Hub {
         let status = |text: SharedString, color| div().text_size(px(12.0)).text_color(hsla(color)).child(text);
         let text: Rc<str> = match &answer.reply {
             None => {
-                header = header.child(ProgressRing::new(("many-busy", index)).size(px(16.0)));
+                header = header.child(ProgressRing::new(("many-busy", index)));
                 "".into()
             }
             Some(Ok(Reply { code, text })) => {
@@ -379,10 +379,11 @@ impl Hub {
         // Roughly: the longest lines wrap, and the rest scrolls.
         let rows: usize = text.lines().map(|l| 1 + l.chars().count() / 40).sum();
         let height = (18.0 * rows as f32 + 8.0).clamp(26.0, 280.0);
-        let output =
-            div().h(px(height)).font_family("Cascadia Mono").text_size(px(12.0)).child(
-                ScrollViewer::new(("many-text", index)).size_full().child(div().flex().flex_col().children(lines)),
-            );
+        let output = div()
+            .h(px(height))
+            .font_family("Cascadia Mono")
+            .text_size(px(12.0))
+            .child(ScrollViewer::new(("many-text", index)).child(div().flex().flex_col().children(lines)));
         div()
             .flex_1()
             .min_w(px(300.0))

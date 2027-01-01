@@ -4,15 +4,14 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{App, Image, ImageFormat, IntoElement, ParentElement, RenderOnce, Styled, Window, div, img, px};
 use gpui_winui::{
-    NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewMenuItem, ScrollViewer, TabView,
-    TabViewItem, TabViewWidthMode, TitleBar, TitleBarContentAlignment, active_theme, icons::glyphs, paint::hsla,
-    theme::keys,
+    NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewMenuItem, TabView, TabViewItem,
+    TabViewWidthMode, TitleBar, TitleBarContentAlignment, active_theme, icons::glyphs, paint::hsla, theme::keys,
 };
 
 use crate::{
     hub::{Colors, icon_button},
     motion::enter,
-    ui::{Body, Handler, Header, Place, Screen, Shell, Sidebar, TabIcon, Tabs},
+    ui::{Body, Handler, Header, Place, Screen, ScrollViewer, Shell, Sidebar, TabIcon, Tabs},
 };
 
 const TAB_WIDTH: f32 = 220.0;
@@ -150,8 +149,8 @@ fn page(screen: Screen, colors: Colors) -> impl IntoElement {
         Body::Document { id, content, scroll, max_width } => {
             let page = div().w_full().flex().flex_col().gap(px(8.0)).p(px(24.0));
             let page = max_width.into_iter().fold(page, |page, width| page.max_w(px(width)));
-            let view = scroll.iter().fold(ScrollViewer::new(id), |view, scroll| view.track_scroll(scroll));
-            view.size_full().child(page.children(above).child(content)).into_any_element()
+            let view = ScrollViewer::new(id).scroll(scroll);
+            view.child(page.children(above).child(content)).into_any_element()
         }
         Body::Whole(content) => {
             let content = div().flex_1().min_h(px(0.0)).child(content);

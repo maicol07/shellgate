@@ -246,7 +246,7 @@ impl Hub {
             row = match open {
                 Some(open) => row.children(self.tunnel_buttons(open, service.as_ref().map(|s| &s.draft), index, cx)),
                 None if state.opening.contains(&(item.id.clone(), port)) => {
-                    row.child(ProgressRing::new(("port-opening", index)).size(px(16.0)))
+                    row.child(ProgressRing::new(("port-opening", index)))
                 }
                 None => row.child(
                     Button::new(("port-open", index))
@@ -314,7 +314,7 @@ impl Hub {
         if state.declared.as_ref().is_some_and(BTreeSet::is_empty) {
             section = section.child(small(tr!("The container does not declare any port.")));
         }
-        section = section.children(state.asking.then(|| ProgressRing::new("ports-busy").size(px(16.0))));
+        section = section.children(state.asking.then(|| ProgressRing::new("ports-busy")));
         Some(section.children(state.error.clone().map(|e| div().text_color(hsla(colors.critical)).child(e))))
     }
 
