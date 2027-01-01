@@ -15,6 +15,8 @@ mod hop;
 mod icon;
 mod ide;
 mod identities;
+#[cfg(target_os = "macos")]
+mod install;
 mod json;
 mod live;
 mod logo;
@@ -58,6 +60,8 @@ pub use hop::{Hop, Route};
 pub use icon::{IconError, Png, file_icon, repository_icon, site_icon};
 pub use ide::{Ide, ides};
 pub use identities::{IdentityDraft, IdentityInfo, KeyDraft, PasswordDraft};
+#[cfg(target_os = "macos")]
+pub use install::{InstallError, install_command};
 pub use live::{LiveError, cancel_refreshes, refresh};
 pub use logo::Logos;
 pub use many::{AskError, Reply, ask, ask_all};

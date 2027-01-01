@@ -58,7 +58,7 @@ Download `shellgate-<version>-setup.exe` from the [releases](https://github.com/
 
 The installer is not signed, so SmartScreen shows a warning the first time.
 
-On a Mac with Apple silicon and macOS 15 or later, download `shellgate-<version>-arm64.dmg`, open it and drag Shellgate to Applications. Apple has not checked the app, so macOS blocks it the first time: open it, close the warning, then choose **Open Anyway** in System Settings → Privacy & Security. This may be needed again after an update, and macOS also asks again before the new version reads your passwords in the Keychain: choose **Always Allow**. For the `shellgate` command in any terminal:
+On a Mac with Apple silicon and macOS 15 or later, download `shellgate-<version>-arm64.dmg`, open it and drag Shellgate to Applications. Apple has not checked the app, so macOS blocks it the first time: open it, close the warning, then choose **Open Anyway** in System Settings → Privacy & Security. This may be needed again after an update, and macOS also asks again before the new version reads your passwords in the Keychain: choose **Always Allow**. For the `shellgate` command in any terminal, choose **Install the shellgate command…** in the Shellgate menu, or write:
 
 ```sh
 sudo mkdir -p /usr/local/bin
