@@ -288,7 +288,7 @@ State on 31/12/2026:
 | Bytes | A change made on the Mac has the layout of XPipe, with LF only. The comparison with Windows is still to be done |
 | Keychain | A password written by a process is read by another, then deleted. The Mac was not restarted |
 | Terminal windows | Terminal.app and iTerm2 open a shell through a gateway. The first time iTerm2 did not run the script within 40 seconds, probably waiting for its own confirmation. Ghostty, WezTerm, Alacritty and Tabby were not on the Mac used |
-| Windows | Core and CLI pass clippy for `x86_64-pc-windows-msvc` from the Mac. The tests and the app are for the CI |
+| Windows | Core and CLI pass clippy for `x86_64-pc-windows-msvc` from the Mac. The CI passes the tests and builds the app |
 
 Found on the way, and not in the list above:
 - `winresource`, the names of the executables, the local shell, the browser, the clipboard, `curl`, the editors, the console of `ssh` questions and the absolute paths of keys, Compose projects and MCP were only for Windows.
@@ -316,7 +316,7 @@ State on 31/12/2026, with a made-up vault and two local `sshd`:
 | Terminal | The button opens Terminal.app with the connection |
 | SSH agent | The one of 1Password is found, chosen in the settings and used to connect |
 | Shortcuts | Cmd+A in a field and Cmd+W. The others were not tried |
-| Windows | Not built since: `gpui` cannot be built for Windows from the Mac. For the CI |
+| Windows | The CI builds the app and passes the tests, up to `f09d93b`. The app was not opened there since |
 
 - Icons: a font of our own, from Fluent UI System Icons, instead of vector icons one by one. It takes the place of the Windows one, so neither the app nor `gpui-winui` changes, and it serves Linux too.
 - The dock stays on Windows: the button opens the terminal in a window of its own.
@@ -339,7 +339,7 @@ State on 31/12/2026:
 | Drag to Finder | The promised files and folders arrive when asked for inside the app. macOS allows the rest only in a real drag, still to be done by hand |
 | DMG | `installer/build.sh` makes it, for Apple silicon only. The app inside starts from macOS on the Mac that built it. `spctl` refuses it, as expected. Not tried on another Mac, nor the way to allow it in System Settings |
 | Keychain after an update | With another ad hoc signature macOS asks once for each password, then remembers. Only a Developer ID would avoid it |
-| CI | macOS is in the checks and in the release. It has never run |
+| CI | The checks pass on Windows and on macOS 15, up to `f09d93b`. The job that makes the disk image has never run |
 
 Finder starts programs without the `PATH` of the user, so the app takes it from a login shell when it starts.
 
