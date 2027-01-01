@@ -43,7 +43,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - Terminals (`opener.rs`) launch `shellgate --workspace <name> exec <id>`, never the real command. Those that do not keep the arguments as they are get a script, quoted only by `batch` on Windows and by `quote.rs` on macOS, where `open -a` runs it. Only Windows Terminal can be docked. MobaXterm, SecureCRT and Xshell are left out: they need an SSH server on this PC.
 - `gpui-pre` stays at the exact version required by `gpui-winui`.
 - Docked terminal (`dock.rs`), on Windows only: a Windows Terminal window named `shellgate-<pid>`, owned by ours and without borders. It covers what GPUI draws, so it has a tab of its own. Calls that wait for the other program (`attach`, `detach`) stay off the thread of the interface; before our window closes it is released, or Windows would close it too.
-- `gpui-winui` comes from the branch `combined` of the fork `maicol07/gpui-winui`: version 0.1.0 with the branches `feat/navigation-view-item-offset`, `feat/title-bar-height`, `feat/submenu-transition` (upstream PRs #92, #93 and #95) and `feat/tool-tip-fade`. Never delete `combined`: the build needs it. Drop `[patch.crates-io]` when a release has all of them.
+- `gpui-winui` comes from the branch `combined` of the fork `maicol07/gpui-winui`: version 0.1.0 with the branches `feat/navigation-view-item-offset`, `feat/title-bar-height`, `feat/submenu-transition` (upstream PRs #92, #93 and #95), `feat/tool-tip-fade` and `feat/macos-font-and-cmd`. Never delete `combined`: the build needs it. Drop `[patch.crates-io]` when a release has all of them.
 
 ## Commands
 

@@ -15,11 +15,11 @@ serde_json = { version = "1", features = ["preserve_order"] }
 
 # Version 0.1.0 with sliding items in `NavigationView`, `TitleBar::height`, the fade of `ToolTip` and animated submenus. All of them, or there would be two of each type.
 [patch.crates-io]
-gpui-winui = { git = "https://github.com/maicol07/gpui-winui", rev = "c3ddec7ae293571bf6fdea8f8d539e18efe500d9" }
-gpui-winui-controls = { git = "https://github.com/maicol07/gpui-winui", rev = "c3ddec7ae293571bf6fdea8f8d539e18efe500d9" }
-gpui-winui-core = { git = "https://github.com/maicol07/gpui-winui", rev = "c3ddec7ae293571bf6fdea8f8d539e18efe500d9" }
-gpui-winui-icons = { git = "https://github.com/maicol07/gpui-winui", rev = "c3ddec7ae293571bf6fdea8f8d539e18efe500d9" }
-gpui-winui-theme = { git = "https://github.com/maicol07/gpui-winui", rev = "c3ddec7ae293571bf6fdea8f8d539e18efe500d9" }
+gpui-winui = { git = "https://github.com/maicol07/gpui-winui", rev = "399dce97c11f39456a75da49156bf72b8e68a8dc" }
+gpui-winui-controls = { git = "https://github.com/maicol07/gpui-winui", rev = "399dce97c11f39456a75da49156bf72b8e68a8dc" }
+gpui-winui-core = { git = "https://github.com/maicol07/gpui-winui", rev = "399dce97c11f39456a75da49156bf72b8e68a8dc" }
+gpui-winui-icons = { git = "https://github.com/maicol07/gpui-winui", rev = "399dce97c11f39456a75da49156bf72b8e68a8dc" }
+gpui-winui-theme = { git = "https://github.com/maicol07/gpui-winui", rev = "399dce97c11f39456a75da49156bf72b8e68a8dc" }
 
 # Unoptimized GPUI is too slow to judge motion.
 [profile.dev.package."*"]
