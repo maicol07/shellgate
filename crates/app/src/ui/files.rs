@@ -6,7 +6,7 @@ use gpui::{App, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
 use shellgate_core::{FileEntry, FileKind, sort_by_name};
 
-use crate::exchange::Offer;
+use crate::platform::exchange::Offer;
 
 pub type Offers = Rc<dyn Fn(Vec<usize>, &mut App) -> Option<Offer>>;
 type Tell<T> = Rc<dyn Fn(T, &mut App)>;

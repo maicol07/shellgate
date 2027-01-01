@@ -7,36 +7,15 @@ macro_rules! tr {
     ($($all:tt)*) => { gpui::SharedString::from(rust_i18n::t!($($all)*).into_owned()) };
 }
 
-mod agents;
 mod branches;
-mod category;
-mod cleanup;
-mod details;
-#[cfg_attr(not(windows), path = "dock_macos.rs")]
-mod dock;
-#[cfg_attr(not(windows), path = "exchange_macos.rs")]
-mod exchange;
-mod files;
-mod form;
 mod hub;
 mod icons;
-mod identities;
 mod live;
-mod log;
-mod many;
 mod menu;
-#[cfg(target_os = "macos")]
-mod menu_bar;
-mod metrics;
 mod motion;
-mod ports;
-mod project;
-mod scripts;
-mod services;
-mod settings;
-mod staging;
+mod pages;
+mod platform;
 mod tabs;
-mod team;
 mod text;
 mod ui;
 mod widgets;
@@ -46,6 +25,13 @@ const BROWSER: &str = if cfg!(windows) { "explorer.exe" } else { "/usr/bin/open"
 
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use shellgate_core::Settings;
+
+#[cfg(target_os = "macos")]
+use crate::platform::menu_bar;
+use crate::{
+    pages::{agents, settings},
+    platform::staging,
+};
 
 /// What every window of the program needs.
 fn prepare(cx: &mut App) {

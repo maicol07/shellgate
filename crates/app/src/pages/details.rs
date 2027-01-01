@@ -14,10 +14,10 @@ use gpui::{
 use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
 
 use crate::{
-    form::Form,
     hub::Hub,
     live,
     motion::appear,
+    pages::form::Form,
     tabs::{Part, button, labelled},
     text,
     widgets::{Colors, IconButton, field, icon_button, picture, production, two_lines, used},

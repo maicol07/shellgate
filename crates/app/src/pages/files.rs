@@ -21,9 +21,12 @@ use shellgate_core::{
 };
 
 use crate::{
-    exchange::{self, Offer, Staged},
     hub::Hub,
-    staging, text, ui,
+    platform::{
+        exchange::{self, Offer, Staged},
+        staging,
+    },
+    text, ui,
     widgets::{Colors, icon_button, production},
 };
 

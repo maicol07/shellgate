@@ -11,12 +11,11 @@ use shellgate_core::{Branch, Item, Kind, tree};
 
 use crate::{
     branches::Group,
-    dock::DOCK,
     hub::Hub,
     live,
-    log::LogView,
-    metrics::MetricsView,
     motion::enter,
+    pages::{log::LogView, metrics::MetricsView},
+    platform::dock::DOCK,
     text,
     widgets::{Colors, glyph, icon_button, logo, picture, production, tile},
 };

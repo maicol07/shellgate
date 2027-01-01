@@ -254,7 +254,7 @@ impl Hub {
                 let Some((language, _)) = index.and_then(|i| LANGUAGES.get(i)).copied() else { return };
                 rust_i18n::set_locale(locale(language));
                 #[cfg(target_os = "macos")]
-                crate::menu_bar::translate(cx);
+                crate::platform::menu_bar::translate(cx);
                 hub.update(cx, |hub, cx| hub.configure(|s| s.language = language, cx))
             });
         let detail = tr!("Some messages of other programs stay in English");

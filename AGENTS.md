@@ -4,7 +4,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 
 - `crates/core`: vault, paths, SSH configuration, process launching. No GPUI code.
 - `crates/cli`: the `shellgate` executable: CLI, `manage.rs` (identities, categories and services), `tui/` (ratatui) and `mcp.rs` (rmcp).
-- `crates/app`: the `shellgate-app` executable, GPUI with `gpui-winui`. Texts are in English inside `tr!`, translated in `locales/it.yml` (a test checks that none is missing); the CLI and core messages are only in English.
+- `crates/app`: the `shellgate-app` executable, GPUI with `gpui-winui`. Texts are in English inside `tr!`, translated in `locales/it.yml` (a test checks that none is missing); the CLI and core messages are only in English. `hub.rs` has the state and the list, `pages/` what else the window shows, `platform/` what goes straight to the system, `widgets.rs` the pieces that the pages share.
 
 ## Rules
 

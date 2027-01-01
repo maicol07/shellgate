@@ -30,7 +30,7 @@ use shellgate_core::{FileEntry, FileKind};
 
 use super::appkit::Native;
 use crate::{
-    exchange,
+    platform::exchange,
     ui::{
         FileList,
         files::{Column, Order, name, size, time},

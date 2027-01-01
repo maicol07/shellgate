@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use shellgate_core::{FileEntry, FileKind};
 
 use crate::{
-    exchange,
+    platform::exchange,
     ui::{
         FileList,
         files::{Offers, name, size, time},

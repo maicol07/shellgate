@@ -5,9 +5,9 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString};
 use shellgate_core::{PortService, Protocol, ServiceDraft};
 
 use crate::{
-    form::{Form, Part, choice, number, pane, text_box},
     hub::Hub,
     icons::IconChoice,
+    pages::form::{Form, Part, choice, number, pane, text_box},
 };
 
 const PROTOCOLS: [Protocol; 4] = [Protocol::None, Protocol::Http, Protocol::Https, Protocol::Custom];

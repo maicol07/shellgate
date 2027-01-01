@@ -12,7 +12,7 @@ use gpui::{
 };
 use shellgate_core::{Action, Catalog, Entrance, Item, Named};
 
-use crate::{branches::Line, details::exec_command, hub::Hub, text};
+use crate::{branches::Line, hub::Hub, pages::details::exec_command, text};
 
 /// One menu for all the lines: it is filled when it opens.
 #[derive(Default)]
@@ -149,7 +149,7 @@ impl Hub {
                 out.push(MenuFlyoutSubItem::new(tr!("Other ways to open a terminal")).items(others).into());
             }
         }
-        for (_, icon, label, part) in crate::details::parts(item) {
+        for (_, icon, label, part) in crate::pages::details::parts(item) {
             let item = item.clone();
             out.push(entry(icon, label, true, cx, move |hub, cx| hub.open_tab(&item, part, cx)));
         }

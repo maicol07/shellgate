@@ -16,7 +16,8 @@ use shellgate_core::{Approval, Catalog, Item, Permission, Record, Request, Setti
 use crate::{
     hub::Hub,
     motion::Wheel,
-    settings, text,
+    pages::settings,
+    text,
     widgets::{Colors, now},
 };
 

@@ -10,9 +10,8 @@ use gpui::{
 use shellgate_core::{Catalog, IconError, Item, Logos, Png, file_icon, page, repository_icon, site_icon};
 
 use crate::{
-    form::Form,
     hub::Hub,
-    project::command,
+    pages::{form::Form, project::command},
     text,
     widgets::{Colors, logo},
 };

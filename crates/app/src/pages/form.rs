@@ -5,7 +5,10 @@ use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentEleme
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
 use crate::{
-    category::CategoryForm, hub::Hub, icons::IconChoice, identities::IdentityForm, services::ServiceForm, text,
+    hub::Hub,
+    icons::IconChoice,
+    pages::{category::CategoryForm, identities::IdentityForm, services::ServiceForm},
+    text,
 };
 
 /// What the side pane is changing.

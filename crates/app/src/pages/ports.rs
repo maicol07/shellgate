@@ -18,10 +18,8 @@ use shellgate_core::{
 };
 
 use crate::{
-    category::Removal,
-    form::Form,
     hub::Hub,
-    services::ServiceForm,
+    pages::{category::Removal, form::Form, services::ServiceForm},
     text,
     widgets::{Colors, logo, two_lines},
 };

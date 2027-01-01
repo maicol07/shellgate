@@ -15,7 +15,7 @@ use shellgate_core::{
 
 use crate::{
     hub::Hub,
-    settings::expander,
+    pages::settings::expander,
     text,
     widgets::{Colors, IconButton, icon_button, two_lines},
 };

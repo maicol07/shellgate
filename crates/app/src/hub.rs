@@ -19,25 +19,27 @@ use shellgate_core::{
 };
 
 use crate::{
-    agents::Agents,
     branches::Line,
     branches::{Tree, groups},
-    category::Removal,
-    cleanup::Cleanup,
-    details::Diagnosis,
-    dock::Dock,
-    files::Browser,
-    form::Form,
     icons::{self, IconChoice},
     live::{Request, Source},
-    many::Many,
     menu::LineMenu,
     motion::{Pane, Wheel, appear, clip},
-    ports::Ports,
-    project::ProjectView,
-    settings::{NewVault, VAULTS},
+    pages::{
+        agents::Agents,
+        category::Removal,
+        cleanup::Cleanup,
+        details::Diagnosis,
+        files::Browser,
+        form::Form,
+        many::Many,
+        ports::Ports,
+        project::ProjectView,
+        settings::{NewVault, VAULTS},
+        team::Teams,
+    },
+    platform::dock::Dock,
     tabs::{Part, Tab},
-    team::Teams,
     text,
     widgets::{Colors, column, glyph, icon_button, logo, picture, tint, two_lines, used},
 };
@@ -798,7 +800,7 @@ mod tests {
     use shellgate_core::{CategoryDraft, Draft, LoginDraft, SshDraft};
 
     use super::*;
-    use crate::form::Form;
+    use crate::pages::form::Form;
 
     const ISOLATED: &str = "SHELLGATE_TEST_HOME";
 

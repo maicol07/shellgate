@@ -5,9 +5,9 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString};
 use shellgate_core::{Catalog, CategoryDraft, Named};
 
 use crate::{
-    form::{Form, Part, choice, pane, text_box},
     hub::Hub,
     icons::IconChoice,
+    pages::form::{Form, Part, choice, pane, text_box},
     text,
     widgets::{IconButton, icon_button},
 };
