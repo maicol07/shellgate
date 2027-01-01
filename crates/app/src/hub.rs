@@ -89,6 +89,8 @@ pub struct Hub {
     section: Option<Kind>,
     pub page: Page,
     pub new_vault: NewVault,
+    /// See [`Workspace::needs_vault`].
+    needs_vault: bool,
     pub teams: Teams,
     pub form: Option<Form>,
     pub diagnosis: Option<Diagnosis>,
@@ -164,6 +166,7 @@ impl Hub {
             section: None,
             page: Page::List,
             new_vault: NewVault::default(),
+            needs_vault: false,
             teams: Teams::default(),
             form: None,
             diagnosis: None,
@@ -217,6 +220,12 @@ impl Hub {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        // An error here comes again below, where it is shown.
+        self.needs_vault = Workspace::choose(None, None).is_ok_and(|w| w.needs_vault().unwrap_or(false));
+        if self.needs_vault {
+            (self.items, self.catalog, self.scripts) = (Rc::default(), None, Vec::new());
+            return cx.notify();
+        }
         self.loading = true;
         let load = cx.background_spawn(async {
             let workspace = Workspace::choose(None, None).map_err(|e| e.to_string())?;
@@ -486,7 +495,7 @@ impl Hub {
             )));
             actions = actions.children(self.category_buttons(cx));
         }
-        let (glyph, label) = if has_vaults {
+        let (glyph, label) = if !self.remotes.is_empty() {
             (glyphs::SYNC, tr!("Sync the vaults: send and receive the changes"))
         } else {
             (glyphs::REFRESH, tr!("Reload the vault"))
@@ -736,6 +745,7 @@ impl Render for Hub {
             (None, Page::Identities) => self.identities_page(colors, cx),
             (None, Page::Cleanup) => self.cleanup_page(colors, cx),
             (None, Page::Many) => self.many_page(colors, cx),
+            (None, Page::List) if self.needs_vault => self.welcome_page(cx),
             (None, Page::List) => self.list(colors, window, cx),
         };
         let has_marks = !is_docked && (self.tab.is_some() || self.page == Page::List);

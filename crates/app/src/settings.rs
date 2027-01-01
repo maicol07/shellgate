@@ -1,6 +1,6 @@
 //! Settings of this PC: workspaces, SSH agents and window material.
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 use crate::ui::{
     self, Button, ComboBox, HAS_MICA, Header, SETTINGS_WINDOW, Screen, ScrollViewer, SettingsCard, SettingsExpander,
@@ -12,8 +12,8 @@ use gpui::{
     WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use shellgate_core::{
-    Language, Logos, Settings, Terminal, Workspace, bridge_agent, clone, editors, remote_url, running_agents,
-    terminals, unbridge_agent, xpipe_dir,
+    Language, Logos, Settings, Terminal, Workspace, WorkspaceError, bridge_agent, clone, connect, editors, has_xpipe,
+    remote_url, running_agents, terminals, unbridge_agent, xpipe_dir,
 };
 
 use crate::{
@@ -32,6 +32,11 @@ pub struct NewVault {
     remote: String,
     xpipe: bool,
     cloning: bool,
+    /// The name of the workspace for a vault only on this PC.
+    local: String,
+    /// The repository where the one of the active workspace has to go.
+    target: String,
+    connecting: bool,
 }
 
 impl Hub {
@@ -120,11 +125,35 @@ impl Hub {
                     hub.sync(cx);
                 })
             });
+        let local = active.local_vault();
         let vaults = match active.vaults.is_empty() {
             true => tr!("Read-only, from the XPipe vault on this PC"),
-            false => self.remotes.iter().map(|r| without_login(r)).collect::<Vec<_>>().join(", ").into(),
+            false => {
+                let local = local.map(|_| tr!("Only on this PC").to_string());
+                let all = local.into_iter().chain(self.remotes.iter().map(|r| without_login(r)));
+                all.collect::<Vec<_>>().join(", ").into()
+            }
         };
-        vec![card(glyphs::LIBRARY, tr!("Active workspace"), vaults, workspaces), self.new_vault(cx)]
+        let mut cards = vec![card(glyphs::LIBRARY, tr!("Active workspace"), vaults, workspaces)];
+        cards.extend(local.map(|dir| self.connect_form(dir.clone(), cx)));
+        cards.extend([self.local_form(cx), self.new_vault(cx)]);
+        cards
+    }
+
+    /// What to start from, when there is no vault to show.
+    pub fn welcome_page(&self, cx: &mut Context<Self>) -> Screen {
+        let header = Header { title: tr!("Welcome to Shellgate"), ..Default::default() };
+        let xpipe = has_xpipe().then(|| {
+            let choose = Button::new("use-xpipe")
+                .accent()
+                .content(tr!("Use"))
+                .on_click(cx.listener(|hub, _, _, cx| hub.configure(|s| s.active_mut().xpipe = true, cx)));
+            let detail = tr!("Found on this PC. Its connections are read-only until you add its git repository.");
+            card(glyphs::LIBRARY, tr!("Use the vault of XPipe"), detail, choose)
+        });
+        let cards = xpipe.into_iter().chain([self.local_form(cx), self.new_vault(cx)]).collect();
+        let choices = SettingsGroup { title: Some(tr!("Choose where your connections are")), cards };
+        document("welcome", Some(1000.0), header, column().children(self.error_bar(cx)).child(choices))
     }
 
     fn ssh_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -376,18 +405,97 @@ impl Hub {
         cx.notify();
     }
 
+    fn vault_field(
+        &self,
+        id: &'static str,
+        value: &str,
+        cx: &mut Context<Self>,
+        set: fn(&mut NewVault, String),
+    ) -> TextBox {
+        let hub = cx.entity();
+        let is_busy = self.new_vault.cloning || self.new_vault.connecting;
+        TextBox::new(id).text(value.to_string()).disabled(is_busy).on_text_changed(move |text, _, cx| {
+            let text = text.to_string();
+            hub.update(cx, |hub, cx| {
+                set(&mut hub.new_vault, text);
+                cx.notify();
+            })
+        })
+    }
+
+    /// An empty vault, without a repository.
+    fn local_form(&self, cx: &mut Context<Self>) -> AnyElement {
+        let name = &self.new_vault.local;
+        let create = Button::new("create-vault")
+            .accent()
+            .disabled(name.trim().is_empty())
+            .content(tr!("Create"))
+            .on_click(cx.listener(|hub, _, _, cx| hub.create_vault(cx)));
+        let field = self.vault_field("local-name", name, cx, |v, text| v.local = text).header(tr!("Workspace name"));
+        let form = div().flex().flex_col().gap(px(12.0)).child(field).child(div().flex().child(create));
+        let detail = tr!("Empty, and only on this PC. You can put it in a git repository later.");
+        expander("local-vault", glyphs::PC1, tr!("Create a new vault"), detail, vec![form])
+    }
+
+    fn create_vault(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        match self.settings.create_vault(self.new_vault.local.trim()) {
+            Ok(()) => {
+                self.new_vault = NewVault::default();
+                self.selected = None;
+                self.questions.clear();
+                self.live.clear();
+                self.configure(|_| (), cx);
+            }
+            Err(WorkspaceError::Exists(name)) => {
+                self.error = Some(tr!("There is already a workspace called “%{name}”.", name = name));
+            }
+            Err(error) => self.error = Some(error.to_string().into()),
+        }
+        cx.notify();
+    }
+
+    /// Puts the vault in `dir`, which is only on this PC, in a repository.
+    fn connect_form(&self, dir: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+        let NewVault { target, connecting, .. } = &self.new_vault;
+        let send = Button::new("connect-vault")
+            .accent()
+            .disabled(target.trim().is_empty() || *connecting)
+            .content(if *connecting { tr!("Connecting") } else { tr!("Connect") })
+            .on_click(cx.listener(move |hub, _, _, cx| hub.connect_vault(dir.clone(), cx)));
+        let field = self.vault_field("vault-target", target, cx, |v, text| v.target = text);
+        let field = field.header(tr!("Git repository"));
+        let form = div().flex().flex_col().gap(px(12.0)).child(field).child(div().flex().child(send));
+        let detail = tr!(
+            "It must be empty and private: the key of the vault goes in it, so whoever can read it can decrypt the passwords."
+        );
+        expander("connect-vault", glyphs::SYNC, tr!("Put this vault in a git repository"), detail, vec![form])
+    }
+
+    fn connect_vault(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let remote = self.new_vault.target.trim().to_string();
+        (self.new_vault.connecting, self.error) = (true, None);
+        let work = cx.background_spawn(async move { connect(&remote, &dir) });
+        cx.spawn(async move |hub: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = work.await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.new_vault.connecting = false;
+                match result {
+                    Ok(()) => {
+                        hub.new_vault.target.clear();
+                        hub.reload(cx);
+                    }
+                    Err(error) => hub.error = Some(text::sync_error(&error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn new_vault(&self, cx: &mut Context<Self>) -> AnyElement {
         let new = &self.new_vault;
-        let edit = |id: &'static str, value: &str, cx: &mut Context<Self>, set: fn(&mut NewVault, String)| {
-            let hub = cx.entity();
-            TextBox::new(id).text(value.to_string()).disabled(new.cloning).on_text_changed(move |text, _, cx| {
-                let text = text.to_string();
-                hub.update(cx, |hub, cx| {
-                    set(&mut hub.new_vault, text);
-                    cx.notify();
-                })
-            })
-        };
         let hub = cx.entity();
         let ready = !new.name.trim().is_empty() && !new.remote.trim().is_empty() && !new.cloning;
         let add = Button::new("add-vault")
@@ -403,8 +511,11 @@ impl Hub {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(edit("vault-name", &new.name, cx, |v, text| v.name = text).header(tr!("Workspace name")))
-            .child(edit("vault-remote", &new.remote, cx, |v, text| v.remote = text).header(tr!("Git repository")))
+            .child(self.vault_field("vault-name", &new.name, cx, |v, text| v.name = text).header(tr!("Workspace name")))
+            .child(
+                self.vault_field("vault-remote", &new.remote, cx, |v, text| v.remote = text)
+                    .header(tr!("Git repository")),
+            )
             .child(
                 ToggleSwitch::new("vault-xpipe")
                     .is_on(new.xpipe)
