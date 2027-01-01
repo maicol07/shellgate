@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::ui::{
-    Button, ComboBox, Expander, FontIcon, HorizontalAlignment, SystemBackdrop, TextBox, ToggleSwitch, WinUiRoot,
+    Button, ComboBox, Expander, FontIcon, Header, HorizontalAlignment, Screen, TextBox, ToggleSwitch,
     icons::{Glyph, glyphs},
     theme::Thickness,
 };
@@ -17,7 +17,7 @@ use shellgate_core::{
 };
 
 use crate::{
-    hub::{Colors, Hub, page},
+    hub::{Colors, Hub, column, document},
     text,
 };
 
@@ -45,7 +45,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn settings_page(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+    pub fn settings_page(&self, colors: Colors, cx: &mut Context<Self>) -> Screen {
         let sections = [
             (tr!("Workspaces and vaults"), self.workspace_settings(colors, cx)),
             (tr!("Teams"), self.team_settings(colors, cx)),
@@ -59,7 +59,8 @@ impl Hub {
             let title = div().pt(px(16.0)).pb(px(4.0)).font_weight(FontWeight::SEMIBOLD).child(title);
             div().flex().flex_col().gap(px(4.0)).child(title).children(cards)
         });
-        page(tr!("Settings"), None).max_w(px(1000.0)).children(self.error_bar(cx)).children(sections).into_any_element()
+        let body = column().children(self.error_bar(cx)).children(sections);
+        document("settings", Some(1000.0), Header { title: tr!("Settings"), ..Default::default() }, body)
     }
 
     fn workspace_settings(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -179,7 +180,7 @@ impl Hub {
             .off_content(tr!("Off"))
             .accessibility_label("Mica Alt")
             .on_change(move |on, window, cx| {
-                WinUiRoot::set_backdrop(backdrop(on), window, cx);
+                crate::ui::set_mica_alt(on, window, cx);
                 hub.update(cx, |hub, cx| hub.configure(|s| s.mica_alt = on, cx))
             });
         let language = LANGUAGES.iter().position(|(l, _)| *l == self.settings.language);
@@ -451,10 +452,6 @@ pub fn locale(language: Language) -> &'static str {
         Language::English => "en",
         Language::Italian => "it",
     }
-}
-
-pub fn backdrop(mica_alt: bool) -> SystemBackdrop {
-    if mica_alt { SystemBackdrop::MicaAlt } else { SystemBackdrop::Mica }
 }
 
 /// An address can contain an access token.

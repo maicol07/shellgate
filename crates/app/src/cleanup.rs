@@ -3,13 +3,14 @@
 use std::collections::HashSet;
 
 use crate::ui::{
-    Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, ProgressRing, ScrollViewer,
+    Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, Header, ProgressRing, Screen,
+    ScrollViewer,
 };
 use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, div, prelude::*, px};
 use shellgate_core::{Stale, Why};
 
 use crate::{
-    hub::{Colors, Hub, glyph, now, page, two_lines},
+    hub::{Colors, Hub, column, document, glyph, now, two_lines},
     text,
 };
 
@@ -43,7 +44,7 @@ impl Hub {
         cx.notify();
     }
 
-    pub fn cleanup_page(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn cleanup_page(&self, colors: Colors, cx: &mut Context<Self>) -> Screen {
         let sources = self.sources(None);
         let busy = self.cleanup.searching || self.is_refreshing(&sources);
         let count = self.cleanup.chosen.len();
@@ -71,7 +72,7 @@ impl Hub {
             );
         let intro = tr!("Entries that no longer lead anywhere, as of the last refresh. They are deleted only from \
             the vault: the remote systems do not change.");
-        let mut out = page(tr!("Clean up vault"), Some(actions))
+        let mut out = column()
             .children(self.error_bar(cx))
             .children(self.refresh_errors(&sources))
             .child(div().text_color(colors.secondary).child(intro))
@@ -86,7 +87,9 @@ impl Hub {
                 tr!("Read-only entries: %{count}. Add the vault in the settings to delete them.", count = readonly);
             out = out.child(div().text_color(colors.secondary).child(text));
         }
-        out.children(found.iter().map(|stale| self.stale_row(stale, colors, cx)))
+        let header =
+            Header { title: tr!("Clean up vault"), actions: vec![actions.into_any_element()], ..Default::default() };
+        document("cleanup", None, header, out.children(found.iter().map(|stale| self.stale_row(stale, colors, cx))))
     }
 
     fn stale_row(&self, stale: &Stale, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {

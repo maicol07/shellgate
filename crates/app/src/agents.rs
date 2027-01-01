@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use crate::ui::{Button, ScrollViewer, TitleBar, ToggleSwitch, WinUiRoot, icons::glyphs, paint::hsla};
+use crate::ui::{Button, ScrollViewer, TitleBar, ToggleSwitch, icons::glyphs, paint::hsla};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Bounds, Context, IntoElement, ParentElement, Render, SharedString, Styled,
     TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
@@ -141,13 +141,11 @@ pub fn ask() {
             }),
             ..Default::default()
         };
-        let backdrop = settings::backdrop(settings.mica_alt);
-        WinUiRoot::open_window(options, backdrop, cx, |window, cx| {
+        crate::ui::open_window(options, settings.mica_alt, cx, |window, cx| {
             // Another program is in front: the taskbar tells the user.
             window.activate_window();
             cx.new(|cx| Question::new(approval, cx))
-        })
-        .detach();
+        });
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
 }

@@ -1,8 +1,23 @@
-//! What the components of `gpui-component` need on macOS. The files `*_macos.rs` give them the names and the methods
-//! that the pages use for those of `gpui-winui`: the look and the behaviour are those of the library.
+//! On macOS the components are those of `gpui-component`, with the theme of the system. Those without a file here are
+//! still of WinUI.
 
-use gpui::{App, Application, Entity, Global, Render, Styled, Task, Window, WindowHandle, WindowOptions, px};
-use gpui_component::{Root, TitleBar};
+mod buttons;
+mod dialogs;
+mod menus;
+mod shell;
+mod symbols;
+
+pub use buttons::{Button, DropDownButton, SplitButton, ToggleButton, ToggleSplitButton};
+pub use dialogs::ContentDialog;
+pub use gpui_winui::*;
+pub use menus::{
+    FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
+    ToggleMenuFlyoutItem,
+};
+pub use symbols::FontIcon;
+
+use gpui::{App, Application, Entity, Global, Render, Window, WindowOptions};
+
 use gpui_winui::{
     SystemBackdrop,
     theme::{AccentColors, Color},
@@ -11,9 +26,6 @@ use native_theme_gpui::{
     ThemeSubscription,
     native_theme::{PartStated, Scheme, Stroke, Theme, detect::invalidate_caches},
 };
-
-/// The height of the title bar, and of the space for its buttons above the sidebar.
-pub const BAR: f32 = 40.0;
 
 /// With the icons that the library draws in its components.
 pub fn application() -> Application {
@@ -43,6 +55,9 @@ fn follow_system(cx: &mut App) {
     theme.sidebar_accent = text.opacity(0.06);
     theme.tokens.sidebar_accent = text.opacity(0.14).into();
     theme.sidebar_accent_foreground = text;
+    // And it writes the chosen tab in white, on white.
+    theme.tab_active_foreground = text;
+    theme.tokens.tab_bar_segmented = text.opacity(0.06).into();
     let accent = gpui::Rgba::from(theme.primary);
     let [r, g, b] = [accent.r, accent.g, accent.b].map(|part| (part * 255.0).round() as u32);
     let accent = Color::from_argb(0xFF00_0000 | r << 16 | g << 8 | b);
@@ -61,7 +76,7 @@ fn follow_system(cx: &mut App) {
 pub fn init(cx: &mut App) {
     gpui_winui::init(cx);
     gpui_component::init(cx);
-    crate::menus_macos::init(cx);
+    menus::init(cx);
     follow_system(cx);
 }
 
@@ -70,34 +85,27 @@ struct Watcher(#[expect(dead_code)] ThemeSubscription);
 
 impl Global for Watcher {}
 
-pub struct WinUiRoot;
-
-impl WinUiRoot {
-    pub fn open_window<V: Render>(
-        options: WindowOptions,
-        backdrop: SystemBackdrop,
-        cx: &mut App,
-        build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-    ) -> Task<gpui::Result<WindowHandle<Root>>> {
-        gpui_winui::WinUiRoot::open_window(options, backdrop, cx, |window, cx| {
-            let watcher = native_theme_gpui::on_theme_change(window, cx, |_, _, cx| {
-                invalidate_caches();
-                follow_system(cx);
-            });
-            if let Ok(watcher) = watcher {
-                cx.set_global(Watcher(watcher));
-            }
-            build(window, cx)
-        })
+pub fn open_window<V: Render>(
+    mut options: WindowOptions,
+    _: bool,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
+    if let Some(bar) = &mut options.titlebar {
+        bar.traffic_light_position = Some(shell::LIGHTS);
     }
-
-    pub fn set_backdrop(backdrop: SystemBackdrop, window: &mut Window, cx: &mut App) {
-        gpui_winui::WinUiRoot::set_backdrop(backdrop, window, cx);
-    }
+    let window = gpui_winui::WinUiRoot::open_window(options, SystemBackdrop::Mica, cx, |window, cx| {
+        let watcher = native_theme_gpui::on_theme_change(window, cx, |_, _, cx| {
+            invalidate_caches();
+            follow_system(cx);
+        });
+        if let Ok(watcher) = watcher {
+            cx.set_global(Watcher(watcher));
+        }
+        build(window, cx)
+    });
+    window.detach();
 }
 
-/// The title bar. It leaves room for the buttons of the window, unless they are on the sidebar.
-pub fn title_bar(beside_sidebar: bool) -> TitleBar {
-    let bar = TitleBar::new().h(px(BAR)).border_0().bg(gpui::transparent_black());
-    if beside_sidebar { bar.pl(px(0.0)) } else { bar }
-}
+/// Mica is only of Windows.
+pub fn set_mica_alt(_: bool, _: &mut Window, _: &mut App) {}

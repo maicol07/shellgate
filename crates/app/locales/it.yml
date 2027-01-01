@@ -194,6 +194,7 @@ _version: 1
 "Clone in another folder…": "Clona in un'altra cartella…"
 "Clone": "Clona"
 "Cloning": "Clonazione in corso"
+"Close %{name}": "Chiudi %{name}"
 "Close the details": "Chiudi i dettagli"
 "Close the port": "Chiudi la porta"
 "Close": "Chiudi"

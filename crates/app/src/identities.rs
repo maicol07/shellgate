@@ -3,7 +3,7 @@
 use std::mem::discriminant;
 
 use crate::ui::{
-    Button, FontIcon, InfoBar, PasswordBox, ToolTip, ToolTipExt,
+    Button, FontIcon, Header, InfoBar, PasswordBox, Screen, ToolTip, ToolTipExt,
     icons::{Glyph, glyphs},
 };
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
@@ -14,7 +14,7 @@ use shellgate_core::{
 use crate::{
     category::Removal,
     form::{Form, Part, change, choice, pane, text_box},
-    hub::{Colors, Hub, icon_button, logo, page},
+    hub::{Colors, Hub, column, document, icon_button, logo},
     icons::IconChoice,
     settings::card_with,
 };
@@ -311,7 +311,7 @@ impl Hub {
         }
     }
 
-    pub fn identities_page(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
+    pub fn identities_page(&self, colors: Colors, cx: &mut Context<Self>) -> Screen {
         let new = icon_button("new-identity", glyphs::ADD, tr!("New identity"));
         let new = new.on_click(cx.listener(|hub, _, _, cx| {
             hub.pane.keep();
@@ -321,15 +321,19 @@ impl Hub {
         }));
         let catalog = self.catalog.as_deref();
         let can_add = catalog.is_some_and(|c| c.takes_identities() || !c.teams().is_empty());
-        let actions = can_add.then(|| div().flex().child(new));
-        let mut out = page(tr!("Identities"), actions).max_w(px(1000.0));
+        let header = Header {
+            title: tr!("Identities"),
+            actions: can_add.then(|| new.into_any_element()).into_iter().collect(),
+            ..Default::default()
+        };
+        let mut out = column();
         // The form shows its own errors.
         if self.form.is_none() {
             out = out.children(self.error_bar(cx));
         }
         let about = tr!("A user, a password and a key that several connections share.");
         out = out.child(div().text_color(colors.secondary).child(about));
-        let Some(catalog) = catalog else { return out };
+        let Some(catalog) = catalog else { return document("identities", Some(1000.0), header, out) };
         let list = catalog.identity_list();
         if list.is_empty() {
             out = out.child(div().py(px(12.0)).child(tr!("The vault has no identities.")));
@@ -366,7 +370,7 @@ impl Hub {
             let buttons = div().flex().gap(px(4.0)).children(password).child(choose).children(edit).child(delete);
             cards.push(card_with(icon, name, details.join(" · "), buttons, colors));
         }
-        out.children(cards)
+        document("identities", Some(1000.0), header, out.children(cards))
     }
 
     fn identity_card(&self, identity: IdentityInfo, colors: Colors, cx: &mut Context<Self>) -> AnyElement {

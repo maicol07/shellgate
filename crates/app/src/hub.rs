@@ -7,9 +7,9 @@ use std::{
 };
 
 use crate::ui::{
-    AutoSuggestBox, Button, Expander, FontIcon, HorizontalAlignment, InfoBar, InfoBarAction, InfoBarSeverity,
-    KeyboardAccelerator, NavigationView, NavigationViewBackButtonVisible, NavigationViewItem, NavigationViewMenuItem,
-    ProgressRing, ScrollViewer, ToggleButton, ToolTip, ToolTipExt, ToolTipPlacement, active_theme,
+    AutoSuggestBox, Body, Button, Expander, FontIcon, Header, HorizontalAlignment, InfoBar, InfoBarAction,
+    InfoBarSeverity, KeyboardAccelerator, Picture, Place, ProgressRing, Screen, Shell, Sidebar, ToggleButton, ToolTip,
+    ToolTipExt, ToolTipPlacement, active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::{Color, ThemeVariant, keys},
@@ -37,7 +37,7 @@ use crate::{
     live::{Request, Source},
     many::Many,
     menu::LineMenu,
-    motion::{Pane, Wheel, appear, clip, enter},
+    motion::{Pane, Wheel, appear, clip},
     ports::Ports,
     project::ProjectView,
     settings::NewVault,
@@ -390,45 +390,29 @@ impl Hub {
     }
 
     /// The categories of the vault, then the pages about it.
-    fn navigation(&self, content: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, cx: &mut Context<Self>) -> Sidebar {
         let mut categories = tree(&self.items, |_| true);
         add_empty(&mut categories, &self.catalog.as_ref().map(|c| c.category_places()).unwrap_or_default());
-        let all = NavigationViewItem::new(LIST, tr!("All connections"));
-        let all = all.icon(glyphs::HOME);
+        let place = |key: &'static str, label, icon| Place { key: key.into(), label, icon, inside: Vec::new() };
         let catalog = self.catalog.as_deref();
-        let categories = categories.iter().map(|b| category_item(catalog, b));
-        let menu = std::iter::once(all.into()).chain(categories).collect::<Vec<_>>();
-        let (select, pane) = (cx.entity(), cx.entity());
-        NavigationView::new("navigation")
-            .back_button_visible(NavigationViewBackButtonVisible::Collapsed)
-            // It is in the title bar.
-            .pane_toggle_button_visible(false)
-            .open_pane_length(260.0)
-            .pane_visible(self.tab.is_none())
-            .pane_open(self.pane_open)
-            .on_pane_open_change(move |open, _, cx| {
-                pane.update(cx, |hub, cx| {
-                    hub.pane_open = open;
-                    cx.notify();
-                })
-            })
-            .menu_items(menu)
-            // The one of the library cannot be translated.
-            .settings_visible(false)
-            .footer_menu_items([
-                NavigationViewItem::new(IDENTITIES, tr!("Identities")).icon(glyphs::CONTACT),
-                NavigationViewItem::new(CLEANUP, tr!("Clean up vault")).icon(glyphs::BROOM),
-                NavigationViewItem::new(SETTINGS, tr!("Settings")).icon(glyphs::SETTINGS),
-            ])
-            .selected(Some(match self.page {
+        let all = place(LIST, tr!("All connections"), glyphs::HOME);
+        let (select, button, pane) = (cx.entity(), cx.entity(), cx.entity());
+        Sidebar {
+            places: std::iter::once(all).chain(categories.iter().map(|b| category_place(catalog, b))).collect(),
+            pages: vec![
+                place(IDENTITIES, tr!("Identities"), glyphs::CONTACT),
+                place(CLEANUP, tr!("Clean up vault"), glyphs::BROOM),
+                place(SETTINGS, tr!("Settings"), glyphs::SETTINGS),
+            ],
+            selected: match self.page {
                 Page::Settings => SETTINGS.into(),
                 Page::Identities => IDENTITIES.into(),
                 Page::Cleanup => CLEANUP.into(),
-                Page::List | Page::Many => self.category.clone().unwrap_or(LIST.into()),
-            }))
-            .on_selection_changed(move |event, _, cx| {
+                Page::List | Page::Many => self.category.clone().map_or(LIST.into(), Into::into),
+            },
+            on_select: Rc::new(move |key, _, cx| {
                 select.update(cx, |hub, cx| {
-                    hub.page = match event.selected_key.as_ref() {
+                    hub.page = match key.as_ref() {
                         SETTINGS => Page::Settings,
                         IDENTITIES => Page::Identities,
                         CLEANUP => Page::Cleanup,
@@ -443,11 +427,20 @@ impl Hub {
                     hub.select(None, cx);
                     cx.notify();
                 })
-            })
-            .content(content)
+            }),
+            is_here: self.tab.is_none(),
+            is_open: self.pane_open,
+            on_button: Rc::new(move |(), _, cx| button.update(cx, |hub, cx| hub.toggle_menu(cx))),
+            on_open_change: Rc::new(move |open, _, cx| {
+                pane.update(cx, |hub, cx| {
+                    hub.pane_open = open;
+                    cx.notify();
+                })
+            }),
+        }
     }
 
-    fn list(&self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> Screen {
         let query = self.query.to_lowercase();
         let groups = groups(tree(&self.items, |i| self.is_wanted(i, &query)));
         let recent = self.recent();
@@ -502,9 +495,25 @@ impl Hub {
             Some(id) => self.category_name(id),
             None => tr!("Connections"),
         };
-        let icon = self.shown_category().and_then(|id| self.icons.get(id)).map(|icon| logo(icon, 32.0));
-        let title = div().flex().items_center().gap(px(12.0)).children(icon).child(title);
-        let mut page = page(title, Some(actions)).pb(px(96.0)).child(self.search_box(cx));
+        let icon = self.shown_category().and_then(|id| self.icons.get(id)).cloned();
+        let header = Header {
+            picture: icon.map(|icon| -> Picture { Box::new(move |size| logo(&icon, size).into_any_element()) }),
+            title,
+            actions: vec![actions.into_any_element()],
+            ..Default::default()
+        };
+        let screen = |content: gpui::Div| Screen {
+            id: format!("list/{:?}", self.category).into(),
+            header: Some(header),
+            body: Body::Document {
+                id: "list",
+                content: content.into_any_element(),
+                scroll: Some(self.tree.scroll.clone()),
+                max_width: None,
+            },
+        };
+        // The bar of the marked connections may be over the last ones.
+        let mut page = column().pb(px(72.0)).child(self.search_box(cx));
         // The form shows its own errors.
         if self.form.is_none() {
             page = page.children(self.error_bar(cx));
@@ -542,9 +551,7 @@ impl Hub {
             );
         }
         if self.loading && self.items.is_empty() {
-            return page
-                .child(div().flex().justify_center().p(px(48.0)).child(ProgressRing::new("loading")))
-                .into_any_element();
+            return screen(page.child(div().flex().justify_center().p(px(48.0)).child(ProgressRing::new("loading"))));
         }
         page = page.children(self.open_tunnels(colors, cx)).child(self.filters(colors, cx));
         if !recent.is_empty() {
@@ -561,7 +568,7 @@ impl Hub {
         let found = groups.iter().map(|g| g.count).sum::<usize>();
         let is_open = !query.is_empty() || (self.section.is_some() && found <= FEW);
         let filter = format!("{:?}/{}", self.section, query.is_empty());
-        page.child(self.branches(groups, &filter, is_open, colors, window, cx)).into_any_element()
+        screen(page.child(self.branches(groups, &filter, is_open, colors, window, cx)))
     }
 
     fn category_name(&self, id: &str) -> SharedString {
@@ -728,43 +735,29 @@ impl Hub {
 impl Render for Hub {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
-        let scroll =
-            |id: &'static str, page: AnyElement| ScrollViewer::new(id).size_full().child(page).into_any_element();
-        let docked = self.dock_page(cx);
+        let docked = self.dock_page(cx).map(|d| Screen { id: "tab".into(), header: None, body: Body::Whole(d) });
         let is_docked = docked.is_some();
-        let (shown, page) = match (docked.or_else(|| self.tab_page(colors, window, cx)), self.page) {
-            (Some(page), _) => ("tab".into(), page),
-            (None, Page::Settings) => ("settings".into(), scroll("settings", self.settings_page(colors, cx))),
-            (None, Page::Identities) => {
-                ("identities".into(), scroll("identities-page", self.identities_page(colors, cx).into_any_element()))
-            }
-            (None, Page::Cleanup) => {
-                ("cleanup".into(), scroll("cleanup", self.cleanup_page(colors, cx).into_any_element()))
-            }
-            (None, Page::Many) => ("many".into(), self.many_page(colors, cx)),
-            (None, Page::List) => {
-                let list = self.list(colors, window, cx);
-                let list = ScrollViewer::new("list").track_scroll(&self.tree.scroll).size_full().child(list);
-                (format!("list/{:?}", self.category), list.into_any_element())
-            }
+        let screen = match (docked.or_else(|| self.tab_page(colors, window, cx)), self.page) {
+            (Some(screen), _) => screen,
+            (None, Page::Settings) => self.settings_page(colors, cx),
+            (None, Page::Identities) => self.identities_page(colors, cx),
+            (None, Page::Cleanup) => self.cleanup_page(colors, cx),
+            (None, Page::Many) => self.many_page(colors, cx),
+            (None, Page::List) => self.list(colors, window, cx),
         };
         let has_marks = !is_docked && (self.tab.is_some() || self.page == Page::List);
         let bar = has_marks.then(|| self.bulk_bar(colors, cx)).flatten();
         let side = (has_marks && bar.is_none() || self.form.is_some()).then(|| self.side_pane(colors, cx)).flatten();
         let width = self.pane.width(side.is_some(), window, cx);
-        let main = div().relative().flex_1().min_w(px(0.0)).h_full().overflow_hidden();
-        let content = div()
+        let shell = Shell {
+            sidebar: self.sidebar(cx),
+            tabs: self.strip(colors, cx),
+            screen,
+            floating: bar.map(IntoElement::into_any_element),
+            side: side.map(|side| clip(width, side).into_any_element()),
+        };
+        div()
             .size_full()
-            .flex()
-            .child(main.child(enter(shown, page)).children(bar))
-            .children(side.map(|side| clip(width, side)))
-            .children(self.dialogs(colors, cx))
-            .into_any_element();
-        let bar = self.title_bar(colors, window, cx);
-        let root = div()
-            .size_full()
-            .flex()
-            .flex_col()
             .text_size(px(14.0))
             .text_color(colors.primary)
             .on_key_down(cx.listener(|hub, event: &gpui::KeyDownEvent, _, cx| {
@@ -779,15 +772,9 @@ impl Render for Hub {
                     hub.close_pane(cx);
                 }
             }))
-            .child(self.wheel.layer());
-        if cfg!(target_os = "macos") {
-            // The sidebar is as tall as the window, and the bar is beside it.
-            let content = div().flex_1().min_h(px(0.0)).child(content);
-            let content = div().size_full().flex().flex_col().child(bar).child(content).into_any_element();
-            return root.child(self.navigation(content, cx));
-        }
-        // The menu of the library is taller than its space, and touches the edge.
-        root.child(bar).child(div().flex_1().min_h(px(0.0)).pb(px(4.0)).child(self.navigation(content, cx)))
+            .child(self.wheel.layer())
+            .child(shell)
+            .children(self.dialogs(colors, cx))
     }
 }
 
@@ -826,16 +813,14 @@ impl Colors {
 }
 
 /// A category in the menu, with those in it.
-fn category_item(catalog: Option<&Catalog>, branch: &Branch) -> NavigationViewMenuItem {
-    let name = if branch.spot.name.is_empty() { tr!("No group") } else { branch.spot.name.clone().into() };
-    let inside = branch.children.iter().filter(|b| b.spot.kind.is_none());
-    let inside: Vec<_> = inside.map(|b| category_item(catalog, b)).collect();
+fn category_place(catalog: Option<&Catalog>, branch: &Branch) -> Place {
     let is_shared = catalog.is_some_and(|c| c.is_of_team(&branch.spot.id));
-    NavigationViewItem::new(branch.spot.id.clone(), name)
-        .icon(if is_shared { glyphs::PEOPLE } else { glyphs::FOLDER })
-        .expanded(true)
-        .children(inside)
-        .into()
+    Place {
+        key: branch.spot.id.clone().into(),
+        label: if branch.spot.name.is_empty() { tr!("No group") } else { branch.spot.name.clone().into() },
+        icon: if is_shared { glyphs::PEOPLE } else { glyphs::FOLDER },
+        inside: branch.children.iter().filter(|b| b.spot.kind.is_none()).map(|b| category_place(catalog, b)).collect(),
+    }
 }
 
 /// How many there are of something.
@@ -844,16 +829,15 @@ pub fn total(count: usize) -> gpui::Div {
     div().opacity(0.7).font_weight(gpui::FontWeight::NORMAL).child(count.to_string())
 }
 
-pub fn page(title: impl IntoElement, actions: Option<gpui::Div>) -> gpui::Div {
-    div().w_full().flex().flex_col().gap(px(8.0)).p(px(24.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pb(px(8.0))
-            .child(div().text_size(px(28.0)).child(title))
-            .children(actions),
-    )
+/// What goes in a page, one below the other.
+pub fn column() -> gpui::Div {
+    div().w_full().flex().flex_col().gap(px(8.0))
+}
+
+/// A page that scrolls.
+pub fn document(id: &'static str, max_width: Option<f32>, header: Header, content: gpui::Div) -> Screen {
+    let body = Body::Document { id, content: content.into_any_element(), scroll: None, max_width };
+    Screen { id: id.into(), header: Some(header), body }
 }
 
 /// A button with only an icon, which its tooltip explains.

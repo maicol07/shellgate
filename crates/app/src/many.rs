@@ -3,12 +3,12 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use crate::ui::{
-    Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, ProgressRing, ScrollViewer, TextBox,
-    icons::glyphs, paint::hsla,
+    Body, Button, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, Handler, Header, ProgressRing,
+    Screen, ScrollViewer, TextBox, icons::glyphs, paint::hsla,
 };
 use gpui::{
-    AnyElement, AsyncApp, ClipboardItem, Context, Div, IntoElement, ParentElement, SharedString, Styled, WeakEntity,
-    Window, div, prelude::*, px,
+    AsyncApp, ClipboardItem, Context, Div, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div,
+    prelude::*, px,
 };
 use shellgate_core::{Action, AskError, Entrance, Item, Reply, ask_all, visible};
 
@@ -92,7 +92,7 @@ impl Hub {
         .detach();
     }
 
-    pub fn many_page(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+    pub fn many_page(&self, colors: Colors, cx: &mut Context<Self>) -> Screen {
         let many = &self.many;
         let busy = many.answers.iter().any(|a| a.reply.is_none());
         let chosen = self.chosen_items();
@@ -113,11 +113,13 @@ impl Hub {
             .disabled(busy || chosen.is_empty() || many.line.trim().is_empty())
             .content(tr!("Run (%{count})", count = chosen.len()))
             .on_click(cx.listener(|hub, _, _, cx| hub.ask_many(cx)));
-        let back =
-            icon_button("many-back", glyphs::BACK, tr!("Back to the list")).on_click(cx.listener(|hub, _, _, cx| {
+        let hub = cx.entity();
+        let back: Handler<()> = Rc::new(move |(), _, cx| {
+            hub.update(cx, |hub, cx| {
                 hub.page = Page::List;
                 cx.notify();
-            }));
+            })
+        });
         let names = chosen.iter().map(|item| {
             let chip = div().flex().items_center().gap(px(6.0)).px(px(8.0)).py(px(4.0)).rounded(px(4.0));
             let chip = chip.bg(colors.card).border_1().border_color(colors.stroke);
@@ -131,19 +133,23 @@ impl Hub {
                  On Linux and in containers it runs with sh, on this PC with PowerShell.")),
             false => div().flex().flex_wrap().gap(px(12.0)).children(answers),
         };
-        let title = div().flex().items_center().gap(px(8.0)).child(back);
-        div()
+        let content = div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .p(px(24.0))
-            .child(title.child(div().text_size(px(28.0)).child(tr!("Run a command"))))
+            .px(px(24.0))
+            .pb(px(24.0))
             .children(self.error_bar(cx))
             .child(div().flex().flex_wrap().gap(px(6.0)).children(names))
             .child(div().flex().gap(px(8.0)).child(div().flex_1().min_w(px(0.0)).child(line)).child(run))
-            .child(div().flex_1().min_h(px(0.0)).child(ScrollViewer::new("many-answers").size_full().child(answers)))
-            .into_any_element()
+            .child(div().flex_1().min_h(px(0.0)).child(ScrollViewer::new("many-answers").size_full().child(answers)));
+        let header = Header {
+            on_back: Some((tr!("Back to the list"), back)),
+            title: tr!("Run a command"),
+            ..Default::default()
+        };
+        Screen { id: "many".into(), header: Some(header), body: Body::Whole(content.into_any_element()) }
     }
 
     /// What can be done to the marked connections, over the bottom of the list.

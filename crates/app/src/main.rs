@@ -9,13 +9,9 @@ macro_rules! tr {
 
 mod agents;
 mod branches;
-#[cfg(target_os = "macos")]
-mod buttons_macos;
 mod category;
 mod cleanup;
 mod details;
-#[cfg(target_os = "macos")]
-mod dialogs_macos;
 #[cfg_attr(not(windows), path = "dock_macos.rs")]
 mod dock;
 #[cfg_attr(not(windows), path = "exchange_macos.rs")]
@@ -24,8 +20,6 @@ mod files;
 mod form;
 mod hub;
 mod icons;
-#[cfg(target_os = "macos")]
-mod icons_macos;
 mod identities;
 mod live;
 mod log;
@@ -33,8 +27,6 @@ mod many;
 mod menu;
 #[cfg(target_os = "macos")]
 mod menu_bar;
-#[cfg(target_os = "macos")]
-mod menus_macos;
 mod metrics;
 mod motion;
 mod ports;
@@ -42,21 +34,16 @@ mod project;
 mod scripts;
 mod services;
 mod settings;
-#[cfg(target_os = "macos")]
-mod sidebar_macos;
 mod staging;
 mod tabs;
 mod team;
 mod text;
 mod ui;
-#[cfg(target_os = "macos")]
-mod ui_macos;
 
 /// Opens a folder, or a page with the browser of the user.
 const BROWSER: &str = if cfg!(windows) { "explorer.exe" } else { "/usr/bin/open" };
 
-use crate::ui::WinUiRoot;
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use shellgate_core::Settings;
 
 /// What every window of the program needs.
@@ -86,8 +73,7 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Shellgate".into()),
                 appears_transparent: true,
-                // In the glass of the sidebar.
-                traffic_light_position: cfg!(target_os = "macos").then(|| point(px(20.0), px(20.0))),
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -99,8 +85,7 @@ fn main() {
             menu_bar::install(cx);
             cx.activate(true);
         }
-        let backdrop = settings::backdrop(settings.mica_alt);
-        WinUiRoot::open_window(options, backdrop, cx, |window, cx| cx.new(|cx| hub::Hub::new(window, cx))).detach();
+        ui::open_window(options, settings.mica_alt, cx, |window, cx| cx.new(|cx| hub::Hub::new(window, cx)));
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -119,6 +104,12 @@ mod tests {
         text.split("%{").skip(1).filter_map(|part| part.split_once('}')).map(|(name, _)| name).collect()
     }
 
+    /// The text of every file of a folder, and of those in it.
+    fn sources(folder: &Path) -> Vec<String> {
+        let paths = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+        paths.flat_map(|p| if p.is_dir() { sources(&p) } else { vec![std::fs::read_to_string(p).unwrap()] }).collect()
+    }
+
     #[test]
     fn english_needs_no_file() {
         assert_eq!(rust_i18n::t!("Open %{name}", locale = "en", name = "a.b"), "Open a.b");
@@ -131,8 +122,7 @@ mod tests {
     fn every_icon_has_a_drawing() {
         let builder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/symbols/build.py");
         let drawings = std::fs::read_to_string(builder).unwrap();
-        for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
-            let source = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        for source in sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
             for part in source.split("glyphs::").skip(1) {
                 let name = part.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
                 // The catalog has the names in another form, such as `GlobalNavButton`.
@@ -149,8 +139,7 @@ mod tests {
     #[test]
     fn every_text_is_translated() {
         let mut found = 0;
-        for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
-            let source = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        for source in sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
             // A text with a line break in the source has a backslash, then spaces.
             for part in source.split("tr!(\"").skip(1).filter(|p| !p.starts_with("\")")) {
                 let literal = part.split('"').next().unwrap();

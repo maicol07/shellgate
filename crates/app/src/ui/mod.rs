@@ -1,0 +1,10 @@
+//! The components of the interface, as `expect` and `actual` of Kotlin: here there is what they are, in `windows` and
+//! `macos` how each system shows them. The pages are written once, and never ask which system it is.
+
+mod shell;
+#[cfg_attr(all(target_os = "macos", not(feature = "winui")), path = "macos/mod.rs")]
+#[cfg_attr(not(all(target_os = "macos", not(feature = "winui"))), path = "windows/mod.rs")]
+mod system;
+
+pub use shell::{Body, Handler, Header, Picture, Place, Screen, Shell, Sidebar, Tab, TabIcon, Tabs};
+pub use system::*;

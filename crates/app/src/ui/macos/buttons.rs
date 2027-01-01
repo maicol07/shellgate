@@ -7,7 +7,7 @@ use gpui_component::{
 };
 use gpui_winui::{common::presenter::Content, icons::glyphs, theme::Thickness};
 
-use crate::{icons_macos::symbol, menus_macos::MenuFlyout};
+use super::{menus::MenuFlyout, symbols::symbol};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
