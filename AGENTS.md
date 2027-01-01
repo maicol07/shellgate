@@ -55,5 +55,6 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
     cargo build && target/debug/shellgate-app.exe
     ./dev.ps1                      # the app with hot reload: Windows, and a corrected dx, dx-fixed, in the PATH
     installer/build.ps1            # installer in target/installer, with Inno Setup
+    installer/build.sh             # disk image in target/installer, on macOS
 
 `shellgate-app` looks for `shellgate.exe` (`shellgate` on macOS) in its own folder: build the whole workspace. `SHELLGATE_VAULT` points to a different vault.
