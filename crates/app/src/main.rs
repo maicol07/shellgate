@@ -59,6 +59,8 @@ fn prepare(cx: &mut App) {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    shellgate_core::adopt_path();
     if std::env::args().nth(1).as_deref() == Some("--approve") {
         return agents::ask();
     }

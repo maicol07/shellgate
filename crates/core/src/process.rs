@@ -54,6 +54,25 @@ pub fn run_until(command: &mut Command, timeout: Duration, is_cancelled: impl Fn
     Ok(Output { status, stdout: finish(&stdout), stderr: String::from_utf8_lossy(&finish(&stderr)).into_owned() })
 }
 
+/// Takes the `PATH` of the user: Finder starts programs with the one of the system, which lacks Homebrew and the like.
+/// To call before anything else runs. In a terminal it is already right.
+#[cfg(target_os = "macos")]
+pub fn adopt_path() {
+    if std::env::var_os("TERM").is_some() {
+        return;
+    }
+    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
+    let mut command = Command::new(shell);
+    // shortcut: only what a login shell sets, not `.zshrc`, which can be slow or ask something; add `-i` if missed.
+    command.args(["-l", "-c", "/usr/bin/printenv PATH"]);
+    let Ok(output) = run(&mut command, Duration::from_secs(3)) else { return };
+    // The shell may greet before it.
+    if let Some(path) = String::from_utf8_lossy(&output.stdout).lines().last().filter(|_| output.success()) {
+        // SAFETY: nothing else is running yet.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 /// Starts the command without a console window or, outside Windows, in a group of its own for [`stop_tree`].
 pub fn hide(command: &mut Command) {
     #[cfg(windows)]

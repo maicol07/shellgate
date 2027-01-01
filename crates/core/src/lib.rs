@@ -66,6 +66,8 @@ pub use opener::{Opener, Terminal, terminals};
 pub use operate::{Action, LOG_LINES, Log};
 pub use password::{KEYRING, PasswordError, forget as forget_password, store as store_password};
 pub use paths::PathsError;
+#[cfg(target_os = "macos")]
+pub use process::adopt_path;
 pub use repo::{
     Difference, Location, Origin as ProjectOrigin, Project, RepoError, Repository, compare, distributions, has_origins,
     link_folder, origins,
