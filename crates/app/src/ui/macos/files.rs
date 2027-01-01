@@ -22,8 +22,8 @@ use objc2_app_kit::{
     NSTextField, NSUserInterfaceItemIdentification, NSView, NSWorkspace,
 };
 use objc2_foundation::{
-    NSArray, NSDictionary, NSIndexSet, NSMutableIndexSet, NSNotification, NSNumber, NSPoint, NSRect, NSSize, NSString,
-    NSURL,
+    NSArray, NSDictionary, NSIndexSet, NSMutableIndexSet, NSNotification, NSNumber, NSPoint, NSRect, NSSize,
+    NSSortDescriptor, NSString, NSURL,
 };
 use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder, UTTypeSymbolicLink};
 use shellgate_core::{FileEntry, FileKind};
@@ -33,7 +33,7 @@ use crate::{
     exchange,
     ui::{
         FileList,
-        files::{name, size, time},
+        files::{Column, Order, name, size, time},
     },
 };
 
@@ -46,8 +46,12 @@ const TIME: &str = "time";
 const SIZE: &str = "size";
 const OWNER: &str = "owner";
 /// The columns, with their first width and the least one.
-const COLUMNS: [(&str, f64, f64); 4] =
-    [(NAME, 220.0, 120.0), (TIME, 120.0, 60.0), (SIZE, 72.0, 50.0), (OWNER, 72.0, 40.0)];
+const COLUMNS: [(&str, Column, f64, f64); 4] = [
+    (NAME, Column::Name, 220.0, 120.0),
+    (TIME, Column::Time, 120.0, 60.0),
+    (SIZE, Column::Size, 72.0, 50.0),
+    (OWNER, Column::Owner, 72.0, 40.0),
+];
 
 type Writer = Retained<ProtocolObject<dyn NSPasteboardWriting>>;
 
@@ -94,6 +98,13 @@ define_class!(
         #[unsafe(method_id(tableView:pasteboardWriterForRow:))]
         fn writer(&self, table: &NSTableView, row: isize) -> Option<Writer> {
             self.write(table, row)
+        }
+
+        #[unsafe(method(tableView:sortDescriptorsDidChange:))]
+        fn sorted(&self, table: &NSTableView, _: &NSArray<NSSortDescriptor>) {
+            if let Some(order) = order(table).filter(|_| !self.ivars().is_ours.get()) {
+                self.tell(move |list, cx| (list.on_sort)(order, cx));
+            }
         }
 
         #[unsafe(method(tableView:draggingSession:endedAtPoint:operation:))]
@@ -371,14 +382,30 @@ define_class!(
     }
 );
 
+fn descriptor(order: Order) -> Retained<NSSortDescriptor> {
+    let id = COLUMNS.iter().find(|c| c.1 == order.column).map(|c| NSString::from_str(c.0));
+    NSSortDescriptor::sortDescriptorWithKey_ascending(id.as_deref(), !order.is_descending)
+}
+
+/// What the titles of the table show.
+fn order(table: &NSTableView) -> Option<Order> {
+    let first = table.sortDescriptors().firstObject()?;
+    let id = first.key()?.to_string();
+    let column = COLUMNS.iter().find(|c| c.0 == id)?.1;
+    Some(Order { column, is_descending: !first.ascending() })
+}
+
 fn table(main: MainThreadMarker) -> Retained<NSControl> {
     let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(500.0, 200.0));
     // SAFETY: `initWithFrame:` is the designated initializer of `NSTableView`.
     let table: Retained<Table> = unsafe { msg_send![Table::alloc(main), initWithFrame: frame] };
-    for (id, width, least) in COLUMNS {
+    for (id, kind, width, least) in COLUMNS {
         let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(main), &NSString::from_str(id));
         column.setWidth(width);
         column.setMinWidth(least);
+        // The first click gives the newest, and the largest, as in Finder.
+        let is_descending = matches!(kind, Column::Time | Column::Size);
+        column.setSortDescriptorPrototype(Some(&descriptor(Order { column: kind, is_descending })));
         if id == SIZE {
             column.headerCell().setAlignment(NSTextAlignment::Right);
         }
@@ -430,7 +457,7 @@ impl RenderOnce for FileList {
             }
         }
         let held = source.ivars();
-        let (takes_keys, wanted) = (self.takes_keys, self.selected.clone());
+        let (takes_keys, wanted, sorted) = (self.takes_keys, self.selected.clone(), self.order);
         native.label(&self.place);
         let before = held.list.replace(self);
         let (has_moved, has_changed) = {
@@ -440,6 +467,9 @@ impl RenderOnce for FileList {
         if has_changed {
             held.writers.take();
             source.change(|| table.reloadData());
+        }
+        if held.pending.get() == 0 && order(table) != Some(sorted) {
+            source.change(|| table.setSortDescriptors(&NSArray::from_retained_slice(&[descriptor(sorted)])));
         }
         if has_moved {
             table.scrollRowToVisible(0);

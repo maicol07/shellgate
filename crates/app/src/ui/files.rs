@@ -1,6 +1,6 @@
 //! The files of a directory.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{cmp::Ordering, path::PathBuf, rc::Rc};
 
 use gpui::{App, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
@@ -11,6 +11,46 @@ use crate::exchange::Offer;
 pub type Offers = Rc<dyn Fn(Vec<usize>, &mut App) -> Option<Offer>>;
 type Tell<T> = Rc<dyn Fn(T, &mut App)>;
 
+/// On Windows the list has no titles to choose another one.
+#[cfg_attr(any(windows, feature = "winui"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Column {
+    #[default]
+    Name,
+    Time,
+    Size,
+    Owner,
+}
+
+/// How the files are sorted. The directories always come first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Order {
+    pub column: Column,
+    pub is_descending: bool,
+}
+
+impl Order {
+    /// Those that are the same are by name.
+    pub fn sort(self, entries: &mut [FileEntry]) {
+        entries.sort_by_cached_key(|e| (e.name.to_lowercase(), e.name.clone()));
+        if self == (Self { column: Column::Name, is_descending: true }) {
+            entries.reverse();
+        }
+        // The others show no size.
+        let size = |e: &FileEntry| if e.kind == FileKind::File { e.size } else { 0 };
+        entries.sort_by(|a, b| {
+            let order = match self.column {
+                Column::Name => Ordering::Equal,
+                Column::Time => a.modified.cmp(&b.modified),
+                Column::Size => size(a).cmp(&size(b)),
+                Column::Owner => a.owner.cmp(&b.owner),
+            };
+            let order = if self.is_descending { order.reverse() } else { order };
+            (a.kind != FileKind::Dir).cmp(&(b.kind != FileKind::Dir)).then(order)
+        });
+    }
+}
+
 /// It can be dragged to other programs, and takes what they drop. The keys that it does not use go to the page.
 #[derive(Clone, gpui::IntoElement)]
 pub struct FileList {
@@ -19,6 +59,11 @@ pub struct FileList {
     pub place: SharedString,
     pub entries: Rc<Vec<FileEntry>>,
     pub selected: Vec<usize>,
+    /// How the page has sorted them.
+    #[cfg_attr(any(windows, feature = "winui"), allow(dead_code))]
+    pub order: Order,
+    #[cfg_attr(any(windows, feature = "winui"), allow(dead_code))]
+    pub on_sort: Tell<Order>,
     /// Whether it takes the keyboard now.
     pub takes_keys: bool,
     pub on_select: Tell<Vec<usize>>,
@@ -43,4 +88,37 @@ pub(super) fn size(entry: &FileEntry) -> String {
 pub(super) fn time(entry: &FileEntry, zone: &TimeZone) -> String {
     let time = entry.modified.and_then(|t| Timestamp::from_second(i64::try_from(t).ok()?).ok());
     time.map(|t| t.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directories_stay_first_in_every_order() {
+        let entry = |name: &str, kind, size, modified| FileEntry {
+            name: name.into(),
+            kind,
+            link: false,
+            size,
+            modified,
+            owner: String::new(),
+        };
+        let mut entries = vec![
+            entry("b", FileKind::File, 1, Some(3)),
+            entry("C", FileKind::File, 9, None),
+            entry("a", FileKind::File, 1, Some(5)),
+            entry("y", FileKind::Dir, 4096, Some(1)),
+            entry("z", FileKind::Dir, 64, Some(2)),
+        ];
+        let mut sorted = |column, is_descending| {
+            Order { column, is_descending }.sort(&mut entries);
+            entries.iter().map(|e| e.name.as_str()).collect::<String>()
+        };
+        assert_eq!(sorted(Column::Size, true), "yzCab");
+        assert_eq!(sorted(Column::Size, false), "yzabC");
+        assert_eq!(sorted(Column::Time, true), "zyabC");
+        assert_eq!(sorted(Column::Name, true), "zyCba");
+        assert_eq!(sorted(Column::Owner, true), "yzabC");
+    }
 }

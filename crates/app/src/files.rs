@@ -10,7 +10,7 @@ use std::{
 
 use crate::ui::{
     Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FileList, FontIcon, InfoBar,
-    InfoBarSeverity, ProgressBar, ProgressRing, ScrollViewer, SuggestBox, TextBox, icons::glyphs,
+    InfoBarSeverity, Order, ProgressBar, ProgressRing, ScrollViewer, SuggestBox, TextBox, icons::glyphs,
 };
 use gpui::{
     AnyElement, AsyncApp, ClipboardEntry, Context, IntoElement, ParentElement, SharedString, Styled, Task, WeakEntity,
@@ -72,6 +72,7 @@ struct Pane {
     typed: SharedString,
     places: Vec<String>,
     entries: Rc<Vec<FileEntry>>,
+    order: Order,
     truncated: bool,
     selected: Vec<usize>,
     loading: bool,
@@ -92,6 +93,7 @@ impl Default for Pane {
             typed: "".into(),
             places: Vec::new(),
             entries: Rc::default(),
+            order: Order::default(),
             truncated: false,
             selected: Vec::new(),
             loading: false,
@@ -156,6 +158,15 @@ enum Ask {
 }
 
 impl Pane {
+    /// Shows these files in the order that the user chose, with those of `kept` selected.
+    fn arrange(&mut self, mut entries: Vec<FileEntry>, kept: &[FileEntry]) {
+        self.order.sort(&mut entries);
+        // By name: the positions are of other files now.
+        let is_kept = |e: &FileEntry| kept.iter().any(|k| k.name == e.name);
+        self.selected = entries.iter().enumerate().filter(|(_, e)| is_kept(e)).map(|(i, _)| i).collect();
+        self.entries = Rc::new(entries);
+    }
+
     fn chosen(&self) -> Vec<FileEntry> {
         self.selected.iter().filter_map(|i| self.entries.get(*i)).cloned().collect()
     }
@@ -202,8 +213,8 @@ impl Hub {
 
     /// `None` is this PC.
     fn enter_system(&mut self, side: usize, item: Option<&Item>, cx: &mut Context<Self>) {
-        let serial = self.browser.panes[side].serial;
-        self.browser.panes[side] = Pane { serial, ..Pane::default() };
+        let Pane { serial, order, .. } = self.browser.panes[side];
+        self.browser.panes[side] = Pane { serial, order, ..Pane::default() };
         if let Some(item) = item {
             let pane = &mut self.browser.panes[side];
             (pane.id, pane.name) = (Some(item.id.clone()), item.name.clone().into());
@@ -259,12 +270,9 @@ impl Hub {
                         if let Some((files, places)) = opened {
                             (pane.files, pane.places) = (Some(files), places);
                         }
-                        // By name: the positions may be of other files now.
                         let kept = if pane.path == path { pane.chosen() } else { Vec::new() };
-                        let is_kept = |e: &FileEntry| kept.iter().any(|k| k.name == e.name);
-                        let entries = listing.entries.iter().enumerate();
-                        pane.selected = entries.filter(|(_, e)| is_kept(e)).map(|(i, _)| i).collect();
-                        (pane.entries, pane.truncated) = (Rc::new(listing.entries), listing.truncated);
+                        pane.arrange(listing.entries, &kept);
+                        pane.truncated = listing.truncated;
                         let has_moved = pane.path != path && !pane.path.is_empty();
                         (pane.typed, pane.path) = (path.clone().into(), path);
                         if has_moved && is_shown {
@@ -864,11 +872,22 @@ impl Hub {
     fn entry_list(&self, side: usize, takes_keys: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let pane = &self.browser.panes[side];
         let (select, open, drag, end, drop) = (cx.entity(), cx.entity(), cx.entity(), cx.entity(), cx.entity());
+        let sort = cx.entity();
         let list = FileList {
             id: ["files-0", "files-1"][side],
             place: pane.path.clone().into(),
             entries: pane.entries.clone(),
             selected: pane.selected.clone(),
+            order: pane.order,
+            on_sort: Rc::new(move |order, cx| {
+                sort.update(cx, |hub, cx| {
+                    let pane = &mut hub.browser.panes[side];
+                    pane.order = order;
+                    let (entries, kept) = (pane.entries.to_vec(), pane.chosen());
+                    pane.arrange(entries, &kept);
+                    cx.notify();
+                })
+            }),
             takes_keys,
             on_select: Rc::new(move |rows, cx| {
                 select.update(cx, |hub, cx| {

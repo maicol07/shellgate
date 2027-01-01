@@ -101,6 +101,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSIndexSet",
     "NSNotification",
     "NSOperation",
+    "NSSortDescriptor",
     "NSString",
     "NSURL",
     "NSValue",
