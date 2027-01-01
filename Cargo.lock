@@ -7138,7 +7138,7 @@ name = "shellgate-app"
 version = "0.2.0"
 dependencies = [
  "async-channel",
- "base64 0.22.1",
+ "base64 0.23.1",
  "block2 0.6.2",
  "gpui-component",
  "gpui-kit-assets",
