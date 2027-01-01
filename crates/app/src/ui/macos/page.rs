@@ -25,6 +25,11 @@ const MARGIN: f32 = 12.0;
 /// More kinds than these go in a list, or they would not fit.
 const FEW: usize = 5;
 
+/// Whether the settings have a window of their own, and not a page.
+pub const SETTINGS_WINDOW: bool = true;
+/// Whether the windows can have the stronger tint of Mica.
+pub const HAS_MICA: bool = false;
+
 pub const LIST: ListStyle = ListStyle {
     row: 40.0,
     header: 28.0,

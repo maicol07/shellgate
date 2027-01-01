@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use crate::ui::{
-    self, Button, ComboBox, Header, Screen, SettingsCard, SettingsExpander, SettingsGroup, SettingsIcon, TextBox,
-    ToggleSwitch,
+    self, Button, ComboBox, HAS_MICA, Header, SETTINGS_WINDOW, Screen, ScrollViewer, SettingsCard, SettingsExpander,
+    SettingsGroup, SettingsIcon, TextBox, ToggleSwitch,
     icons::{Glyph, glyphs},
 };
 use gpui::{
-    AnyElement, App, AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, WeakEntity, Window, div,
-    prelude::*, px,
+    AnyElement, App, AsyncApp, Bounds, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use shellgate_core::{
     Language, Logos, Settings, Terminal, Workspace, bridge_agent, clone, editors, remote_url, running_agents,
@@ -17,7 +17,7 @@ use shellgate_core::{
 };
 
 use crate::{
-    hub::{Colors, Hub, column, document},
+    hub::{Colors, Hub, Page, column, document},
     text,
 };
 
@@ -46,6 +46,41 @@ impl Hub {
     }
 
     pub fn settings_page(&self, colors: Colors, cx: &mut Context<Self>) -> Screen {
+        let header = Header { title: tr!("Settings"), ..Default::default() };
+        document("settings", Some(1000.0), header, self.all_settings(colors, cx))
+    }
+
+    /// Shows the settings, where the programs of this system have them.
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if !SETTINGS_WINDOW {
+            self.page = Page::Settings;
+            self.select(None, cx);
+            return cx.notify();
+        }
+        let hub = cx.entity();
+        // The window draws this, which is borrowed now.
+        cx.defer(move |cx| {
+            let open = hub.read(cx).settings_window;
+            if open.is_some_and(|open| open.update(cx, |_, window, _| window.activate_window()).is_ok()) {
+                return;
+            }
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(680.0), px(640.0)), cx))),
+                window_min_size: Some(size(px(560.0), px(320.0))),
+                titlebar: Some(TitlebarOptions { title: Some(tr!("Settings")), ..Default::default() }),
+                ..Default::default()
+            };
+            crate::ui::open_window(options, hub.read(cx).settings.mica_alt, cx, move |window, cx| {
+                hub.update(cx, |hub, _| hub.settings_window = Some(window.window_handle()));
+                cx.new(|cx| {
+                    cx.observe(&hub, |_, _, cx| cx.notify()).detach();
+                    SettingsWindow { hub }
+                })
+            });
+        });
+    }
+
+    fn all_settings(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
         let sections = [
             (tr!("Workspaces and vaults"), self.workspace_settings(cx)),
             (tr!("Teams"), self.team_settings(cx)),
@@ -56,8 +91,7 @@ impl Hub {
             (tr!("Appearance"), self.appearance_settings(cx)),
         ];
         let sections = sections.into_iter().map(|(title, cards)| SettingsGroup { title: Some(title), cards });
-        let body = column().children(self.error_bar(cx)).children(sections);
-        document("settings", Some(1000.0), Header { title: tr!("Settings"), ..Default::default() }, body)
+        column().children(self.error_bar(cx)).children(sections)
     }
 
     fn workspace_settings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -250,9 +284,9 @@ impl Hub {
         let others = [
             card(glyphs::PICTURE, tr!("Logos of the sites"), about, logos),
             card(glyphs::TIME_LANGUAGE, tr!("Language"), detail, languages),
-            card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica),
         ];
-        std::iter::once(program).chain(custom).chain(terminal).chain(shared).chain(others).collect()
+        let mica = HAS_MICA.then(|| card(glyphs::COLOR, "Mica Alt", tr!("Stronger window tint"), mica));
+        std::iter::once(program).chain(custom).chain(terminal).chain(shared).chain(others).chain(mica).collect()
     }
 
     fn project_settings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -432,6 +466,22 @@ impl Hub {
         })
         .detach();
         cx.notify();
+    }
+}
+
+/// The settings in a window of their own.
+struct SettingsWindow {
+    hub: Entity<Hub>,
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The language may have changed.
+        window.set_window_title(&tr!("Settings"));
+        let colors = Colors::of(cx);
+        let settings = self.hub.update(cx, |hub, cx| hub.all_settings(colors, cx));
+        let page = div().size_full().text_size(crate::ui::TEXT).text_color(colors.primary);
+        page.child(ScrollViewer::new("settings").child(div().w_full().p(px(20.0)).child(settings)))
     }
 }
 

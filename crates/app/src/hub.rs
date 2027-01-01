@@ -7,15 +7,15 @@ use std::{
 };
 
 use crate::ui::{
-    Body, Button, Expander, FontIcon, Header, InfoBar, InfoBarSeverity, Picture, Place, ProgressRing, Scope, Scopes,
-    Screen, SearchBox, Shell, Sidebar, ToolTipExt, active_theme, fact,
+    Body, Button, Expander, FontIcon, Header, InfoBar, InfoBarSeverity, Picture, Place, ProgressRing, SETTINGS_WINDOW,
+    Scope, Scopes, Screen, SearchBox, Shell, Sidebar, ToolTipExt, active_theme, fact,
     icons::{Glyph, glyphs},
     paint::hsla,
     theme::{Color, ThemeVariant, keys},
 };
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Render, SharedString,
-    Styled, Task, WeakEntity, Window, div, prelude::*, px, relative,
+    AnyElement, AnyWindowHandle, App, AsyncApp, ClickEvent, Context, Hsla, Image, IntoElement, ParentElement, Render,
+    SharedString, Styled, Task, WeakEntity, Window, div, prelude::*, px, relative,
 };
 use shellgate_core::{
     Branch, Catalog, Conflict, Entrance, Ide, Item, Kind, Outcome, Script, Settings, Side, Workspace, add_empty,
@@ -74,6 +74,8 @@ pub struct Question {
 
 pub struct Hub {
     pub settings: Settings,
+    /// Where the settings have a window of their own.
+    pub settings_window: Option<AnyWindowHandle>,
     pub catalog: Option<Arc<Catalog>>,
     /// Addresses of the repositories of the active workspace.
     pub remotes: Vec<String>,
@@ -148,6 +150,7 @@ impl Hub {
         };
         let mut hub = Self {
             settings,
+            settings_window: None,
             catalog: None,
             remotes: Vec::new(),
             items: Rc::default(),
@@ -398,11 +401,13 @@ impl Hub {
         let (select, button, pane) = (cx.entity(), cx.entity(), cx.entity());
         Sidebar {
             places: std::iter::once(all).chain(categories.iter().map(|b| category_place(catalog, b))).collect(),
-            pages: vec![
+            pages: [
                 place(IDENTITIES, tr!("Identities"), glyphs::CONTACT),
                 place(CLEANUP, tr!("Clean up vault"), glyphs::BROOM),
-                place(SETTINGS, tr!("Settings"), glyphs::SETTINGS),
-            ],
+            ]
+            .into_iter()
+            .chain((!SETTINGS_WINDOW).then(|| place(SETTINGS, tr!("Settings"), glyphs::SETTINGS)))
+            .collect(),
             selected: match self.page {
                 Page::Settings => SETTINGS.into(),
                 Page::Identities => IDENTITIES.into(),
@@ -524,13 +529,7 @@ impl Hub {
         let is_chosen = self.catalog.as_ref().is_some_and(|c| c.workspace().only.is_none());
         if !has_vaults && is_chosen {
             let hub = cx.entity();
-            let connect = move |_: &mut Window, cx: &mut App| {
-                hub.update(cx, |hub, cx| {
-                    hub.page = Page::Settings;
-                    hub.select(None, cx);
-                    cx.notify();
-                })
-            };
+            let connect = move |_: &mut Window, cx: &mut App| hub.update(cx, |hub, cx| hub.open_settings(cx));
             page = page.child(
                 InfoBar::new("read-only")
                     .severity(InfoBarSeverity::Informational)

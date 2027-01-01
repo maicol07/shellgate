@@ -20,7 +20,7 @@ pub use menus::{
     FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
     ToggleMenuFlyoutItem,
 };
-pub use page::{LIST, SMALL, TEXT, TITLE, answers, fact, hairline, setting_row};
+pub use page::{HAS_MICA, LIST, SETTINGS_WINDOW, SMALL, TEXT, TITLE, answers, fact, hairline, setting_row};
 pub use symbols::FontIcon;
 
 use gpui::{App, Application, Entity, Global, Render, Window, WindowOptions};
@@ -99,16 +99,19 @@ pub fn open_window<V: Render>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) {
-    if let Some(bar) = &mut options.titlebar {
+    if let Some(bar) = options.titlebar.as_mut().filter(|bar| bar.appears_transparent) {
         bar.traffic_light_position = Some(shell::LIGHTS);
     }
     let window = gpui_winui::WinUiRoot::open_window(options, SystemBackdrop::Mica, cx, |window, cx| {
-        let watcher = native_theme_gpui::on_theme_change(window, cx, |_, _, cx| {
-            invalidate_caches();
-            follow_system(cx);
-        });
-        if let Ok(watcher) = watcher {
-            cx.set_global(Watcher(watcher));
+        // That of the first window lasts as long as the program.
+        if !cx.has_global::<Watcher>() {
+            let watcher = native_theme_gpui::on_theme_change(window, cx, |_, _, cx| {
+                invalidate_caches();
+                follow_system(cx);
+            });
+            if let Ok(watcher) = watcher {
+                cx.set_global(Watcher(watcher));
+            }
         }
         build(window, cx)
     });

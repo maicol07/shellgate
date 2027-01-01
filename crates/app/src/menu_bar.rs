@@ -2,7 +2,7 @@
 
 use gpui::{App, KeyBinding, Menu, MenuItem, actions};
 
-actions!(shellgate, [Quit, Hide, HideOthers, CloseWindow, Minimize]);
+actions!(shellgate, [OpenSettings, Quit, Hide, HideOthers, CloseWindow, Minimize]);
 
 pub fn install(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -24,6 +24,7 @@ pub fn install(cx: &mut App) {
         });
     });
     cx.bind_keys([
+        KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
@@ -37,6 +38,8 @@ pub fn install(cx: &mut App) {
 pub fn translate(cx: &App) {
     cx.set_menus([
         Menu::new("Shellgate").items([
+            MenuItem::action(tr!("Settings…"), OpenSettings),
+            MenuItem::separator(),
             MenuItem::action(tr!("Hide Shellgate"), Hide),
             MenuItem::action(tr!("Hide the others"), HideOthers),
             MenuItem::separator(),

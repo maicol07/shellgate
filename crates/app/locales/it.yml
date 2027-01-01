@@ -413,6 +413,7 @@ _version: 1
 "Send": "Invia"
 "Separated by commas. “prod” marks a production system.": "Separati da virgole. «prod» segna un sistema di produzione."
 "Settings": "Impostazioni"
+"Settings…": "Impostazioni…"
 "Shell environments": "Ambienti shell"
 "Shellgate changes its own clone of the repository. XPipe receives the changes through git.": "Shellgate modifica un proprio clone del repository. XPipe riceve le modifiche tramite git."
 "Show only lines that contain": "Mostra solo le righe che contengono"

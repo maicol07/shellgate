@@ -85,13 +85,25 @@ fn main() {
             menu_bar::install(cx);
             cx.activate(true);
         }
-        ui::open_window(options, settings.mica_alt, cx, |window, cx| cx.new(|cx| hub::Hub::new(window, cx)));
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
+        ui::open_window(options, settings.mica_alt, cx, |window, cx| {
+            let main = window.window_handle().window_id();
+            // The settings may be in another one.
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let hub = cx.new(|cx| hub::Hub::new(window, cx));
+            #[cfg(target_os = "macos")]
+            {
+                let hub = hub.downgrade();
+                cx.on_action(move |_: &menu_bar::OpenSettings, cx| {
+                    let _ = hub.update(cx, |hub, cx| hub.open_settings(cx));
+                });
             }
-        })
-        .detach();
+            hub
+        });
     });
 }
 

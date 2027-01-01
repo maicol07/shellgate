@@ -20,6 +20,11 @@ pub const SMALL: Pixels = px(12.0);
 /// The title of a pane, or of a question.
 pub const TITLE: Pixels = px(20.0);
 
+/// Whether the settings have a window of their own, and not a page.
+pub const SETTINGS_WINDOW: bool = false;
+/// Whether the windows can have the stronger tint of Mica.
+pub const HAS_MICA: bool = true;
+
 pub const LIST: ListStyle = ListStyle {
     row: 48.0,
     // That of an `Expander`, with the padding and the border of its content.
