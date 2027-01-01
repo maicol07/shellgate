@@ -16,7 +16,7 @@ use native_theme_gpui::native_theme::icons::{IconData, SfSymbolsLoader};
 const DRAWN: u32 = 64;
 
 /// The SF Symbol in place of a glyph.
-fn symbol_name(glyph: Glyph) -> Option<&'static str> {
+pub fn symbol_name(glyph: Glyph) -> Option<&'static str> {
     Some(match glyph {
         glyphs::ADD => "plus",
         glyphs::ALL_APPS => "square.grid.2x2",

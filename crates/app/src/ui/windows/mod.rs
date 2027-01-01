@@ -36,6 +36,16 @@ pub fn open_window<V: Render>(
     WinUiRoot::open_window(options, backdrop(mica_alt), cx, build).detach();
 }
 
+/// The settings are a page here.
+pub fn window_panes(
+    _: &[(SharedString, icons::Glyph)],
+    _: usize,
+    _: impl Fn(usize, &mut App) + 'static,
+    _: &mut Window,
+    _: &mut App,
+) {
+}
+
 pub fn set_mica_alt(mica_alt: bool, window: &mut Window, cx: &mut App) {
     WinUiRoot::set_backdrop(backdrop(mica_alt), window, cx);
 }

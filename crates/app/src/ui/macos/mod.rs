@@ -1,5 +1,5 @@
-//! On macOS the components are those of `gpui-component`, with the theme of the system. Those without a file here are
-//! still of WinUI.
+//! On macOS the components are those of `gpui-component`, or of AppKit, with the theme of the system. Of WinUI there
+//! are only the names of the icons, the colours, the answers of the dialogs and the root of the windows.
 
 mod appkit;
 mod buttons;
@@ -12,6 +12,7 @@ mod page;
 mod shell;
 mod status;
 mod symbols;
+mod toolbar;
 
 pub use appkit::surface;
 pub use dialogs::ContentDialog;
@@ -26,6 +27,7 @@ pub use page::{
     title_bar, titlebar,
 };
 pub use symbols::FontIcon;
+pub use toolbar::window_panes;
 
 use gpui::{App, Application, Entity, Global, Render, Window, WindowOptions};
 

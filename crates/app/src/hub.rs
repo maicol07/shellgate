@@ -39,7 +39,7 @@ use crate::{
     motion::{Pane, Wheel, appear, clip},
     ports::Ports,
     project::ProjectView,
-    settings::NewVault,
+    settings::{NewVault, VAULTS},
     tabs::{Part, Tab},
     team::Teams,
     text,
@@ -76,6 +76,8 @@ pub struct Hub {
     pub settings: Settings,
     /// Where the settings have a window of their own.
     pub settings_window: Option<AnyWindowHandle>,
+    /// The one shown there, among `settings::panes`.
+    pub settings_pane: usize,
     pub catalog: Option<Arc<Catalog>>,
     /// Addresses of the repositories of the active workspace.
     pub remotes: Vec<String>,
@@ -151,6 +153,7 @@ impl Hub {
         let mut hub = Self {
             settings,
             settings_window: None,
+            settings_pane: 0,
             catalog: None,
             remotes: Vec::new(),
             items: Rc::default(),
@@ -529,7 +532,12 @@ impl Hub {
         let is_chosen = self.catalog.as_ref().is_some_and(|c| c.workspace().only.is_none());
         if !has_vaults && is_chosen {
             let hub = cx.entity();
-            let connect = move |_: &mut Window, cx: &mut App| hub.update(cx, |hub, cx| hub.open_settings(cx));
+            let connect = move |_: &mut Window, cx: &mut App| {
+                hub.update(cx, |hub, cx| {
+                    hub.settings_pane = VAULTS;
+                    hub.open_settings(cx);
+                });
+            };
             page = page.child(
                 InfoBar::new("read-only")
                     .severity(InfoBarSeverity::Informational)

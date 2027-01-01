@@ -47,7 +47,7 @@ impl Hub {
 
     pub fn settings_page(&self, colors: Colors, cx: &mut Context<Self>) -> Screen {
         let header = Header { title: tr!("Settings"), ..Default::default() };
-        document("settings", Some(1000.0), header, self.all_settings(colors, cx))
+        document("settings", Some(1000.0), header, self.settings_of([VAULTS, SSH, FILES, AGENTS, GENERAL], colors, cx))
     }
 
     /// Shows the settings, where the programs of this system have them.
@@ -65,8 +65,9 @@ impl Hub {
                 return;
             }
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(680.0), px(640.0)), cx))),
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(680.0), px(520.0)), cx))),
                 window_min_size: Some(size(px(560.0), px(320.0))),
+                is_minimizable: false,
                 titlebar: Some(ui::titlebar(tr!("Settings"))),
                 ..Default::default()
             };
@@ -80,16 +81,22 @@ impl Hub {
         });
     }
 
-    fn all_settings(&self, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
-        let sections = [
-            (tr!("Workspaces and vaults"), self.workspace_settings(cx)),
-            (tr!("Teams"), self.team_settings(cx)),
-            (tr!("SSH agent"), self.ssh_settings(colors, cx)),
-            (tr!("Files and projects"), self.project_settings(cx)),
-            (tr!("AI agents"), self.agents_settings(colors, cx)),
-            (tr!("In the background"), self.background_settings(cx)),
-            (tr!("Appearance"), self.appearance_settings(cx)),
-        ];
+    /// Those of some of the `panes`.
+    fn settings_of(&self, panes: impl IntoIterator<Item = usize>, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
+        let sections = panes.into_iter().flat_map(|pane| match pane {
+            VAULTS => vec![
+                (tr!("Workspaces and vaults"), self.workspace_settings(cx)),
+                (tr!("Teams"), self.team_settings(cx)),
+            ],
+            SSH => vec![(tr!("SSH agent"), self.ssh_settings(colors, cx))],
+            FILES => vec![(tr!("Files and projects"), self.project_settings(cx))],
+            AGENTS => vec![(tr!("AI agents"), self.agents_settings(colors, cx))],
+            _ => vec![
+                (tr!("In the background"), self.background_settings(cx)),
+                (tr!("Appearance"), self.appearance_settings(cx)),
+            ],
+        });
+        let sections: Vec<_> = sections.collect();
         let sections = sections.into_iter().map(|(title, cards)| SettingsGroup { title: Some(title), cards });
         column().children(self.error_bar(cx)).children(sections)
     }
@@ -469,6 +476,23 @@ impl Hub {
     }
 }
 
+/// Where the settings have a window of their own, in this order.
+const GENERAL: usize = 0;
+pub const VAULTS: usize = 1;
+const SSH: usize = 2;
+const FILES: usize = 3;
+const AGENTS: usize = 4;
+
+fn panes() -> [(SharedString, Glyph); 5] {
+    [
+        (tr!("General"), glyphs::SETTINGS),
+        (tr!("Vaults"), glyphs::LIBRARY),
+        ("SSH".into(), glyphs::PERMISSIONS),
+        (tr!("Files"), glyphs::FOLDER),
+        (tr!("AI agents"), glyphs::ROBOT),
+    ]
+}
+
 /// The settings in a window of their own.
 struct SettingsWindow {
     hub: Entity<Hub>,
@@ -476,12 +500,18 @@ struct SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The language may have changed.
-        window.set_window_title(&tr!("Settings"));
+        let (hub, pane) = (self.hub.clone(), self.hub.read(cx).settings_pane);
+        let choose = move |pane, cx: &mut App| {
+            hub.update(cx, |hub, cx| {
+                hub.settings_pane = pane;
+                cx.notify();
+            });
+        };
+        ui::window_panes(&panes(), pane, choose, window, cx);
         let colors = Colors::of(cx);
-        let settings = self.hub.update(cx, |hub, cx| hub.all_settings(colors, cx));
+        let settings = self.hub.update(cx, |hub, cx| hub.settings_of([pane], colors, cx));
         let page = div().size_full().text_size(crate::ui::TEXT).text_color(colors.primary);
-        page.child(ScrollViewer::new("settings").child(div().w_full().p(px(20.0)).child(settings)))
+        page.child(ScrollViewer::new(("settings", pane)).child(div().w_full().p(px(20.0)).child(settings)))
     }
 }
 
