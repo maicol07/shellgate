@@ -263,7 +263,7 @@ Code complete.
 Check: two accounts and two PCs. In the team repository, history included, there is no secret nor personal test data. A script changed by the other member does not start without approval.
 
 ### 8. macOS
-8a is written, but not closed: see its state. 8b and 8c are not started. It is written and tried on a Mac: Keychain, terminals and windows cannot be checked from Windows. What follows for 8b and 8c comes from reading the code on 31/12/2026.
+All three parts are written, and none is closed: see their states. Work and checks are on a Mac: Keychain, terminals and windows cannot be checked from Windows.
 
 **8a. Core, CLI and TUI**
 - Compilation: `opener.rs` uses Windows calls without `cfg`; look for others with `cargo check -p shellgate-core -p shellgate`.
@@ -281,7 +281,7 @@ State on 31/12/2026:
 
 | Check | Result |
 |---|---|
-| `cargo test` | Passes for core and CLI. The whole workspace needs 8b |
+| `cargo test` | Passes |
 | `shellgate ls` | Reads a test vault |
 | Gateway | A command, a shell and a file copy through two local `sshd` |
 | Tunnels | After `kill -9` no `ssh` is left, gateway included |
@@ -306,6 +306,22 @@ Found on the way, and not in the list above:
 
 Check: the app starts, opens a connection, copies a file both ways and shows the approval window for an agent.
 
+State on 31/12/2026, with a made-up vault and two local `sshd`:
+
+| Check | Result |
+|---|---|
+| App | Starts, opens a connection and shows its overview, files and ports |
+| Files | Copied both ways, with Cmd+C and Cmd+V and by dragging from a pane to the other |
+| Approval window | An agent runs a command only after "Run"; "Refuse" and Esc stop it. Tried through MCP, with `shellgate` started from a link |
+| Terminal | The button opens Terminal.app with the connection |
+| SSH agent | The one of 1Password is found, chosen in the settings and used to connect |
+| Shortcuts | Cmd+A in a field and Cmd+W. The others were not tried |
+| Windows | Not built since: `gpui` cannot be built for Windows from the Mac. For the CI |
+
+- Icons: a font of our own, from Fluent UI System Icons, instead of vector icons one by one. It takes the place of the Windows one, so neither the app nor `gpui-winui` changes, and it serves Linux too.
+- The dock stays on Windows: the button opens the terminal in a window of its own.
+- `gpui-winui` asks for "Segoe UI Variable", which on macOS becomes Helvetica, and its lists use Ctrl, not Cmd, to select more rows. The branch `feat/macos-font-and-cmd` of the fork corrects both.
+
 **8c. Finder and distribution**
 - Drag and drop and copy/paste with Finder, with remote files copied only on drop.
 - `.app` bundle with both executables, `.icns` icon and DMG. There is no Apple Developer account, so the app is only signed ad hoc and not notarized: Gatekeeper blocks it until the user allows it in System Settings, Privacy & Security, and the README must say so.
@@ -313,6 +329,19 @@ Check: the app starts, opens a connection, copies a file both ways and shows the
 - macOS in the CI, already useful from 8a.
 
 Check: the DMG installs on a Mac that has never had the project, and Windows builds and passes the tests as before.
+
+State on 31/12/2026:
+
+| Check | Result |
+|---|---|
+| Copy to other programs | The files of a remote system are copied, then put on the clipboard as files. Another program pastes them. Finder itself was not tried |
+| Paste from other programs | A folder put on the clipboard by AppleScript reaches the remote system |
+| Drag to Finder | The promised files and folders arrive when asked for inside the app. macOS allows the rest only in a real drag, still to be done by hand |
+| DMG | `installer/build.sh` makes it, for Apple silicon only. The app inside starts from macOS on the Mac that built it. `spctl` refuses it, as expected. Not tried on another Mac, nor the way to allow it in System Settings |
+| Keychain after an update | With another ad hoc signature macOS asks once for each password, then remembers. Only a Developer ID would avoid it |
+| CI | macOS is in the checks and in the release. It has never run |
+
+Finder starts programs without the `PATH` of the user, so the app takes it from a login shell when it starts.
 
 Decided on 31/12/2026:
 - Apple silicon first. Intel too, as long as it is only one more target (`x86_64-apple-darwin`) of the same code; it is dropped if it needs code or dependencies of its own. `gpui-winui` does not test it, and GitHub retires its last Intel runner in autumn 2027.

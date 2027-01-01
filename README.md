@@ -13,6 +13,7 @@
   <a href="https://github.com/maicol07/shellgate/actions/workflows/ci.yml"><img src="https://github.com/maicol07/shellgate/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://github.com/maicol07/shellgate/releases"><img src="https://img.shields.io/github/v/release/maicol07/shellgate?color=0e8a57" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Windows-11-0e8a57" alt="Windows 11">
+  <img src="https://img.shields.io/badge/macOS-15-0e8a57" alt="macOS 15">
 </p>
 
 <p align="center">
@@ -27,7 +28,7 @@
 
 ![The list of connections in Shellgate, grouped by category](assets/screenshot.png)
 
-Shellgate is a Windows 11 app, a command line and a terminal interface that share the same connections. It reads and writes [XPipe](https://xpipe.io) vaults (version 24 or later), so you can use both programs on the same git repository.
+Shellgate is an app for Windows 11 and macOS, a command line and a terminal interface that share the same connections. It reads and writes [XPipe](https://xpipe.io) vaults (version 24 or later), so you can use both programs on the same git repository.
 
 It runs the `ssh`, `docker`, `kubectl` and `aws` you already have. Your SSH configuration, agents, contexts and SSO sessions keep working as they are.
 
@@ -38,10 +39,10 @@ It runs the `ssh`, `docker`, `kubectl` and `aws` you already have. Your SSH conf
 
 | | |
 |---|---|
-| **Shells** | SSH with any number of bastions, WSL, Docker, Compose, Swarm, Kubernetes, EC2 over SSH or Systems Manager. They open in Windows Terminal, docked in the window if you like, or in [another terminal](#terminals). |
-| **Files** | Two panes between any two systems, S3 included. Drag and drop with File Explorer, edit in your local editor, use `sudo`. |
+| **Shells** | SSH with any number of bastions, WSL, Docker, Compose, Swarm, Kubernetes, EC2 over SSH or Systems Manager. They open in Windows Terminal, docked in the window if you like, in Terminal on macOS, or in [another terminal](#terminals). |
+| **Files** | Two panes between any two systems, S3 included. Drag and drop with File Explorer or Finder, edit in your local editor, use `sudo`. |
 | **Operations** | Live logs, start, stop, restart, scale. CPU, memory and disk of hosts, containers and pods. |
-| **Projects** | Link a connection to its git repository, clone it on Windows or in WSL, open it in VS Code or a JetBrains IDE. |
+| **Projects** | Link a connection to its git repository, clone it on your computer or in WSL, open it in VS Code or a JetBrains IDE. |
 | **Ports** | Tunnels to hosts, containers and pods. They listen only on `127.0.0.1` and close with the program. |
 | **Teams** | Share connections through a separate git repository that never holds a password. |
 
@@ -57,11 +58,18 @@ Download `shellgate-<version>-setup.exe` from the [releases](https://github.com/
 
 The installer is not signed, so SmartScreen shows a warning the first time.
 
-You need Windows 11, which includes Windows Terminal. The other programs matter only for what you use:
+On a Mac with Apple silicon and macOS 15 or later, download `shellgate-<version>-arm64.dmg`, open it and drag Shellgate to Applications. Apple has not checked the app, so macOS blocks it the first time: open it, close the warning, then choose **Open Anyway** in System Settings → Privacy & Security. This may be needed again after an update, and macOS also asks again before the new version reads your passwords in the Keychain: choose **Always Allow**. For the `shellgate` command in any terminal:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/Shellgate.app/Contents/MacOS/shellgate /usr/local/bin/shellgate
+```
+
+Windows 11 includes Windows Terminal, and macOS has Terminal. The other programs matter only for what you use:
 
 | To reach | You need |
 |---|---|
-| SSH servers | `ssh`, included in Windows |
+| SSH servers | `ssh`, included in Windows and macOS |
 | Containers on this PC | `docker` |
 | Pods | `kubectl` |
 | EC2 and S3 | `aws`, plus `session-manager-plugin` for Systems Manager |
@@ -77,7 +85,7 @@ To build it yourself, see [Development](#development).
    shellgate workspace add personal git@github.com:you/vault.git
    ```
 
-2. Open Shellgate from the Start menu, or run `shellgate` alone for the terminal interface.
+2. Open Shellgate from the Start menu or from Applications, or run `shellgate` alone for the terminal interface.
 3. Search for a connection and press Enter.
 
 If a connection does not open, `shellgate check <name>` tests each step and tells you which one fails.
@@ -85,6 +93,8 @@ If a connection does not open, `shellgate check <name>` tests each step and tell
 ## Terminals
 
 Windows Terminal is the default, and the only one that Shellgate can dock in its window. In the settings you can choose WezTerm, Alacritty, Tabby, Warp, Wave, the Windows console or a command of your own. Wave appears only when you start Shellgate from inside it.
+
+On macOS the default is Terminal. The others are iTerm2, Ghostty, WezTerm, Alacritty, Tabby, Wave or a command of your own.
 
 ## Terminal interface
 
@@ -138,7 +148,7 @@ This limits what goes through MCP. An agent that can run programs on your PC can
 ## Security
 
 - `ssh` always checks the key of a server.
-- New passwords stay in the Windows credential store or in 1Password. Those of identities you add are encrypted in the vault, as XPipe does.
+- New passwords stay in the Windows credential store, in the Keychain of macOS or in 1Password. Those of identities you add are encrypted in the vault, as XPipe does.
 - **An XPipe vault without users or roles keeps its key in the repository.** Whoever can read that repository can decrypt its passwords, so keep it private.
 - A script of the vault runs only after you have seen its text. If the text changes, Shellgate asks again.
 - Copies go to a temporary file first. An interrupted transfer never damages the original.
@@ -147,7 +157,7 @@ Vaults protected with a passphrase or with roles are not supported, because XPip
 
 ## Development
 
-You need Windows, Rust 1.101 or later and the Visual Studio C++ build tools.
+You need Rust 1.101 or later, with the Visual Studio C++ build tools on Windows or the Xcode command line tools on macOS. There the programs have no `.exe`.
 
 ```sh
 cargo build                      # the whole workspace: the app looks for shellgate.exe next to it
@@ -155,7 +165,8 @@ target/debug/shellgate-app.exe   # the app
 cargo run -p shellgate -- ls     # the command line
 cargo test
 cargo clippy --all-targets
-installer/build.ps1              # the installer, with Inno Setup 6.3 or later
+installer/build.ps1              # the installer for Windows, with Inno Setup 6.3 or later
+installer/build.sh               # the disk image for macOS
 ```
 
 | Folder | Content |
@@ -166,7 +177,7 @@ installer/build.ps1              # the installer, with Inno Setup 6.3 or later
 
 Set `SHELLGATE_VAULT` to a folder to try a different vault. Read [AGENTS.md](AGENTS.md) before changing code: it has the rules on quoting, untrusted input and the vault format.
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org). Every push to `main` updates a release pull request. Merging it publishes the release with its installer.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). Every push to `main` updates a release pull request. Merging it publishes the release with its installers.
 
 ## License
 
