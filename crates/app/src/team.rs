@@ -14,9 +14,10 @@ use shellgate_core::{
 };
 
 use crate::{
-    hub::{Colors, Hub, IconButton, icon_button, two_lines},
+    hub::Hub,
     settings::expander,
     text,
+    widgets::{Colors, IconButton, icon_button, two_lines},
 };
 
 #[derive(Default)]

@@ -14,9 +14,10 @@ use gpui::{
 use shellgate_core::{Approval, Catalog, Item, Permission, Record, Request, Settings, visible};
 
 use crate::{
-    hub::{Colors, Hub, now},
+    hub::Hub,
     motion::Wheel,
     settings, text,
+    widgets::{Colors, now},
 };
 
 /// A click meant for the window below must not answer.

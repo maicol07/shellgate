@@ -9,10 +9,7 @@ use gpui::{
 };
 use shellgate_core::{Catalog, Item, LOG_LINES, Log};
 
-use crate::{
-    hub::{Colors, Hub},
-    text,
-};
+use crate::{hub::Hub, text, widgets::Colors};
 
 const EVERY: Duration = Duration::from_millis(150);
 

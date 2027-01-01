@@ -13,10 +13,11 @@ use gpui::{
 use shellgate_core::{Action, AskError, Entrance, Item, Reply, ask_all, visible};
 
 use crate::{
-    hub::{Colors, Hub, Page, icon_button, picture, two_lines},
+    hub::{Hub, Page},
     motion::enter,
     tabs::{Part, button},
     text,
+    widgets::{Colors, icon_button, picture, two_lines},
 };
 
 /// More terminals than these are opened only after a question.

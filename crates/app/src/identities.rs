@@ -14,8 +14,9 @@ use shellgate_core::{
 use crate::{
     category::Removal,
     form::{Form, Part, change, choice, pane, text_box},
-    hub::{Colors, Hub, column, document, icon_button, logo},
+    hub::Hub,
     icons::IconChoice,
+    widgets::{Colors, column, document, icon_button, logo},
 };
 
 pub struct IdentityForm {

@@ -20,12 +20,12 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::symbols::symbol;
 use crate::{
-    hub::{Colors, icon_button},
     motion::enter,
     ui::{
         Body, Button, FontIcon, Handler, Header, Place, ScrollViewer, SearchBox, Shell, Sidebar, TEXT, TabIcon, Tabs,
         ToolTipExt,
     },
+    widgets::{Colors, icon_button},
 };
 
 /// The height of the bar, with the buttons of the window in the middle of it.

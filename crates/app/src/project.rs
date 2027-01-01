@@ -15,10 +15,7 @@ use shellgate_core::{
     compare, has_origins, link_folder, origins,
 };
 
-use crate::{
-    hub::{Colors, Hub},
-    text,
-};
+use crate::{hub::Hub, text, widgets::Colors};
 
 /// How often to look for the end of a clone.
 const POLL: Duration = Duration::from_secs(2);

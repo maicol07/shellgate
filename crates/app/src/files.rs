@@ -22,8 +22,9 @@ use shellgate_core::{
 
 use crate::{
     exchange::{self, Offer, Staged},
-    hub::{Colors, Hub, icon_button, production},
+    hub::Hub,
     staging, text, ui,
+    widgets::{Colors, icon_button, production},
 };
 
 const SUGGESTIONS: usize = 30;

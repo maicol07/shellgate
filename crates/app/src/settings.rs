@@ -17,8 +17,9 @@ use shellgate_core::{
 };
 
 use crate::{
-    hub::{Colors, Hub, Page, column, document},
+    hub::{Hub, Page},
     text,
+    widgets::{Colors, column, document},
 };
 
 /// Each language in its own words, so that everyone finds theirs.

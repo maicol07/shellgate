@@ -11,9 +11,10 @@ use shellgate_core::{Catalog, IconError, Item, Logos, Png, file_icon, page, repo
 
 use crate::{
     form::Form,
-    hub::{Colors, Hub, logo},
+    hub::Hub,
     project::command,
     text,
+    widgets::{Colors, logo},
 };
 
 /// The ways to find the logo of a site, as in the settings.

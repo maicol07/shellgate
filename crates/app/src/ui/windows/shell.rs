@@ -9,9 +9,9 @@ use gpui_winui::{
 };
 
 use crate::{
-    hub::{Colors, icon_button},
     motion::enter,
     ui::{Body, Handler, Header, Place, Screen, ScrollViewer, Shell, Sidebar, TabIcon, Tabs},
+    widgets::{Colors, icon_button},
 };
 
 const TAB_WIDTH: f32 = 220.0;

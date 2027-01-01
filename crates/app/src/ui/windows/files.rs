@@ -8,11 +8,11 @@ use shellgate_core::{FileEntry, FileKind};
 
 use crate::{
     exchange,
-    hub::Colors,
     ui::{
         FileList,
         files::{Offers, name, size, time},
     },
+    widgets::Colors,
 };
 
 const ROW_HEIGHT: f32 = 32.0;

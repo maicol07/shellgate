@@ -10,8 +10,9 @@ use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, 
 use shellgate_core::{Stale, Why};
 
 use crate::{
-    hub::{Colors, Hub, column, document, glyph, now, two_lines},
+    hub::Hub,
     text,
+    widgets::{Colors, column, document, glyph, now, two_lines},
 };
 
 #[derive(Default)]

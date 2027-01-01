@@ -9,9 +9,10 @@ use gpui::{
 use shellgate_core::{Amount, Item, LiveError, Metrics};
 
 use crate::{
-    hub::{Colors, Hub, field},
+    hub::Hub,
     tabs::{Part, Tab, button},
     text,
+    widgets::{Colors, field},
 };
 
 /// How long to keep the connection after leaving the overview: a new one is slow, and may ask for an approval.

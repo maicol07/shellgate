@@ -6,9 +6,10 @@ use shellgate_core::{Catalog, CategoryDraft, Named};
 
 use crate::{
     form::{Form, Part, choice, pane, text_box},
-    hub::{Hub, IconButton, icon_button},
+    hub::Hub,
     icons::IconChoice,
     text,
+    widgets::{IconButton, icon_button},
 };
 
 pub struct CategoryForm {

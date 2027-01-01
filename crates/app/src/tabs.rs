@@ -12,12 +12,13 @@ use shellgate_core::{Branch, Item, Kind, tree};
 use crate::{
     branches::Group,
     dock::DOCK,
-    hub::{Colors, Hub, glyph, icon_button, logo, picture, production, tile},
+    hub::Hub,
     live,
     log::LogView,
     metrics::MetricsView,
     motion::enter,
     text,
+    widgets::{Colors, glyph, icon_button, logo, picture, production, tile},
 };
 
 /// What a tab shows of its system.

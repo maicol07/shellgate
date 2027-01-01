@@ -8,11 +8,11 @@ use gpui_winui::{
 };
 
 use crate::{
-    hub::{Colors, total},
     ui::{
         Button, Expander, ListGroup, ListStyle, Panel, Scopes, SettingsCard, SettingsExpander, SettingsGroup,
         SettingsIcon,
     },
+    widgets::{Colors, total},
 };
 
 pub const TEXT: Pixels = px(14.0);

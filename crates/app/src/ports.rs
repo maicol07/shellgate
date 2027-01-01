@@ -20,9 +20,10 @@ use shellgate_core::{
 use crate::{
     category::Removal,
     form::Form,
-    hub::{Colors, Hub, logo, two_lines},
+    hub::Hub,
     services::ServiceForm,
     text,
+    widgets::{Colors, logo, two_lines},
 };
 
 /// How often to look for tunnels that ended by themselves.

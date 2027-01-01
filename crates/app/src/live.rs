@@ -7,8 +7,9 @@ use gpui::{AsyncApp, Context, IntoElement, ParentElement, SharedString, Styled, 
 use shellgate_core::{Action, Item, Kind, is_signing_in, refresh};
 
 use crate::{
-    hub::{Colors, Hub, IconButton, icon_button, now},
+    hub::Hub,
     text,
+    widgets::{Colors, IconButton, icon_button, now},
 };
 
 /// Each refresh may start a program that gives credentials, so it is not more frequent.

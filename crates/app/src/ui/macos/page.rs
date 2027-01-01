@@ -9,11 +9,11 @@ use gpui_winui::icons::glyphs;
 
 use super::{appkit::surface, symbols::FontIcon};
 use crate::{
-    hub::Colors,
     ui::{
         Button, ComboBox, Expander, ListGroup, ListStyle, Panel, Scopes, SelectorBar, SettingsCard, SettingsExpander,
         SettingsGroup, SettingsIcon,
     },
+    widgets::Colors,
 };
 
 /// The sizes of the system for the text, its details and the titles.

@@ -19,11 +19,12 @@ use gpui::{
 use shellgate_core::{Branch, Item, Kind};
 
 use crate::{
-    hub::{Colors, Hub, logo, picture, production, tag, tile, total, two_lines},
+    hub::Hub,
     live,
     motion::{Fade, ease_out},
     tabs::Part,
     text,
+    widgets::{Colors, logo, picture, production, tag, tile, total, two_lines},
 };
 
 const ROW: f32 = LIST.row;

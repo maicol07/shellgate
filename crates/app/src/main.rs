@@ -39,6 +39,7 @@ mod tabs;
 mod team;
 mod text;
 mod ui;
+mod widgets;
 
 /// Opens a folder, or a page with the browser of the user.
 const BROWSER: &str = if cfg!(windows) { "explorer.exe" } else { "/usr/bin/open" };

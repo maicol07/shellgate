@@ -15,11 +15,12 @@ use shellgate_core::{Conflict, Failure, Item, Side, Step, check, steps};
 
 use crate::{
     form::Form,
-    hub::{Colors, Hub, IconButton, field, icon_button, picture, production, two_lines, used},
+    hub::Hub,
     live,
     motion::appear,
     tabs::{Part, button, labelled},
     text,
+    widgets::{Colors, IconButton, field, icon_button, picture, production, two_lines, used},
 };
 
 /// How long a copy says that it was done.

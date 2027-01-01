@@ -23,7 +23,7 @@ pub struct ListStyle {
     pub hides_actions: bool,
     /// A frame around the lines without a header.
     pub has_frame: bool,
-    pub selected: fn(crate::hub::Colors) -> Hsla,
+    pub selected: fn(crate::widgets::Colors) -> Hsla,
 }
 
 component! {

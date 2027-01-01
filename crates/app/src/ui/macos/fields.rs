@@ -17,10 +17,10 @@ use objc2_foundation::{MainThreadMarker, NSString};
 
 use super::appkit::{Event, Native};
 use crate::{
-    hub::Colors,
     ui::{
         CheckBox, ComboBox, Handler, NumberBox, PasswordBox, RadioButtons, SearchBox, SuggestBox, TextBox, ToggleSwitch,
     },
+    widgets::Colors,
 };
 
 /// The height of a text of more lines.

@@ -8,8 +8,9 @@ use gpui::{App, Context, Edges, IntoElement, ParentElement, SharedString, Styled
 use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
 
 use crate::{
-    hub::{Colors, Hub, icon_button},
+    hub::Hub,
     tabs::labelled,
+    widgets::{Colors, icon_button},
 };
 
 const SHELLS: [&str; 4] = ["bash", "zsh", "fish", "sh"];
