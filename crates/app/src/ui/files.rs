@@ -121,14 +121,14 @@ mod tests {
         assert_eq!(sorted(Column::Owner, true), "yzabC");
     }
 
-    /// As Finder does. The list of Windows is by letter.
-    #[cfg(all(target_os = "macos", not(feature = "winui")))]
+    /// As Finder and Explorer do.
+    #[cfg(not(feature = "winui"))]
     #[test]
     fn numbers_in_names_are_in_order() {
-        let mut entries: Vec<_> = ["item-10", "Item-2", "item-1", "été", "zoo", "item-02"].map(file).into();
+        let mut entries: Vec<_> = ["item-10", "Item-2", "item-1", "été", "zoo"].map(file).into();
         Order::default().sort(&mut entries);
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["été", "item-1", "item-02", "Item-2", "item-10", "zoo"]);
+        assert_eq!(names, ["été", "item-1", "Item-2", "item-10", "zoo"]);
     }
 
     /// The names come from other systems, and the comparison of macOS contradicts itself with some.

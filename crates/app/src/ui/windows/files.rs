@@ -132,6 +132,34 @@ impl FileList {
     }
 }
 
+/// As Explorer does, in the language of the user: a number counts for its value.
 pub fn sort_by_name(entries: &mut [FileEntry]) {
-    entries.sort_by_cached_key(|e| (e.name.to_lowercase(), e.name.clone()));
+    entries.sort_by_cached_key(|e| (sort_key(&e.name), e.name.clone()));
+}
+
+/// Two of these are compared by their bytes. It is empty for a name that Windows does not take.
+#[cfg(windows)]
+fn sort_key(name: &str) -> Vec<u8> {
+    use windows::{
+        Win32::{
+            Foundation::LPARAM,
+            Globalization::{LCMAP_SORTKEY, LCMapStringEx, LINGUISTIC_IGNORECASE, SORT_DIGITSASNUMBERS},
+        },
+        core::PCWSTR,
+    };
+    let name: Vec<u16> = name.encode_utf16().collect();
+    let flags = LCMAP_SORTKEY | LINGUISTIC_IGNORECASE.0 | SORT_DIGITSASNUMBERS.0;
+    // SAFETY: the lengths are those of the slices. No locale is that of the user.
+    let map =
+        |key: Option<&mut [u16]>| unsafe { LCMapStringEx(PCWSTR::null(), flags, &name, key, None, None, LPARAM(0)) };
+    // For a key the lengths are in bytes, but the function is declared for text: half of this stays empty.
+    let mut key = vec![0; usize::try_from(map(None)).unwrap_or(0)];
+    let length = usize::try_from(map(Some(&mut key))).unwrap_or(0);
+    key.into_iter().flat_map(u16::to_ne_bytes).take(length).collect()
+}
+
+/// Only to see these components on macOS.
+#[cfg(not(windows))]
+fn sort_key(name: &str) -> String {
+    name.to_lowercase()
 }
