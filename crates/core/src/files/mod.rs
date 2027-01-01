@@ -7,12 +7,14 @@ mod bucket;
 mod edit;
 mod local;
 mod shell;
+mod sort;
 mod transfer;
 
 use std::{path::PathBuf, sync::Arc};
 
 pub use edit::{Edit, editors};
 pub use local::pick;
+pub use sort::sort_by_name;
 pub use transfer::{Expected, Progress, copy_dir, copy_file, read_text, write_text};
 
 use crate::{
@@ -158,7 +160,8 @@ impl Files {
             Backend::Shell(shell) => Listing { entries: shell.list(dir)?, truncated: false },
             Backend::Bucket(bucket) => bucket.list(dir)?,
         };
-        listing.entries.sort_by_cached_key(|e| (e.kind != FileKind::Dir, e.name.to_lowercase(), e.name.clone()));
+        sort_by_name(&mut listing.entries);
+        listing.entries.sort_by_key(|e| e.kind != FileKind::Dir);
         Ok(listing)
     }
 

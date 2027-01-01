@@ -9,7 +9,6 @@ mod shell;
 mod status;
 
 pub use fields::surface;
-pub(super) use files::sort_by_name;
 use gpui::{App, Entity, Render, SharedString, Window, WindowOptions};
 pub use gpui_platform::application;
 pub use gpui_winui::*;

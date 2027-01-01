@@ -2,7 +2,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -485,18 +484,4 @@ impl RenderOnce for FileList {
         }
         native.fill(cx)
     }
-}
-
-/// As Finder does, in the language of the user: a number counts for its value.
-pub fn sort_by_name(entries: &mut [FileEntry]) {
-    // Those that are the same for Finder are always in the same order.
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    let names: Vec<_> = entries.iter().map(|e| NSString::from_str(&e.name)).collect();
-    // Not with the sort of Rust: with some names this comparison contradicts itself, and it would panic.
-    // SAFETY: the method compares a string with another.
-    let sorted =
-        unsafe { NSArray::from_retained_slice(&names).sortedArrayUsingSelector(sel!(localizedStandardCompare:)) };
-    let places: HashMap<String, usize> =
-        sorted.iter().enumerate().map(|(place, name)| (name.to_string(), place)).collect();
-    entries.sort_by_key(|e| places.get(&e.name).copied());
 }

@@ -4,9 +4,8 @@ use std::{cmp::Ordering, path::PathBuf, rc::Rc};
 
 use gpui::{App, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
-use shellgate_core::{FileEntry, FileKind};
+use shellgate_core::{FileEntry, FileKind, sort_by_name};
 
-use super::system::sort_by_name;
 use crate::exchange::Offer;
 
 pub type Offers = Rc<dyn Fn(Vec<usize>, &mut App) -> Option<Offer>>;
@@ -119,38 +118,5 @@ mod tests {
         assert_eq!(sorted(Column::Time, true), "zyabC");
         assert_eq!(sorted(Column::Name, true), "zyCba");
         assert_eq!(sorted(Column::Owner, true), "yzabC");
-    }
-
-    /// As Finder and Explorer do.
-    #[cfg(not(feature = "winui"))]
-    #[test]
-    fn numbers_in_names_are_in_order() {
-        let mut entries: Vec<_> = ["item-10", "Item-2", "item-1", "été", "zoo"].map(file).into();
-        Order::default().sort(&mut entries);
-        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["été", "item-1", "Item-2", "item-10", "zoo"]);
-    }
-
-    /// The names come from other systems, and the comparison of macOS contradicts itself with some.
-    #[test]
-    fn any_name_can_be_sorted() {
-        let parts = [
-            "0", "007", "10", "a", "A", "é", "e\u{301}", "ß", "-", "_", " ", ".", "日", "١", "½", "\u{200d}", "😀",
-            "\0", "I", "ı",
-        ];
-        let mut seed: u64 = 12345;
-        let mut next = |end: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed as usize % end
-        };
-        let mut name = || (0..next(7)).map(|_| parts[next(parts.len())]).collect::<String>();
-        let mut entries: Vec<_> = (0..5000).map(|_| file(&name())).collect();
-        Order::default().sort(&mut entries);
-        let once = entries.clone();
-        entries.reverse();
-        Order::default().sort(&mut entries);
-        assert!(entries == once, "the order depends on the one before");
     }
 }

@@ -52,7 +52,7 @@ pub use diagnose::{Failure, Reason, Step, check, steps};
 pub use edit::{Draft, EditError, LoginDraft, SshDraft};
 pub use files::{
     Edit, Expected, FileEntry, FileKind, Files, FilesError, Listing, Progress, Start, copy_dir, copy_file, editors,
-    pick, read_text, write_text,
+    pick, read_text, sort_by_name, write_text,
 };
 pub use hop::{Hop, Route};
 pub use icon::{IconError, Png, file_icon, repository_icon, site_icon};
