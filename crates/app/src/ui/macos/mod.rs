@@ -15,6 +15,7 @@ mod symbols;
 
 pub use appkit::surface;
 pub use dialogs::ContentDialog;
+pub(super) use files::sort_by_name;
 pub use gpui_winui::*;
 pub use layout::{ScrollViewHandle, scroll_handle};
 pub use menus::{

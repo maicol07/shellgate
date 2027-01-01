@@ -6,6 +6,7 @@ use gpui::{App, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
 use shellgate_core::{FileEntry, FileKind};
 
+use super::system::sort_by_name;
 use crate::exchange::Offer;
 
 pub type Offers = Rc<dyn Fn(Vec<usize>, &mut App) -> Option<Offer>>;
@@ -32,7 +33,7 @@ pub struct Order {
 impl Order {
     /// Those that are the same are by name.
     pub fn sort(self, entries: &mut [FileEntry]) {
-        entries.sort_by_cached_key(|e| (e.name.to_lowercase(), e.name.clone()));
+        sort_by_name(entries);
         if self == (Self { column: Column::Name, is_descending: true }) {
             entries.reverse();
         }
@@ -94,16 +95,14 @@ pub(super) fn time(entry: &FileEntry, zone: &TimeZone) -> String {
 mod tests {
     use super::*;
 
+    fn file(name: &str) -> FileEntry {
+        let name = name.into();
+        FileEntry { name, kind: FileKind::File, link: false, size: 0, modified: None, owner: String::new() }
+    }
+
     #[test]
     fn directories_stay_first_in_every_order() {
-        let entry = |name: &str, kind, size, modified| FileEntry {
-            name: name.into(),
-            kind,
-            link: false,
-            size,
-            modified,
-            owner: String::new(),
-        };
+        let entry = |name, kind, size, modified| FileEntry { kind, size, modified, ..file(name) };
         let mut entries = vec![
             entry("b", FileKind::File, 1, Some(3)),
             entry("C", FileKind::File, 9, None),
@@ -120,5 +119,38 @@ mod tests {
         assert_eq!(sorted(Column::Time, true), "zyabC");
         assert_eq!(sorted(Column::Name, true), "zyCba");
         assert_eq!(sorted(Column::Owner, true), "yzabC");
+    }
+
+    /// As Finder does. The list of Windows is by letter.
+    #[cfg(all(target_os = "macos", not(feature = "winui")))]
+    #[test]
+    fn numbers_in_names_are_in_order() {
+        let mut entries: Vec<_> = ["item-10", "Item-2", "item-1", "été", "zoo", "item-02"].map(file).into();
+        Order::default().sort(&mut entries);
+        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["été", "item-1", "item-02", "Item-2", "item-10", "zoo"]);
+    }
+
+    /// The names come from other systems, and the comparison of macOS contradicts itself with some.
+    #[test]
+    fn any_name_can_be_sorted() {
+        let parts = [
+            "0", "007", "10", "a", "A", "é", "e\u{301}", "ß", "-", "_", " ", ".", "日", "١", "½", "\u{200d}", "😀",
+            "\0", "I", "ı",
+        ];
+        let mut seed: u64 = 12345;
+        let mut next = |end: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize % end
+        };
+        let mut name = || (0..next(7)).map(|_| parts[next(parts.len())]).collect::<String>();
+        let mut entries: Vec<_> = (0..5000).map(|_| file(&name())).collect();
+        Order::default().sort(&mut entries);
+        let once = entries.clone();
+        entries.reverse();
+        Order::default().sort(&mut entries);
+        assert!(entries == once, "the order depends on the one before");
     }
 }

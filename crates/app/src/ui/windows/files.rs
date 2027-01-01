@@ -131,3 +131,7 @@ impl FileList {
             .into_any_element()
     }
 }
+
+pub fn sort_by_name(entries: &mut [FileEntry]) {
+    entries.sort_by_cached_key(|e| (e.name.to_lowercase(), e.name.clone()));
+}
