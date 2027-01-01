@@ -24,7 +24,7 @@ use shellgate_core::{
 use crate::{
     exchange::{self, Offer, Staged},
     hub::{Colors, Hub, icon_button, production},
-    text,
+    staging, text,
 };
 
 const ROW_HEIGHT: f32 = 32.0;
@@ -487,7 +487,7 @@ impl Hub {
 
     /// Copies the files into a temporary directory of this PC.
     async fn stage(hub: &WeakEntity<Self>, picked: Picked, cx: &mut AsyncApp) -> Option<Staged> {
-        let dir = exchange::staging_dir();
+        let dir = staging::staging_dir();
         let copied = hub.update(cx, |hub, cx| {
             let dir = dir.map_err(|source| FilesError::Local { path: String::new(), source })?;
             let (to, into) = (Arc::new(Files::local()), dir.path().to_string_lossy().into_owned());
