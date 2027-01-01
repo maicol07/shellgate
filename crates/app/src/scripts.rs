@@ -2,10 +2,10 @@
 
 use crate::ui::{
     Button, ContentDialog, ContentDialogButton, ContentDialogResult, DropDownButton, FlyoutPlacementMode, FontIcon,
-    MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ScrollViewer, ToggleSplitButton, ToolTip, ToolTipExt,
-    icons::glyphs, paint::hsla, theme::Thickness,
+    MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ScrollViewer, SplitButton, ToolTip, ToolTipExt, icons::glyphs,
+    paint::hsla,
 };
-use gpui::{App, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{App, Context, Edges, IntoElement, ParentElement, SharedString, Styled, div, px};
 use shellgate_core::{Entrance, Item, Kind, run_in_terminal, visible};
 
 use crate::{
@@ -50,7 +50,7 @@ impl Hub {
                 Button::new("terminal-more")
                     .subtle()
                     .tab_stop(false)
-                    .padding(Thickness::new(4.0, 5.0, 4.0, 6.0))
+                    .padding(Edges { left: 4.0, top: 5.0, right: 4.0, bottom: 6.0 })
                     .accessibility_label(label.clone())
                     .content(FontIcon::new(glyphs::CHEVRON_DOWN).font_size(10.0).into_any_element())
                     .on_click(move |_, window, cx| handle.show(window, cx))
@@ -70,14 +70,13 @@ impl Hub {
             let button = Button::new("open").accent().disabled(blocked).accessibility_label(label).content(content);
             return div().flex().child(button.on_click(move |_, _, cx| open(cx)));
         };
-        // Always checked: the library has no accent style for a `SplitButton`.
-        let button = ToggleSplitButton::new("open")
-            .checked(true)
+        let button = SplitButton::new("open")
+            .accent(true)
             .disabled(blocked)
             .accessibility_label(label)
             .content(content)
             .flyout(menu)
-            .on_click(move |_, cx| open(cx));
+            .on_click(move |_, _, cx| open(cx));
         div().flex().child(button)
     }
 

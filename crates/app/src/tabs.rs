@@ -312,7 +312,7 @@ fn panel(title: Option<SharedString>, content: Div, colors: Colors) -> Div {
         .border_color(colors.stroke)
         .bg(colors.card)
         .children(title.map(|t| div().font_weight(gpui::FontWeight::SEMIBOLD).child(t)))
-        .child(content)
+        .child(ui::surface(colors.card, content))
 }
 
 /// An icon and a word.

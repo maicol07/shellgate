@@ -2,13 +2,15 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::{AnyElement, App, Div, IntoElement, ParentElement, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Window, div, prelude::*, px};
 use gpui_component::{
-    Disableable, WindowExt,
+    ActiveTheme, Disableable, WindowExt,
     button::{Button, ButtonVariants},
     dialog::{DialogContent, DialogEntrance, DialogFooter, DialogHeader, DialogId, DialogTitle},
 };
 use gpui_winui::{ContentDialogButton, ContentDialogResult};
+
+use super::appkit::surface;
 
 type OnResult = Rc<dyn Fn(ContentDialogResult, &mut Window, &mut App)>;
 
@@ -102,7 +104,7 @@ fn answer(shown: &RefCell<Shown>, result: ContentDialogResult, window: &mut Wind
 const RESULTS: [ContentDialogResult; 3] =
     [ContentDialogResult::Primary, ContentDialogResult::Secondary, ContentDialogResult::None];
 
-fn inside(content: DialogContent, shown: &Rc<RefCell<Shown>>) -> DialogContent {
+fn inside(content: DialogContent, shown: &Rc<RefCell<Shown>>, cx: &App) -> DialogContent {
     let mut now = shown.borrow_mut();
     let is_default = |index: usize| match now.default {
         Some(ContentDialogButton::Primary) => index == 0,
@@ -119,7 +121,7 @@ fn inside(content: DialogContent, shown: &Rc<RefCell<Shown>>) -> DialogContent {
         Some(button.on_click(move |_, window, cx| answer(&shown, RESULTS[index], window, cx)))
     });
     let footer = DialogFooter::new().children(buttons.collect::<Vec<_>>());
-    let body: Div = div().children(now.content.take());
+    let body = surface(cx.theme().background, div().children(now.content.take()));
     content.child(DialogHeader::new().child(DialogTitle::new().child(now.title.clone()))).child(body).child(footer)
 }
 
@@ -148,7 +150,7 @@ impl RenderOnce for ContentDialog {
                             .close_button(false)
                             .overlay_closable(false)
                             .entrance(DialogEntrance::None)
-                            .content(move |dialog, _, _| inside(dialog, &content))
+                            .content(move |dialog, _, cx| inside(dialog, &content, cx))
                             // Enter is the default button, which may be the one that changes nothing.
                             .on_ok(move |_, window, cx| {
                                 let now = enter.borrow();

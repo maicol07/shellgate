@@ -1,13 +1,15 @@
 //! On macOS the components are those of `gpui-component`, with the theme of the system. Those without a file here are
 //! still of WinUI.
 
+mod appkit;
 mod buttons;
 mod dialogs;
+mod fields;
 mod menus;
 mod shell;
 mod symbols;
 
-pub use buttons::{Button, DropDownButton, SplitButton, ToggleButton, ToggleSplitButton};
+pub use appkit::surface;
 pub use dialogs::ContentDialog;
 pub use gpui_winui::*;
 pub use menus::{

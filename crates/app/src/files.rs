@@ -9,8 +9,8 @@ use std::{
 };
 
 use crate::ui::{
-    AutoSuggestBox, Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar,
-    InfoBarSeverity, ListView, ProgressBar, ProgressRing, ScrollViewer, SelectionMode, TextBox, icons::glyphs,
+    Button, CheckBox, ContentDialog, ContentDialogButton, ContentDialogResult, FontIcon, InfoBar, InfoBarSeverity,
+    ListView, ProgressBar, ProgressRing, ScrollViewer, SelectionMode, SuggestBox, TextBox, icons::glyphs,
 };
 use gpui::{
     AnyElement, AsyncApp, Bounds, ClipboardEntry, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle,
@@ -25,7 +25,7 @@ use shellgate_core::{
 use crate::{
     exchange::{self, Offer, Staged},
     hub::{Colors, Hub, icon_button, production},
-    staging, text,
+    staging, text, ui,
 };
 
 const ROW_HEIGHT: f32 = 32.0;
@@ -778,8 +778,8 @@ impl Hub {
             .border_1()
             .border_color(colors.stroke)
             .bg(colors.card)
-            .child(self.system_row(side, colors, cx))
-            .child(self.path_row(side, cx));
+            .child(ui::surface(colors.card, self.system_row(side, colors, cx)))
+            .child(ui::surface(colors.card, self.path_row(side, cx)));
         if let Some(error) = &pane.error {
             let hub = cx.entity();
             out = out.child(
@@ -818,24 +818,20 @@ impl Hub {
         });
         let labels: Vec<SharedString> = labels.collect();
         let (typing, choosing) = (cx.entity(), cx.entity());
-        let system = AutoSuggestBox::new(("system", side))
+        let system = SuggestBox::new(("system", side))
             .text(pane.query.clone().unwrap_or_else(|| pane.name.clone()))
             .accessibility_label(tr!("System"))
             .placeholder(tr!("Search connections"))
-            .update_text_on_select(false)
             .suggestions(labels)
-            .on_text_changed(move |text, reason, _, cx| {
-                if reason == crate::ui::TextChangeReason::UserInput {
-                    let text = text.clone();
-                    typing.update(cx, |hub, cx| {
-                        hub.browser.panes[side].query = Some(text);
-                        cx.notify();
-                    })
-                }
+            .on_text_changed(move |text, _, cx| {
+                typing.update(cx, |hub, cx| {
+                    hub.browser.panes[side].query = Some(text);
+                    cx.notify();
+                })
             })
-            .on_query_submitted(move |event, _, cx| {
+            .on_submitted(move |(chosen, _), _, cx| {
                 // Without a choice, the first one.
-                if let Some(item) = known.get(event.chosen_suggestion.unwrap_or(0)) {
+                if let Some(item) = known.get(chosen.unwrap_or(0)) {
                     choosing.update(cx, |hub, cx| hub.enter_system(side, item.as_ref(), cx))
                 }
             });
@@ -884,21 +880,17 @@ impl Hub {
                 cx.notify();
             }));
         let (typing, going) = (cx.entity(), cx.entity());
-        let path = AutoSuggestBox::new(("path", side))
+        let path = SuggestBox::new(("path", side))
             .text(pane.typed.clone())
             .accessibility_label(tr!("Path"))
-            .suggestions(pane.places.clone())
-            .on_text_changed(move |text, _, _, cx| {
-                let text = text.clone();
+            .suggestions(pane.places.iter().map(SharedString::from).collect())
+            .on_text_changed(move |text, _, cx| {
                 typing.update(cx, |hub, cx| {
                     hub.browser.panes[side].typed = text;
                     cx.notify();
                 })
             })
-            .on_query_submitted(move |event, _, cx| {
-                let path = event.query_text.to_string();
-                going.update(cx, |hub, cx| hub.go(side, path, cx))
-            });
+            .on_submitted(move |(_, path), _, cx| going.update(cx, |hub, cx| hub.go(side, path.to_string(), cx)));
         div()
             .flex()
             .items_center()

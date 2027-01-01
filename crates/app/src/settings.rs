@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::ui::{
-    Button, ComboBox, Expander, FontIcon, Header, HorizontalAlignment, Screen, TextBox, ToggleSwitch,
+    self, Button, ComboBox, Expander, FontIcon, Header, HorizontalAlignment, Screen, TextBox, ToggleSwitch,
     icons::{Glyph, glyphs},
     theme::Thickness,
 };
@@ -541,7 +541,7 @@ pub fn card_with(
         .border_color(colors.stroke)
         .bg(colors.card)
         .child(icon)
-        .child(row(title, detail, control, colors).flex_1().min_w(px(0.0)))
+        .child(ui::surface(colors.card, row(title, detail, control, colors).flex_1().min_w(px(0.0))))
         .into_any_element()
 }
 
@@ -573,6 +573,6 @@ pub fn expander(
         .horizontal_content_alignment(HorizontalAlignment::Stretch)
         .padding(Thickness::default())
         .w_full()
-        .content(div().w_full().flex().flex_col().children(rows).into_any_element())
+        .content(ui::surface(colors.inside, div().w_full().flex().flex_col().children(rows)).into_any_element())
         .into_any_element()
 }

@@ -1,6 +1,6 @@
 //! Creates and changes the entries of a vault.
 
-use crate::ui::{Button, ComboBox, InfoBar, NumberBox, TextBox, TextWrapping};
+use crate::ui::{Button, ComboBox, InfoBar, NumberBox, TextBox};
 use gpui::{AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled, div, px};
 use shellgate_core::{Catalog, Draft, LoginDraft, Named, SshDraft};
 
@@ -58,11 +58,10 @@ pub fn number<F: Part>(
     set: fn(&mut F, u16),
 ) -> NumberBox {
     let hub = cx.entity();
-    NumberBox::new(id).header(label).value(f64::from(port)).minimum(1.0).maximum(f64::from(u16::MAX)).on_value_changed(
-        move |value, _, cx| {
-            // An empty box is not a number: the last valid port stays.
-            if !value.is_nan() {
-                change(&hub, cx, |form| set(form, value as u16));
+    NumberBox::new(id).header(label).value(port.into()).minimum(1).maximum(u16::MAX.into()).on_value_changed(
+        move |port, _, cx| {
+            if let Ok(port) = u16::try_from(port) {
+                change(&hub, cx, |form| set(form, port));
             }
         },
     )
@@ -255,9 +254,7 @@ impl ConnectionForm {
         )
         .child(
             self.text_box(tr!("Notes"), &self.draft.notes, cx, |form, text| form.draft.notes = text)
-                .accepts_return(true)
-                .wrapping(TextWrapping::Wrap)
-                .min_height(96.0),
+                .accepts_return(true),
         )
         .into_any_element()
     }

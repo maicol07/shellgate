@@ -1,140 +1,55 @@
-//! The buttons on macOS: those of `gpui-component`.
+//! The buttons on macOS: those of `gpui-component`. They are in every list, where those of AppKit would follow the
+//! scroll late.
 
-use gpui::{AnyElement, App, ClickEvent, ElementId, IntoElement, SharedString, Styled, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, IntoElement, RenderOnce, SharedString, Styled, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable,
     button::{Button as Push, ButtonGroup, ButtonVariants},
 };
-use gpui_winui::{common::presenter::Content, icons::glyphs, theme::Thickness};
+use gpui_winui::icons::glyphs;
 
-use super::{menus::MenuFlyout, symbols::symbol};
+use super::symbols::symbol;
+use crate::ui::{
+    Button, DropDownButton, HyperlinkButton, MenuFlyout, SplitButton, ToggleButton,
+    buttons::{Content, Look},
+};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Look {
-    Plain,
-    Accent,
-    /// Without a background, until the mouse is on it.
-    Subtle,
+fn with(button: Push, content: Content, label: SharedString, look: Look) -> Push {
+    let button = match content {
+        Content::Text(text) if text.is_empty() => button,
+        Content::Text(text) => button.label(text),
+        Content::Element(element) => button.child(element),
+    };
+    let button = if label.is_empty() { button } else { button.accessibility_label(label) };
+    match look {
+        Look::Plain => button,
+        Look::Accent => button.primary(),
+        Look::Subtle => button.ghost(),
+    }
 }
 
-#[derive(IntoElement)]
-pub struct Button {
-    button: Push,
-    look: Look,
-    label: Option<SharedString>,
-    stretch: bool,
+fn accent(is_accent: bool) -> Look {
+    if is_accent { Look::Accent } else { Look::Plain }
 }
 
-impl Button {
-    pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { button: Push::new(id), look: Look::Plain, label: None, stretch: false }
-    }
-
-    pub fn content(mut self, content: impl Into<Content>) -> Self {
-        self.button = match content.into() {
-            Content::Text(text) => self.button.label(text),
-            Content::Element(element) => self.button.child(element),
-        };
-        self
-    }
-
-    pub fn accent(mut self) -> Self {
-        self.look = Look::Accent;
-        self
-    }
-
-    pub fn subtle(mut self) -> Self {
-        self.look = Look::Subtle;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.button = self.button.disabled(disabled);
-        self
-    }
-
-    pub fn stretch(mut self, stretch: bool) -> Self {
-        self.stretch = stretch;
-        self
-    }
-
-    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
-        self.button = self.button.tab_stop(tab_stop);
-        self
-    }
-
-    pub fn padding(mut self, padding: Thickness) -> Self {
-        self.button = self.button.pl(px(padding.left)).pr(px(padding.right));
-        self
-    }
-
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
-        self
-    }
-
-    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.button = self.button.on_click(handler);
-        self
-    }
-
-    fn push(self) -> Push {
-        let button = match self.look {
-            Look::Plain => self.button,
-            Look::Accent => self.button.primary(),
-            Look::Subtle => self.button.ghost(),
-        };
-        let button = self.label.into_iter().fold(button, |button, label| button.accessibility_label(label));
+impl RenderOnce for Button {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let button = Push::new(self.id).disabled(self.disabled).tab_stop(self.tab_stop);
+        let button = with(button, self.content, self.accessibility_label, self.look)
+            .when_some(self.padding, |button, padding| button.pl(px(padding.left)).pr(px(padding.right)))
+            .when_some(self.click, |button, click| button.on_click(move |event, window, cx| click(event, window, cx)));
         // What it has inside may be taller than a button.
         if self.stretch { button.flex_1().w_full().h_auto().min_h(px(28.0)) } else { button.flex_none() }
     }
 }
 
-impl RenderOnce for Button {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.push()
-    }
-}
-
-/// A button that stays down.
-#[derive(IntoElement)]
-pub struct ToggleButton {
-    button: Button,
-    checked: bool,
-}
-
-impl ToggleButton {
-    pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { button: Button::new(id), checked: false }
-    }
-
-    /// Before `on_change`, which tells the opposite.
-    pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
-        self
-    }
-
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.button = self.button.accessibility_label(label);
-        self
-    }
-
-    pub fn content(mut self, content: impl Into<Content>) -> Self {
-        self.button = self.button.content(content);
-        self
-    }
-
-    pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        let checked = self.checked;
-        self.button = self.button.on_click(move |_, window, cx| handler(!checked, window, cx));
-        self
-    }
-}
-
 impl RenderOnce for ToggleButton {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let button = if self.checked { self.button.accent() } else { self.button };
-        button.push().toggled(self.checked)
+        let (on_change, checked) = (self.on_change, self.checked);
+        with(Push::new(self.id), self.content, self.accessibility_label, accent(checked))
+            .flex_none()
+            .toggled(checked)
+            .on_click(move |_, window, cx| on_change(!checked, window, cx))
     }
 }
 
@@ -147,103 +62,30 @@ fn opens(button: Push, flyout: Option<MenuFlyout>) -> AnyElement {
     opens.into_any_element()
 }
 
-/// A button that opens a menu.
-#[derive(IntoElement)]
-pub struct DropDownButton {
-    button: Button,
-    flyout: Option<MenuFlyout>,
-}
-
-impl DropDownButton {
-    pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { button: Button::new(id), flyout: None }
-    }
-
-    pub fn content(mut self, content: impl Into<Content>) -> Self {
-        self.button = self.button.content(content);
-        self
-    }
-
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.button = self.button.accessibility_label(label);
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.button = self.button.disabled(disabled);
-        self
-    }
-
-    pub fn flyout(mut self, flyout: MenuFlyout) -> Self {
-        self.flyout = Some(flyout);
-        self
-    }
-}
-
 impl RenderOnce for DropDownButton {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        opens(self.button.push().dropdown_caret(true), self.flyout)
+        let button = Push::new(self.id).disabled(self.disabled).flex_none().dropdown_caret(true);
+        opens(with(button, self.content, self.accessibility_label, Look::Plain), self.flyout)
     }
 }
 
-/// A button, and another one beside it that opens a menu.
-#[derive(IntoElement)]
-pub struct SplitButton {
-    id: ElementId,
-    button: Button,
-    more: Button,
-    flyout: Option<MenuFlyout>,
-}
-
-/// On Windows only this one can have the accent colour.
-pub type ToggleSplitButton = SplitButton;
-
-impl SplitButton {
-    pub fn new(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        let mut more = Button::new("more").accessibility_label(tr!("More"));
-        if let Some(arrow) = symbol(glyphs::CHEVRON_DOWN) {
-            more.button = more.button.icon(arrow);
-        }
-        Self { id, button: Button::new("main"), more, flyout: None }
-    }
-
-    pub fn checked(mut self, checked: bool) -> Self {
-        let look = if checked { Look::Accent } else { Look::Plain };
-        (self.button.look, self.more.look) = (look, look);
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        (self.button, self.more) = (self.button.disabled(disabled), self.more.disabled(disabled));
-        self
-    }
-
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.button = self.button.accessibility_label(label);
-        self
-    }
-
-    pub fn content(mut self, content: impl Into<Content>) -> Self {
-        self.button = self.button.content(content);
-        self
-    }
-
-    pub fn flyout(mut self, flyout: MenuFlyout) -> Self {
-        self.flyout = Some(flyout);
-        self
-    }
-
-    pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.button = self.button.on_click(move |_, window, cx| handler(window, cx));
-        self
+impl RenderOnce for HyperlinkButton {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let link = Push::new(self.id).link().flex_none().px_0().label(self.text);
+        link.on_click(move |_, _, cx| cx.open_url(&self.address))
     }
 }
 
 impl RenderOnce for SplitButton {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (button, more) = (self.button.push(), self.more.push());
+        let (on_click, look) = (self.on_click, accent(self.accent));
+        let button = Push::new("main").disabled(self.disabled).flex_none();
+        let button = with(button, self.content, self.accessibility_label, look)
+            .on_click(move |_, window, cx| on_click((), window, cx));
         let Some(flyout) = self.flyout else { return button.into_any_element() };
+        let more = Push::new("more").disabled(self.disabled).flex_none();
+        let more = with(more, Content::default(), tr!("More"), look)
+            .when_some(symbol(glyphs::CHEVRON_DOWN), |more, arrow| more.icon(arrow));
         // The menu opens below both.
         let id = self.id;
         let group = flyout.target(move |handle, _, _| {
@@ -260,6 +102,7 @@ mod tests {
     use gpui::{Context, Modifiers, Render, TestAppContext, point};
 
     use super::*;
+    use crate::ui::MenuFlyoutItem;
 
     struct Buttons {
         clicked: Vec<&'static str>,
@@ -273,11 +116,11 @@ mod tests {
                 move |cx: &mut App| page.update(cx, |page, _| page.clicked.push(name))
             };
             let (usual, disabled, toggle, split) = (note("usual"), note("disabled"), note("toggle"), note("split"));
-            let item = crate::ui::MenuFlyoutItem::new("Item");
+            let item = MenuFlyoutItem::new("Item");
             let split = SplitButton::new("split")
                 .content("Split")
                 .flyout(MenuFlyout::new("menu").items([item.into()]))
-                .on_click(move |_, cx| split(cx));
+                .on_click(move |_, _, cx| split(cx));
             let line = |button: AnyElement| div().h(px(40.0)).flex().child(button);
             div()
                 .child(line(

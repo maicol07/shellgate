@@ -341,11 +341,11 @@ impl Hub {
             let conflict = &question.conflict;
             div().flex().flex_col().child(format!("{}, {}", conflict.name, text::field_name(&conflict.field))).child(
                 RadioButtons::new(("conflict", i))
-                    .items([
+                    .choices(vec![
                         tr!("This PC: %{value}", value = shown(conflict.local.as_ref())),
                         tr!("Remote: %{value}", value = shown(conflict.remote.as_ref())),
                     ])
-                    .selected_index(Some(usize::from(question.side == Side::Remote)))
+                    .selected(usize::from(question.side == Side::Remote))
                     .on_change(move |index, _, cx| {
                         hub.update(cx, |hub, cx| {
                             if let Some(question) = hub.questions.get_mut(i) {

@@ -7,11 +7,12 @@ use std::{
 };
 
 use crate::ui::{
-    AutoSuggestBox, Body, Button, Expander, FontIcon, Header, HorizontalAlignment, InfoBar, InfoBarAction,
-    InfoBarSeverity, KeyboardAccelerator, Picture, Place, ProgressRing, Screen, Shell, Sidebar, ToggleButton, ToolTip,
-    ToolTipExt, ToolTipPlacement, active_theme,
+    Body, Button, Expander, FontIcon, Header, HorizontalAlignment, InfoBar, InfoBarAction, InfoBarSeverity, Picture,
+    Place, ProgressRing, Screen, SearchBox, Shell, Sidebar, ToggleButton, ToolTip, ToolTipExt, ToolTipPlacement,
+    active_theme,
     icons::{Glyph, glyphs},
     paint::hsla,
+    surface,
     theme::{Color, ThemeVariant, keys},
 };
 use gpui::{
@@ -582,14 +583,11 @@ impl Hub {
 
     fn search_box(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let hub = cx.entity();
-        AutoSuggestBox::new("search")
+        SearchBox::new("search")
             .text(self.query.clone())
             .placeholder(tr!("Search by name, host, group or tag"))
             .accessibility_label(tr!("Search connections"))
-            .query_icon(glyphs::SEARCH)
-            .keyboard_accelerator(KeyboardAccelerator::control("K"))
-            .on_text_changed(move |text, _, _, cx| {
-                let text = text.clone();
+            .on_text_changed(move |text, _, cx| {
                 hub.update(cx, |hub, cx| {
                     hub.query = text;
                     cx.notify();
@@ -728,7 +726,7 @@ impl Hub {
                     cx.notify();
                 })
             });
-        if expanded { expander.content(content.into_any_element()) } else { expander }
+        if expanded { expander.content(surface(Colors::of(cx).inside, content).into_any_element()) } else { expander }
     }
 }
 
@@ -784,6 +782,8 @@ pub struct Colors {
     pub secondary: Hsla,
     pub stroke: Hsla,
     pub card: Hsla,
+    /// Of what an expander has inside.
+    pub inside: Hsla,
     /// For what covers something else.
     pub solid: Hsla,
     /// Under the mouse, or selected.
@@ -803,6 +803,7 @@ impl Colors {
             stroke: hsla(theme.color(keys::CARD_STROKE_COLOR_DEFAULT)),
             solid: hsla(theme.color(keys::SOLID_BACKGROUND_FILL_COLOR_QUARTERNARY)),
             card: hsla(theme.color(keys::CARD_BACKGROUND_FILL_COLOR_DEFAULT)),
+            inside: hsla(theme.color(keys::EXPANDER_CONTENT_BACKGROUND)),
             hover: hsla(theme.color(keys::SUBTLE_FILL_COLOR_SECONDARY)),
             accent: hsla(theme.color(keys::ACCENT_TEXT_FILL_COLOR_PRIMARY_BRUSH)),
             is_dark: theme.variant() == ThemeVariant::Dark,

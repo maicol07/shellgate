@@ -175,16 +175,13 @@ impl Hub {
         let (hub, item) = (cx.entity(), item.clone());
         let number = NumberBox::new(SharedString::from(format!("scale/{}", item.id)))
             .header(tr!("Replicas"))
-            .value(f64::from(wanted))
-            .minimum(0.0)
-            .maximum(1000.0)
+            .value(wanted)
+            .maximum(1000)
             .on_value_changed(move |value, _, cx| {
-                if !value.is_nan() {
-                    hub.update(cx, |hub, cx| {
-                        hub.scale = Some(value as u32);
-                        cx.notify();
-                    })
-                }
+                hub.update(cx, |hub, cx| {
+                    hub.scale = Some(value);
+                    cx.notify();
+                })
             });
         let scale = Button::new("scale")
             .content(tr!("Scale"))

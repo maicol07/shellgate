@@ -1,10 +1,18 @@
 //! On Windows the components are those of WinUI.
 
+mod buttons;
+mod fields;
 mod shell;
 
-use gpui::{App, Entity, Render, Window, WindowOptions};
+pub use fields::surface;
+use gpui::{App, Entity, Render, SharedString, Window, WindowOptions};
 pub use gpui_platform::application;
 pub use gpui_winui::*;
+
+/// Sets what is not empty.
+fn with<T>(component: T, text: SharedString, set: impl Fn(T, SharedString) -> T) -> T {
+    if text.is_empty() { component } else { set(component, text) }
+}
 
 fn backdrop(mica_alt: bool) -> SystemBackdrop {
     if mica_alt { SystemBackdrop::MicaAlt } else { SystemBackdrop::Mica }

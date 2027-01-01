@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Duration};
 
 use crate::ui::{
     Button, DropDownButton, HyperlinkButton, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, ProgressRing, SplitButton,
-    TextBox, paint::hsla, theme::Thickness,
+    TextBox, paint::hsla,
 };
 use gpui::{
     AsyncApp, Context, IntoElement, ParentElement, PathPromptOptions, SharedString, Styled, WeakEntity, div,
@@ -234,16 +234,12 @@ impl Hub {
         // Only these can say where they come from.
         let is_container = has_origins(item);
         if let Some(repository) = &view.repository {
-            section = section
-                .child(
-                    div().flex().child(
-                        HyperlinkButton::new("project-page")
-                            .padding(Thickness::uniform(0.0))
-                            .content(SharedString::from(repository.title()))
-                            .navigate_uri(repository.page()),
-                    ),
-                )
-                .children(view.owner.as_ref().map(|o| small(tr!("Linked to %{name}", name = o))));
+            section =
+                section
+                    .child(div().flex().child(
+                        HyperlinkButton::new("project-page").text(repository.title()).address(repository.page()),
+                    ))
+                    .children(view.owner.as_ref().map(|o| small(tr!("Linked to %{name}", name = o))));
             let mut more = Vec::new();
             let mut row = div().flex().gap(px(8.0));
             if let Some(clone) = &view.clone {
@@ -362,7 +358,7 @@ impl Hub {
                     .content(tr!("Open in %{name}", name = chosen.name))
                     .disabled(view.busy)
                     .flyout(menu)
-                    .on_click(move |_, cx| hub.update(cx, |hub, cx| hub.open_project(chosen.clone(), cx))),
+                    .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.open_project(chosen.clone(), cx))),
             ),
         )
     }
