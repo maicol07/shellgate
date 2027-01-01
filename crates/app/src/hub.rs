@@ -984,3 +984,198 @@ pub fn glyph(kind: Kind) -> Glyph {
         Kind::Other => glyphs::LINK,
     }
 }
+
+/// The whole window, with a vault of its own. Only macOS has `test-support`.
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    #[cfg(not(feature = "winui"))]
+    use gpui::{Modifiers, point};
+    use shellgate_core::{CategoryDraft, Draft, LoginDraft, SshDraft};
+
+    use super::*;
+    use crate::form::Form;
+
+    const ISOLATED: &str = "SHELLGATE_TEST_HOME";
+
+    /// Whether the test can go on. The window reads and synchronizes the vaults of the user, so the test `name` runs
+    /// again in a process with another home folder: changing the variable here would change it for the other tests too.
+    fn is_isolated(name: &str) -> bool {
+        if std::env::var_os(ISOLATED).is_some() {
+            return true;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("hub::tests::{name}"), "--nocapture"])
+            .env("HOME", home.path())
+            .env(ISOLATED, "1")
+            .env_remove("SHELLGATE_VAULT")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        // A wrong name runs nothing, and that is a success too.
+        let has_run = output.status.success() && text.contains("1 passed");
+        assert!(has_run, "{text}\n{}", String::from_utf8_lossy(&output.stderr));
+        false
+    }
+
+    fn window(cx: &mut TestAppContext) -> (Entity<Hub>, &mut VisualTestContext) {
+        cx.update(crate::prepare);
+        let mut hub = None;
+        let window = cx.add_window(|window, cx| {
+            let view = cx.new(|cx| Hub::new(window, cx));
+            hub = Some(view.clone());
+            gpui_component::Root::new(view, window, cx)
+        });
+        let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+        cx.run_until_parked();
+        (hub.unwrap(), cx)
+    }
+
+    /// Changes the window, then draws it and waits for what it started.
+    fn act<T>(
+        hub: &Entity<Hub>,
+        cx: &mut VisualTestContext,
+        change: impl FnOnce(&mut Hub, &mut Context<Hub>) -> T,
+    ) -> T {
+        let result = hub.update(cx, |hub, cx| {
+            cx.notify();
+            change(hub, cx)
+        });
+        cx.run_until_parked();
+        result
+    }
+
+    fn with_vault() {
+        let mut settings = Settings::default();
+        settings.create_vault("Work").unwrap();
+        settings.save().unwrap();
+        let catalog = Catalog::load(&Workspace::choose(None, None).unwrap()).unwrap();
+        for (name, tags) in [("Box", vec![]), ("Web", vec!["prod".to_string()])] {
+            catalog.save(None, &draft(&catalog, name, tags)).unwrap();
+        }
+    }
+
+    fn draft(catalog: &Catalog, name: &str, tags: Vec<String>) -> Draft {
+        let host = Some(format!("{}.example", name.trim().to_lowercase()));
+        let ssh = SshDraft { host, port: 22, gateway: None, login: LoginDraft::User("me".into()) };
+        let category = catalog.new_category().unwrap();
+        Draft { name: name.into(), tags, category, ssh: Some(ssh), ..Default::default() }
+    }
+
+    fn names(hub: &Hub) -> Vec<&str> {
+        let mut names: Vec<&str> = hub.items.iter().map(|i| i.name.as_str()).collect();
+        names.sort();
+        names
+    }
+
+    #[gpui::test]
+    fn the_first_start_asks_for_a_vault(cx: &mut TestAppContext) {
+        if !is_isolated("the_first_start_asks_for_a_vault") {
+            return;
+        }
+        let (hub, cx) = window(cx);
+        hub.read_with(cx, |hub, _| assert!(hub.needs_vault && hub.catalog.is_none() && hub.error.is_none()));
+        with_vault();
+        act(&hub, cx, |hub, cx| {
+            hub.settings = Settings::load().unwrap();
+            hub.reload(cx);
+        });
+        hub.read_with(cx, |hub, _| {
+            assert!(!hub.needs_vault && !hub.loading && hub.error.is_none(), "{:?}", hub.error);
+            assert_eq!(names(hub), ["Box", "Web"]);
+        });
+    }
+
+    #[gpui::test]
+    fn every_page_can_be_drawn(cx: &mut TestAppContext) {
+        if !is_isolated("every_page_can_be_drawn") {
+            return;
+        }
+        with_vault();
+        let (hub, cx) = window(cx);
+        for language in ["en", "it"] {
+            rust_i18n::set_locale(language);
+            for page in [Page::List, Page::Many, Page::Identities, Page::Cleanup, Page::Settings] {
+                act(&hub, cx, |hub, _| hub.page = page);
+            }
+            act(&hub, cx, |hub, _| hub.page = Page::List);
+            let item = hub.read_with(cx, |hub, _| hub.items[0].clone());
+            for part in [Part::Overview, Part::Inside, Part::Ports] {
+                act(&hub, cx, |hub, cx| hub.open_tab(&item, part, cx));
+            }
+            hub.read_with(cx, |hub, _| assert_eq!((hub.tabs.len(), &hub.tab), (1, &Some(item.id.clone()))));
+            act(&hub, cx, |hub, cx| hub.enter_tab(None, None, cx));
+            act(&hub, cx, |hub, cx| hub.select(Some(item.id.clone()), cx));
+            act(&hub, cx, |hub, _| hub.form = Form::edit(hub.catalog.as_ref().unwrap(), &item.id));
+            act(&hub, cx, |hub, cx| hub.leave_pane(cx));
+        }
+        hub.read_with(cx, |hub, _| assert_eq!(hub.error, None));
+    }
+
+    /// With the components of Windows the sidebar is elsewhere.
+    #[cfg(not(feature = "winui"))]
+    #[gpui::test]
+    fn mouse_and_keyboard_reach_the_page(cx: &mut TestAppContext) {
+        if !is_isolated("mouse_and_keyboard_reach_the_page") {
+            return;
+        }
+        with_vault();
+        let (hub, cx) = window(cx);
+        act(&hub, cx, |hub, _| hub.page = Page::Identities);
+        // The first place of the sidebar: all the connections.
+        cx.simulate_click(point(px(60.0), px(84.0)), Modifiers::default());
+        hub.read_with(cx, |hub, _| assert_eq!((hub.page, &hub.category), (Page::List, &None)));
+
+        act(&hub, cx, |hub, cx| {
+            hub.query = "PROD".into();
+            hub.mark_all(cx);
+        });
+        hub.read_with(cx, |hub, _| {
+            let marked = hub.items.iter().filter(|i| hub.tree.marked.contains(&i.id));
+            assert_eq!(marked.map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Web"]);
+        });
+        cx.simulate_keystrokes("escape");
+        hub.read_with(cx, |hub, _| assert!(hub.tree.marked.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_change_is_shown_and_a_wrong_one_keeps_the_form(cx: &mut TestAppContext) {
+        if !is_isolated("a_change_is_shown_and_a_wrong_one_keeps_the_form") {
+            return;
+        }
+        with_vault();
+        let (hub, cx) = window(cx);
+        let save = |name: &'static str| {
+            move |hub: &mut Hub, cx: &mut Context<Hub>| {
+                hub.form = Form::new(hub.catalog.as_ref().unwrap(), None);
+                assert!(hub.form.is_some());
+                hub.change(|c| c.save(None, &draft(c, name, vec![])).map(Some), text::edit_error, cx);
+            }
+        };
+        act(&hub, cx, save(" "));
+        hub.read_with(cx, |hub, _| assert!(hub.form.is_some() && hub.error.is_some() && hub.items.len() == 2));
+        act(&hub, cx, save("New"));
+        hub.read_with(cx, |hub, _| {
+            assert!(hub.form.is_none() && hub.error.is_none(), "{:?}", hub.error);
+            assert_eq!(names(hub), ["Box", "New", "Web"]);
+            let selected = hub.items.iter().find(|i| Some(&i.id) == hub.selected.as_ref());
+            assert_eq!(selected.map(|i| i.name.as_str()), Some("New"));
+        });
+
+        // The tab of what is deleted closes.
+        let new = hub.read_with(cx, |hub, _| hub.items.iter().find(|i| i.name == "New").unwrap().clone());
+        act(&hub, cx, |hub, cx| hub.open_tab(&new, Part::Ports, cx));
+        act(&hub, cx, |hub, cx| hub.change(move |c| c.delete(&new.id).map(|()| None), text::edit_error, cx));
+        hub.read_with(cx, |hub, _| {
+            assert_eq!((names(hub), hub.tabs.len(), &hub.tab), (vec!["Box", "Web"], 0, &None));
+        });
+
+        let category = CategoryDraft { name: "Empty".into(), parent: None, identity: None };
+        act(&hub, cx, |hub, cx| {
+            hub.change(move |c| c.save_category(None, &category).map(|_| None), text::edit_error, cx);
+        });
+        let places = hub.update(cx, |hub, cx| hub.sidebar(cx).places);
+        assert!(places.iter().any(|p| p.label == "Empty" || p.inside.iter().any(|i| i.label == "Empty")));
+    }
+}

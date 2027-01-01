@@ -48,6 +48,7 @@ Desktop hub to open shells and files on nested remote systems, compatible with X
 - `gpui-pre` stays at the exact version required by `gpui-winui`, and `gpui-component`, `gpui-kit-assets` and `native-theme-gpui` at those that accept it.
 - Docked terminal (`dock.rs`), on Windows only: a Windows Terminal window named `shellgate-<pid>`, owned by ours and without borders. It covers what GPUI draws, so it has a tab of its own. Calls that wait for the other program (`attach`, `detach`) stay off the thread of the interface; before our window closes it is released, or Windows would close it too.
 - `gpui-winui` comes from the branch `combined` of the fork `maicol07/gpui-winui`: version 0.1.0 with the branches `feat/navigation-view-item-offset`, `feat/title-bar-height`, `feat/submenu-transition` (upstream PRs #92, #93 and #95), `feat/tool-tip-fade` and `feat/macos-font-and-cmd`. Never delete `combined`: the build needs it. Drop `[patch.crates-io]` when a release has all of them.
+- Tests never touch the folders of the user: those of the executable (`crates/cli/tests/cli.rs`) give it a temporary home, and those of the whole window (`hub.rs`, only on macOS, which has the `test-support` of GPUI) run again in a process that has one (`is_isolated`). Nothing in them may ask for an approval through MCP: it would open a window.
 
 ## Commands
 
