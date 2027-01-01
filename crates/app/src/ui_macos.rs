@@ -61,6 +61,7 @@ fn follow_system(cx: &mut App) {
 pub fn init(cx: &mut App) {
     gpui_winui::init(cx);
     gpui_component::init(cx);
+    crate::menus_macos::init(cx);
     follow_system(cx);
 }
 

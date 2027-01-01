@@ -9,6 +9,8 @@ macro_rules! tr {
 
 mod agents;
 mod branches;
+#[cfg(target_os = "macos")]
+mod buttons_macos;
 mod category;
 mod cleanup;
 mod details;
@@ -29,6 +31,8 @@ mod many;
 mod menu;
 #[cfg(target_os = "macos")]
 mod menu_bar;
+#[cfg(target_os = "macos")]
+mod menus_macos;
 mod metrics;
 mod motion;
 mod ports;

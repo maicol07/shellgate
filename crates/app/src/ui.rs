@@ -5,7 +5,12 @@ pub use gpui_winui::*;
 
 #[cfg(target_os = "macos")]
 pub use crate::{
+    buttons_macos::{Button, DropDownButton, SplitButton, ToggleButton, ToggleSplitButton},
     icons_macos::FontIcon,
+    menus_macos::{
+        FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
+        ToggleMenuFlyoutItem,
+    },
     sidebar_macos::{NavigationView, NavigationViewItem, NavigationViewMenuItem},
     ui_macos::{WinUiRoot, application, init, title_bar},
 };
