@@ -79,10 +79,12 @@ To build it yourself, see [Development](#development).
 
 ## First steps
 
-1. Add the git repository of your XPipe vault. Shellgate works on its own clone and never writes in `~/.xpipe`.
+1. At the first start Shellgate asks where your connections are: in the vault of XPipe on this PC (read-only), in the git repository of an XPipe vault, or in a new vault, empty and only on this PC. From the command line:
 
    ```sh
-   shellgate workspace add personal git@github.com:you/vault.git
+   shellgate workspace add personal git@github.com:you/vault.git   # its own clone: it never writes in ~/.xpipe
+   shellgate workspace create personal                             # a new vault, without git
+   shellgate workspace connect git@github.com:you/new.git --yes    # later, in an empty and private repository
    ```
 
 2. Open Shellgate from the Start menu or from Applications, or run `shellgate` alone for the terminal interface.

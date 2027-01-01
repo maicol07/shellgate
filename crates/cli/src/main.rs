@@ -18,9 +18,9 @@ use shellgate_core::{
     ASKPASS_VARIABLE, Action as Operation, Answer, Catalog, Conflict, Difference, Entrance, Expected, FileKind, Files,
     Item, KEYRING, LAST_WINDOW, Location, Log, Mapped, Named, Outcome, Permission, Progress, Project, Publication,
     Record, Reply, RepoError, Repository, Settings, SharedPassword, SharedState, Side, Stale, Tunnel, Why, Workspace,
-    ask_all, askpass, bridge_agent, check, clone, compare, copy_dir, copy_file, create_team, declared_ports, file_icon,
-    forget_password, ides, is_signing_in, launch, link_folder, open_in_terminal, origins, page, refresh, relay_agent,
-    repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
+    ask_all, askpass, bridge_agent, check, clone, compare, connect, copy_dir, copy_file, create_team, declared_ports,
+    file_icon, forget_password, ides, is_signing_in, launch, link_folder, open_in_terminal, origins, page, refresh,
+    relay_agent, repository_icon, run_here, site_icon, steps, store_password, sync, unbridge_agent, visible, web_page,
 };
 
 /// Opens a page with the browser of the user.
@@ -353,6 +353,16 @@ enum WorkspaceAction {
         /// Also show what the local XPipe does not synchronize
         #[arg(long)]
         xpipe: bool,
+    },
+    /// Create a workspace with a new vault, empty and only on this PC
+    Create { name: String },
+    /// Put the vault of the active workspace, which is only on this PC, in an empty git repository
+    Connect {
+        /// Address of the repository. The key of the vault goes in it: who can read it can decrypt the passwords
+        remote: String,
+        /// Send it, knowing that
+        #[arg(long)]
+        yes: bool,
     },
     /// Make a workspace the active one
     Use { name: String },
@@ -933,6 +943,10 @@ fn sync_all(workspace: &Workspace, prefer: Option<Prefer>) -> Result<ExitCode, B
     }
     let mut code = ExitCode::SUCCESS;
     for dir in &workspace.vaults {
+        if workspace.local_vault() == Some(dir) {
+            println!("{}: only on this PC", dir.display());
+            continue;
+        }
         let mut outcome = sync(dir, &[])?;
         if let (Outcome::Conflicts(conflicts), Some(prefer)) = (&outcome, prefer) {
             let side = match prefer {
@@ -976,6 +990,16 @@ fn workspaces(action: Option<WorkspaceAction>) -> Result<(), Box<dyn Error>> {
             let dir = settings.clone_dir(&remote)?;
             clone(&remote, &dir)?;
             settings.add_vault(&name, dir, xpipe);
+        }
+        Some(WorkspaceAction::Create { name }) => settings.create_vault(&name)?,
+        Some(WorkspaceAction::Connect { remote, yes }) => {
+            let dir = settings.active().local_vault().ok_or("the active workspace has no vault only on this PC")?;
+            if !yes {
+                return Err("the key of the vault goes in the repository, so whoever can read it can decrypt the \
+                            passwords: if it is private, repeat with --yes"
+                    .into());
+            }
+            return Ok(connect(&remote, dir)?);
         }
     }
     Ok(settings.save()?)

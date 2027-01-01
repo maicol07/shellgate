@@ -2,8 +2,8 @@
 
 use ratatui::{crossterm::event::KeyEvent, layout::Rect, style::Stylize};
 use shellgate_core::{
-    KEYRING, Mapped, Named, Settings, SharedPassword, SharedState, Terminal, Workspace, bridge_agent, clone,
-    create_team, editors, remote_url, running_agents, terminals, unbridge_agent, visible, xpipe_dir,
+    KEYRING, Mapped, Named, Settings, SharedPassword, SharedState, Terminal, Workspace, bridge_agent, clone, connect,
+    create_team, editors, has_xpipe, remote_url, running_agents, terminals, unbridge_agent, visible, xpipe_dir,
 };
 
 use super::{
@@ -64,6 +64,7 @@ impl App {
                 Row::new(name.clone(), "", move |app| app.use_workspace(&name)).chosen(is_present)
             };
             let mut rows: Vec<Row> = app.settings.workspaces.iter().map(row).collect();
+            rows.push(Row::new("Create a new vault…", "", App::create_vault));
             rows.push(Row::new("Add a vault…", "", App::new_vault));
             rows
         });
@@ -79,6 +80,63 @@ impl App {
         self.asked.clear();
         self.configure(|s| s.active = name.into());
         self.sync();
+    }
+
+    /// What to start from, when there is no vault to show.
+    pub fn choose_vault(&mut self) {
+        self.fail("no vault yet: choose one here, or in the settings");
+        self.menu("Where are your connections?", |_| {
+            let xpipe = has_xpipe().then(|| {
+                Row::new("Use the vault of XPipe", "found on this PC, read-only", |app| {
+                    app.notice = None;
+                    app.workspace.xpipe = true;
+                    app.configure_workspace(|w| w.xpipe = true);
+                })
+            });
+            let others = [
+                Row::new("Create a new vault…", "empty, only on this PC", App::create_vault),
+                Row::new("Add a vault…", "from its git repository", App::new_vault),
+            ];
+            xpipe.into_iter().chain(others).collect()
+        });
+    }
+
+    fn create_vault(&mut self) {
+        let fields = vec![Field::text("Name of the workspace", "Personal", "You can put it in a git repository later")];
+        self.form("Create a new vault", "Create", fields, |app, form| {
+            let name = form.fields[0].value().trim().to_string();
+            if name.is_empty() {
+                return app.end_form(form.id, Err("The name is needed.".into()));
+            }
+            let work = move || {
+                let mut settings = Settings::load().map_err(|e| e.to_string())?;
+                settings.create_vault(&name).map_err(|e| super::sentence(&e.to_string()))?;
+                settings.save().map_err(|e| e.to_string())?;
+                Ok(settings)
+            };
+            app.submit(form, work, App::use_new_vault);
+        });
+    }
+
+    fn use_new_vault(&mut self, settings: Settings) {
+        self.notice = None;
+        self.settings = settings;
+        let name = self.settings.active().name.clone();
+        self.use_workspace(&name);
+    }
+
+    fn connect_vault(&mut self) {
+        let hint = "Empty and private: the key of the vault goes in it, and opens its passwords";
+        let fields = vec![Field::text("Git repository", "", hint)];
+        self.form("Put this vault in a git repository", "Connect", fields, |app, form| {
+            let remote = form.fields[0].value().trim().to_string();
+            let Some(dir) = app.workspace.local_vault().cloned() else { return };
+            if remote.is_empty() {
+                return app.end_form(form.id, Err("The repository is needed.".into()));
+            }
+            let work = move || connect(&remote, &dir).map_err(|e| super::sentence(&e.to_string()));
+            app.submit(form, work, |app, ()| app.reload());
+        });
     }
 
     fn new_vault(&mut self) {
@@ -108,11 +166,7 @@ impl App {
                 settings.save().map_err(|e| e.to_string())?;
                 Ok(settings)
             };
-            app.submit(form, work, |app, settings| {
-                app.settings = settings;
-                let name = app.settings.active().name.clone();
-                app.use_workspace(&name);
-            });
+            app.submit(form, work, App::use_new_vault);
         });
     }
 
@@ -140,11 +194,17 @@ impl App {
             rows.push(Row::note("Vault given on the command line, read-only", only.display().to_string()));
             return rows;
         }
-        let remotes: Vec<String> = self.remotes.iter().map(|r| without_login(r)).collect();
-        rows.push(match remotes.is_empty() {
+        let local = self.workspace.local_vault().map(|_| "only on this PC".to_string());
+        let is_local = local.is_some();
+        let vaults: Vec<String> = local.into_iter().chain(self.remotes.iter().map(|r| without_login(r))).collect();
+        rows.push(match vaults.is_empty() {
             true => Row::note("Vault", "read-only, from the XPipe vault on this PC"),
-            false => Row::note("Vault", remotes.join(", ")),
+            false => Row::note("Vault", vaults.join(", ")),
         });
+        if is_local {
+            rows.push(Row::new("Put this vault in a git repository…", "", App::connect_vault));
+        }
+        rows.push(Row::new("Create a new vault…", "empty, only on this PC", App::create_vault));
         rows.push(Row::new("Add a vault…", "", App::new_vault));
         rows.extend([Row::note("", ""), Row::note("TEAMS", "")]);
         if let Some(catalog) = &self.catalog {

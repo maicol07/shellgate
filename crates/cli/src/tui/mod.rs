@@ -362,6 +362,12 @@ impl App {
     }
 
     fn reload(&mut self) {
+        // An error here comes again below, where it is shown.
+        if self.workspace.needs_vault().unwrap_or(false) {
+            (self.items, self.scripts, self.catalog) = (Vec::new(), Vec::new(), None);
+            self.home.searching_ends();
+            return self.choose_vault();
+        }
         let workspace = self.workspace.clone();
         let load = move || {
             let workspace = match &workspace.only {
