@@ -22,7 +22,7 @@ use super::symbols::symbol;
 use crate::{
     hub::{Colors, icon_button},
     motion::enter,
-    ui::{Body, FontIcon, Handler, Header, Place, ScrollViewer, SearchBox, Shell, Sidebar, TabIcon, Tabs},
+    ui::{Body, FontIcon, Handler, Header, Place, ScrollViewer, SearchBox, Shell, Sidebar, TEXT, TabIcon, Tabs},
 };
 
 /// The height of the bar, with the buttons of the window in the middle of it.
@@ -35,6 +35,11 @@ const SEARCH: f32 = 220.0;
 /// Between the glass and the edges of the window.
 const INSET: f32 = 8.0;
 const RADIUS: f32 = 18.0;
+/// With `GAP` it makes the 32 points of a line of medium size in the sidebars of macOS.
+const LINE: f32 = 28.0;
+/// As the library has, more or less, between the lines inside another.
+const GAP: f32 = 4.0;
+const ICON: f32 = 17.0;
 /// More than the radius: the outer corners of the margin are out of sight.
 const OUTSIDE: f32 = 40.0;
 
@@ -64,16 +69,19 @@ fn entry(place: Place, selected: &str, on_select: &Handler<gpui::SharedString>) 
         .id(place.key.clone())
         .active(place.key == selected)
         .default_open(true)
+        .min_h(px(LINE))
+        .text_size(TEXT)
         .on_click(move |_, window, cx| choose(key.clone(), window, cx));
-    let line = symbol(place.icon).into_iter().fold(line, |line, icon| line.icon(icon));
+    let line = symbol(place.icon).into_iter().fold(line, |line, icon| line.icon(icon.size(px(ICON))));
     line.children(place.inside.into_iter().map(|p| entry(p, selected, on_select)))
 }
 
 fn sidebar(sidebar: Sidebar, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let glass = window.use_keyed_state("sidebar-glass", cx, |window, cx| glass(window, cx)).read(cx).clone();
     let (selected, on_select) = (sidebar.selected, sidebar.on_select);
-    let menu =
-        |places: Vec<Place>| SidebarMenu::new().children(places.into_iter().map(|p| entry(p, &selected, &on_select)));
+    let menu = |places: Vec<Place>| {
+        SidebarMenu::new().gap(px(GAP)).children(places.into_iter().map(|p| entry(p, &selected, &on_select)))
+    };
     // The material reaches the edges: around the glass the background of the window covers it.
     let back = hsla(active_theme(cx).color(keys::SOLID_BACKGROUND_FILL_COLOR_BASE_BRUSH));
     let margin = div()
