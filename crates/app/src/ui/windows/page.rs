@@ -1,6 +1,6 @@
 use gpui::{
-    App, Div, FontWeight, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div,
-    prelude::*, px, relative,
+    App, Div, FontWeight, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled, TitlebarOptions,
+    Window, div, prelude::*, px, relative,
 };
 use gpui_winui::{
     self as win, FontIcon, HorizontalAlignment,
@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub const TEXT: Pixels = px(14.0);
+pub const MONO: &str = "Cascadia Mono";
 pub const SMALL: Pixels = px(12.0);
 /// The title of a pane, or of a question.
 pub const TITLE: Pixels = px(20.0);
@@ -119,7 +120,21 @@ pub fn fact(label: SharedString, value: String, colors: Colors) -> Div {
 
 /// The buttons at the end of a form.
 pub fn answers(yes: Button, no: Button) -> Div {
-    div().flex().gap(px(8.0)).px(px(24.0)).py(px(16.0)).child(yes).child(no)
+    div().flex().gap(px(8.0)).px(px(24.0)).py(px(16.0)).children(in_order(yes, no))
+}
+
+/// The two answers to a question.
+pub fn in_order(yes: Button, no: Button) -> [Button; 2] {
+    [yes, no]
+}
+
+/// The bar of a window that only asks something: it is drawn by `title_bar`.
+pub fn titlebar(title: SharedString) -> TitlebarOptions {
+    TitlebarOptions { title: Some(title), appears_transparent: true, ..Default::default() }
+}
+
+pub fn title_bar(title: SharedString) -> impl IntoElement {
+    win::TitleBar::new("title-bar").title(title).window_title_bar(cfg!(target_os = "macos"))
 }
 
 impl RenderOnce for SettingsGroup {

@@ -20,7 +20,10 @@ pub use menus::{
     FlyoutHandle, MenuFlyout, MenuFlyoutItem, MenuFlyoutItemBase, MenuFlyoutSeparator, MenuFlyoutSubItem,
     ToggleMenuFlyoutItem,
 };
-pub use page::{HAS_MICA, LIST, SETTINGS_WINDOW, SMALL, TEXT, TITLE, answers, fact, hairline, setting_row};
+pub use page::{
+    HAS_MICA, LIST, MONO, SETTINGS_WINDOW, SMALL, TEXT, TITLE, answers, fact, hairline, in_order, setting_row,
+    title_bar, titlebar,
+};
 pub use symbols::FontIcon;
 
 use gpui::{App, Application, Entity, Global, Render, Window, WindowOptions};

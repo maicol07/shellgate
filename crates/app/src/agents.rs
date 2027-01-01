@@ -6,10 +6,10 @@ use std::{
     time::Duration,
 };
 
-use crate::ui::{Button, ScrollViewer, TitleBar, ToggleSwitch, icons::glyphs, paint::hsla};
+use crate::ui::{Button, ScrollViewer, ToggleSwitch, icons::glyphs, paint::hsla};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Bounds, Context, IntoElement, ParentElement, Render, SharedString, Styled,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
+    WeakEntity, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use shellgate_core::{Approval, Catalog, Item, Permission, Record, Request, Settings, visible};
 
@@ -134,11 +134,7 @@ pub fn ask() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(620.0), px(440.0)), cx))),
             window_min_size: Some(size(px(420.0), px(320.0))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Shellgate".into()),
-                appears_transparent: true,
-                ..Default::default()
-            }),
+            titlebar: Some(crate::ui::titlebar("Shellgate".into())),
             ..Default::default()
         };
         crate::ui::open_window(options, settings.mica_alt, cx, |window, cx| {
@@ -204,7 +200,7 @@ impl Render for Question {
             .border_1()
             .border_color(colors.stroke)
             .bg(colors.card)
-            .font_family("Cascadia Mono")
+            .font_family(crate::ui::MONO)
             .text_size(crate::ui::SMALL)
             .child(ScrollViewer::new("request").child(div().p(px(8.0)).children(lines)));
         let agree = Button::new("agree")
@@ -213,7 +209,7 @@ impl Render for Question {
             .content(yes)
             .on_click(cx.listener(|question, _, _, cx| question.agree(cx)));
         let refuse = Button::new("refuse").content(tr!("Refuse")).on_click(|_, _, cx| cx.quit());
-        let buttons = div().flex().justify_end().gap(px(8.0)).child(agree).child(refuse);
+        let buttons = div().flex().justify_end().gap(px(8.0)).children(crate::ui::in_order(agree, refuse));
         let client = SharedString::from(visible(&approval.client));
         let content = div()
             .flex_1()
@@ -245,7 +241,7 @@ impl Render for Question {
             .text_size(crate::ui::TEXT)
             .text_color(colors.primary)
             .child(self.wheel.layer())
-            .child(TitleBar::new("title-bar").title("Shellgate").window_title_bar(cfg!(target_os = "macos")))
+            .child(crate::ui::title_bar("Shellgate".into()))
             .child(content)
     }
 }

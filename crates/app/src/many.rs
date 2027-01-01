@@ -387,7 +387,7 @@ impl Hub {
         let height = (18.0 * rows as f32 + 8.0).clamp(26.0, 280.0);
         let output = div()
             .h(px(height))
-            .font_family("Cascadia Mono")
+            .font_family(crate::ui::MONO)
             .text_size(crate::ui::SMALL)
             .child(ScrollViewer::new(("many-text", index)).child(div().flex().flex_col().children(lines)));
         div()
@@ -413,7 +413,7 @@ impl Hub {
             .flex_col()
             .gap(px(12.0))
             .child(tr!("Production systems: %{names}.", names = names.join(", ")))
-            .child(div().font_family("Cascadia Mono").text_size(crate::ui::SMALL).child(visible(&self.many.line)));
+            .child(div().font_family(crate::ui::MONO).text_size(crate::ui::SMALL).child(visible(&self.many.line)));
         ContentDialog::new("confirm-many")
             .open(self.many.confirming)
             .title(tr!("Run the command in production too?"))

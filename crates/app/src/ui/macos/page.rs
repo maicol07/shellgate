@@ -1,8 +1,8 @@
 //! The pages as in the programs of macOS: titles outside the groups, lines instead of cards, few icons.
 
 use gpui::{
-    App, Div, FontWeight, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, Styled, Window,
-    div, prelude::*, px, relative,
+    App, Div, FontWeight, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, Styled,
+    TitlebarOptions, Window, div, prelude::*, px, relative,
 };
 use gpui_component::ActiveTheme;
 use gpui_winui::icons::glyphs;
@@ -18,6 +18,7 @@ use crate::{
 
 /// The sizes of the system for the text, its details and the titles.
 pub const TEXT: Pixels = px(13.0);
+pub const MONO: &str = "Menlo";
 pub const SMALL: Pixels = px(11.0);
 pub const TITLE: Pixels = px(15.0);
 /// From the edge of a group to what is in it.
@@ -143,7 +144,21 @@ pub fn fact(label: SharedString, value: String, colors: Colors) -> Div {
 
 /// The buttons at the end of a form: the one that Enter would press is the last.
 pub fn answers(yes: Button, no: Button) -> Div {
-    div().flex().justify_end().gap(px(8.0)).px(px(20.0)).py(px(16.0)).child(no).child(yes)
+    div().flex().justify_end().gap(px(8.0)).px(px(20.0)).py(px(16.0)).children(in_order(yes, no))
+}
+
+/// The two answers to a question.
+pub fn in_order(yes: Button, no: Button) -> [Button; 2] {
+    [no, yes]
+}
+
+/// The bar of a window that only asks something: the system draws it.
+pub fn titlebar(title: SharedString) -> TitlebarOptions {
+    TitlebarOptions { title: Some(title), ..Default::default() }
+}
+
+pub fn title_bar(_: SharedString) -> impl IntoElement {
+    gpui::Empty
 }
 
 impl RenderOnce for SettingsGroup {

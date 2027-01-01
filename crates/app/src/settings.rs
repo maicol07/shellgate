@@ -9,7 +9,7 @@ use crate::ui::{
 };
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use shellgate_core::{
     Language, Logos, Settings, Terminal, Workspace, bridge_agent, clone, editors, remote_url, running_agents,
@@ -67,7 +67,7 @@ impl Hub {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(680.0), px(640.0)), cx))),
                 window_min_size: Some(size(px(560.0), px(320.0))),
-                titlebar: Some(TitlebarOptions { title: Some(tr!("Settings")), ..Default::default() }),
+                titlebar: Some(ui::titlebar(tr!("Settings"))),
                 ..Default::default()
             };
             crate::ui::open_window(options, hub.read(cx).settings.mica_alt, cx, move |window, cx| {
